@@ -9,6 +9,7 @@ using Npgsql;
 using NpgsqlTypes;
 using TicketService.Domain.Entities;
 using TicketService.Infrastructure.DbContexts;
+using TicketService.Infrastructure.Exceptions;
 
 namespace TicketService.Infrastructure.Gtfs;
 
