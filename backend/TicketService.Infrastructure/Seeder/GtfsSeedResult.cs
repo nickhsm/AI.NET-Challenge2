@@ -1,4 +1,4 @@
-namespace TicketService.Infrastructure.Gtfs;
+namespace TicketService.Infrastructure.Seeder;
 
 public record GtfsSeedResult(
     int Stations,
