@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="TicketServiceBot.API/TicketServiceBot.API.csproj" />
+  <Project Path="TicketServiceBot.Core/TicketServiceBot.Core.csproj" />
+</Solution>
