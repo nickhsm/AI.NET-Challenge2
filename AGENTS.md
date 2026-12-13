@@ -29,7 +29,8 @@ Backend solution: `backend/TicketService.slnx`, projects `TicketService.API`, `C
 
 - Build: `dotnet build backend/TicketService.slnx`
 - Run API: `dotnet run --project backend/TicketService.API`
-- Apply migrations (PostgreSQL must be running, see `ConnectionStrings:Default`): `dotnet ef database update --project backend/TicketService.Infrastructure --startup-project backend/TicketService.API`
+- Start PostgreSQL: `docker compose -f devstack/docker-compose.yml up -d`
+- Apply migrations (see `ConnectionStrings:Default`): `dotnet ef database update --project backend/TicketService.Infrastructure --startup-project backend/TicketService.API`
 - Seed GTFS timetable (development only): `POST /api/dev/seed-gtfs`
 
 ## Agent skills
