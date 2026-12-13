@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using TicketService.Infrastructure.Exceptions;
 using TicketService.Infrastructure.Gtfs;
 
 namespace TicketService.API.Controllers;
