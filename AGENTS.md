@@ -43,9 +43,10 @@ Rules: the bot side holds no business data and the backend holds no chat logic. 
 
 ## Repo state
 
-Backend solution: `backend/TicketService.slnx`, projects `TicketService.API`, `Contracts`, `Domain`, `Infrastructure`, `Shared` and `TicketService.Tests` under `backend/`. Bot solution: `bot/TicketServiceBot.slnx`, projects `TicketServiceBot.API` (Teams endpoint) and `TicketServiceBot.Core` (agent, OpenAI, tools). No CI yet.
+Backend solution: `backend/TicketService.slnx`, projects `TicketService.API`, `Contracts`, `Domain`, `Infrastructure`, `Shared` and `TicketService.Tests` under `backend/`. Bot solution: `bot/TicketServiceBot.slnx`, projects `TicketServiceBot.API` (Teams endpoint) and `TicketServiceBot.Core` (agent, OpenAI, tools). CI runs in `.github/workflows/ci.yml` on every pull request and push to `main`.
 
 - Build: `dotnet build backend/TicketService.slnx`
+- Build bot: `dotnet build bot/TicketServiceBot.slnx`
 - Test: `dotnet test backend/TicketService.slnx`
 - Run API: `dotnet run --project backend/TicketService.API`
 - Start PostgreSQL: `docker compose -f devstack/docker-compose.yml up -d`
