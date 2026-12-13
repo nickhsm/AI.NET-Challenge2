@@ -43,7 +43,13 @@ Rules: the bot side holds no business data and the backend holds no chat logic. 
 
 ## Repo state
 
-Two solutions, no CI or tests yet. Build with `dotnet build backend/TicketService.slnx` and `dotnet build bot/TicketServiceBot.slnx`. `backend/` is the layered `TicketService.API`; `bot/` is `TicketServiceBot.API` (endpoint) plus `TicketServiceBot.Core` (agent, OpenAI, tools). Add real test commands here when the first test project lands.
+Backend solution: `backend/TicketService.slnx`, projects `TicketService.API`, `Contracts`, `Domain`, `Infrastructure`, `Shared` under `backend/`. Bot solution: `bot/TicketServiceBot.slnx`, projects `TicketServiceBot.API` (Teams endpoint) and `TicketServiceBot.Core` (agent, OpenAI, tools). No test project or CI yet.
+
+- Build: `dotnet build backend/TicketService.slnx`
+- Run API: `dotnet run --project backend/TicketService.API`
+- Start PostgreSQL: `docker compose -f devstack/docker-compose.yml up -d`
+- Apply migrations (see `ConnectionStrings:Default`): `dotnet ef database update --project backend/TicketService.Infrastructure --startup-project backend/TicketService.API`
+- Seed GTFS timetable (development only): `POST /api/dev/seed-gtfs`
 
 ## Agent skills
 
