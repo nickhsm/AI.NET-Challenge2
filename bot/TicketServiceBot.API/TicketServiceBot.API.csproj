@@ -4,10 +4,15 @@
         <TargetFramework>net10.0</TargetFramework>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
+        <UserSecretsId>d2f6e0c3-6b7a-4b0e-9a0a-8c6a5b6f3d21</UserSecretsId>
     </PropertyGroup>
 
     <ItemGroup>
         <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.14"/>
+    </ItemGroup>
+
+    <ItemGroup>
+      <ProjectReference Include="..\TicketServiceBot.Core\TicketServiceBot.Core.csproj" />
     </ItemGroup>
 
 </Project>
