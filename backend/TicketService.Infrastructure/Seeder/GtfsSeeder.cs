@@ -11,7 +11,7 @@ using TicketService.Domain.Entities;
 using TicketService.Infrastructure.DbContexts;
 using TicketService.Infrastructure.Exceptions;
 
-namespace TicketService.Infrastructure.Gtfs;
+namespace TicketService.Infrastructure.Seeder;
 
 public class GtfsSeeder(TicketServiceDbContext db, ILogger<GtfsSeeder> logger)
 {

@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using TicketService.Infrastructure.DbContexts;
-using TicketService.Infrastructure.Gtfs;
+using TicketService.Infrastructure.Seeder;
 
 var builder = WebApplication.CreateBuilder(args);
 

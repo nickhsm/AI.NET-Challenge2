@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using TicketService.Infrastructure.Exceptions;
-using TicketService.Infrastructure.Gtfs;
+using TicketService.Infrastructure.Seeder;
 
 namespace TicketService.API.Controllers;
 
