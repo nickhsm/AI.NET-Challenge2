@@ -25,7 +25,12 @@ The backend uses a layered architecture with repository pattern. It has API, Con
 
 ## Repo state
 
-No solution, project files, or CI yet: this is a fresh scaffold holding only `AGENTS.md`, `docs/agents/`, and `.agents/skills/`. There is nothing to build or test. When the first `.sln`/`.csproj` lands, add the real build/test/lint commands and project layout here instead of guessing.
+Backend solution: `backend/TicketService.slnx`, projects `TicketService.API`, `Contracts`, `Domain`, `Infrastructure`, `Shared` under `backend/`. Bot solution: `bot/TicketServiceBot.slnx`. No test project or CI yet.
+
+- Build: `dotnet build backend/TicketService.slnx`
+- Run API: `dotnet run --project backend/TicketService.API`
+- Apply migrations (PostgreSQL must be running, see `ConnectionStrings:Default`): `dotnet ef database update --project backend/TicketService.Infrastructure --startup-project backend/TicketService.API`
+- Seed GTFS timetable (development only): `POST /api/dev/seed-gtfs`
 
 ## Agent skills
 
