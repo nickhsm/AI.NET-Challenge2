@@ -16,4 +16,8 @@
       <ProjectReference Include="..\TicketService.Domain\TicketService.Domain.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+      <InternalsVisibleTo Include="TicketService.Tests" />
+    </ItemGroup>
+
 </Project>

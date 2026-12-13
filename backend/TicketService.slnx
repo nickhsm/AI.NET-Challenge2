@@ -4,4 +4,5 @@
   <Project Path="TicketService.Domain/TicketService.Domain.csproj" />
   <Project Path="TicketService.Infrastructure/TicketService.Infrastructure.csproj" />
   <Project Path="TicketService.Shared/TicketService.Shared.csproj" />
+  <Project Path="TicketService.Tests/TicketService.Tests.csproj" />
 </Solution>

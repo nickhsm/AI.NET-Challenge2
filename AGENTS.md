@@ -25,9 +25,10 @@ The backend uses a layered architecture with repository pattern. It has API, Con
 
 ## Repo state
 
-Backend solution: `backend/TicketService.slnx`, projects `TicketService.API`, `Contracts`, `Domain`, `Infrastructure`, `Shared` under `backend/`. Bot solution: `bot/TicketServiceBot.slnx`. No test project or CI yet.
+Backend solution: `backend/TicketService.slnx`, projects `TicketService.API`, `Contracts`, `Domain`, `Infrastructure`, `Shared` and `TicketService.Tests` under `backend/`. Bot solution: `bot/TicketServiceBot.slnx`. No CI yet.
 
 - Build: `dotnet build backend/TicketService.slnx`
+- Test: `dotnet test backend/TicketService.slnx`
 - Run API: `dotnet run --project backend/TicketService.API`
 - Start PostgreSQL: `docker compose -f devstack/docker-compose.yml up -d`
 - Apply migrations (see `ConnectionStrings:Default`): `dotnet ef database update --project backend/TicketService.Infrastructure --startup-project backend/TicketService.API`
