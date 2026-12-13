@@ -288,7 +288,7 @@ public class GtfsSeeder(TicketServiceDbContext db, ILogger<GtfsSeeder> logger)
     }
 
     // GTFS times exceed 24:00 (the feed goes up to 34:xx), which TimeSpan.Parse rejects.
-    private static TimeSpan ParseTime(string value)
+    internal static TimeSpan ParseTime(string value)
     {
         var parts = value.Split(':');
         return new TimeSpan(
@@ -297,7 +297,7 @@ public class GtfsSeeder(TicketServiceDbContext db, ILogger<GtfsSeeder> logger)
             int.Parse(parts[2], CultureInfo.InvariantCulture));
     }
 
-    private sealed record StopRow(
+    internal sealed record StopRow(
         string StopId,
         string? ParentStation,
         string? Code,
@@ -306,7 +306,7 @@ public class GtfsSeeder(TicketServiceDbContext db, ILogger<GtfsSeeder> logger)
         double Longitude,
         int LocationType);
 
-    private static List<StopRow> ReadStops(ZipArchive zip)
+    internal static List<StopRow> ReadStops(ZipArchive zip)
     {
         var stops = new List<StopRow>();
         using var csv = ReadCsv(zip, "stops.txt");
@@ -324,7 +324,7 @@ public class GtfsSeeder(TicketServiceDbContext db, ILogger<GtfsSeeder> logger)
         return stops;
     }
 
-    private static Dictionary<string, string> ReadDutchNames(ZipArchive zip)
+    internal static Dictionary<string, string> ReadDutchNames(ZipArchive zip)
     {
         var names = new Dictionary<string, string>();
         using var csv = ReadCsv(zip, "translations.txt");
@@ -338,7 +338,7 @@ public class GtfsSeeder(TicketServiceDbContext db, ILogger<GtfsSeeder> logger)
         return names;
     }
 
-    private static (Dictionary<string, TimeSpan> ChangeTimes, List<(int From, int To, TimeSpan Time)> Transfers) ReadTransfers(
+    internal static (Dictionary<string, TimeSpan> ChangeTimes, List<(int From, int To, TimeSpan Time)> Transfers) ReadTransfers(
         ZipArchive zip,
         List<StopRow> platformRows,
         Dictionary<string, int> stationIds,
@@ -369,7 +369,7 @@ public class GtfsSeeder(TicketServiceDbContext db, ILogger<GtfsSeeder> logger)
         return (changeTimes, pairs.Select(p => (p.Key.From, p.Key.To, p.Value)).ToList());
     }
 
-    private static List<Route> ReadRoutes(ZipArchive zip)
+    internal static List<Route> ReadRoutes(ZipArchive zip)
     {
         var routes = new List<Route>();
         using var csv = ReadCsv(zip, "routes.txt");
@@ -387,7 +387,7 @@ public class GtfsSeeder(TicketServiceDbContext db, ILogger<GtfsSeeder> logger)
         return routes;
     }
 
-    private static List<string> ReadServiceIds(ZipArchive zip)
+    internal static List<string> ReadServiceIds(ZipArchive zip)
     {
         var services = new HashSet<string>(StringComparer.Ordinal);
         using var csv = ReadCsv(zip, "trips.txt");
