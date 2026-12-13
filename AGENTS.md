@@ -21,11 +21,29 @@ PR template shape:
 AI: <model>
 ```
 
-The backend uses a layered architecture with repository pattern. It has API, Contracts, Domain, Infrastructure, Shared, Agent.
+## Architecture
+
+Users talk to us through Teams. The bot is provided by the lecturer; we only supply the endpoint.
+
+```
+Teams ──► GatewayBot (provided, endpoint set by lecturer)
+              └─► TicketServiceBot.API ──► TicketServiceBot.Core ──► OpenAI (API key)
+                                                    │  tools
+                                                    ▼
+                                          TicketService.API (processes the request)
+```
+
+- **GatewayBot** is the actual bot registration on the school tenant. Students cannot create bots there, so the lecturer provides it and points its messaging endpoint at our `TicketServiceBot.API` URL.
+- **TicketServiceBot.API** receives the Teams activities.
+- **TicketServiceBot.Core** runs the conversation and calls OpenAI with an API key. OpenAI may invoke the tools we expose; those tools are the bot's only route to the backend.
+- **TicketService.API** handles tool requests — e.g. mapping a journey or buying a ticket. It is the only place that owns data.
+- The OpenAI API key never enters the repo: use user secrets or env vars.
+
+Rules: the bot side holds no business data and the backend holds no chat logic. The bot reaches the backend only through tools. `TicketService` keeps its layered architecture with repository pattern: API, Contracts, Domain, Infrastructure, Shared, Agent.
 
 ## Repo state
 
-Backend solution: `backend/TicketService.slnx`, projects `TicketService.API`, `Contracts`, `Domain`, `Infrastructure`, `Shared` under `backend/`. Bot solution: `bot/TicketServiceBot.slnx`. No test project or CI yet.
+Backend solution: `backend/TicketService.slnx`, projects `TicketService.API`, `Contracts`, `Domain`, `Infrastructure`, `Shared` under `backend/`. Bot solution: `bot/TicketServiceBot.slnx`, projects `TicketServiceBot.API` (Teams endpoint) and `TicketServiceBot.Core` (agent, OpenAI, tools). No test project or CI yet.
 
 - Build: `dotnet build backend/TicketService.slnx`
 - Run API: `dotnet run --project backend/TicketService.API`
