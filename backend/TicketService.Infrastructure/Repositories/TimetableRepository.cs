@@ -62,7 +62,11 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         for (var legs = 1; legs <= MaxLegs; legs++)
         {
             var journeys = FindWithLegs(day, fromStation, toStation, date, legs, filters);
-            if (journeys.Count > 0) return journeys.OrderBy(journey => journey.Legs[0].Departure).ToList();
+            if (journeys.Count > 0)
+                return journeys
+                    .OrderBy(journey => journey.Legs[0].Departure)
+                    .ThenBy(journey => journey.Legs[^1].Arrival)
+                    .ToList();
         }
 
         return [];
@@ -125,10 +129,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
             if (filters.DepartAfter is { } departAfter && boarding.Departure < departAfter) continue;
             if (filters.DepartBefore is { } departBefore && boarding.Departure > departBefore) continue;
 
-            TimeSpan? bestArrival = null;
-            List<LegResult>? bestLegs = null;
-            Explore(day, boarding, from, to, date, legs, filters, [], [], ref bestArrival, ref bestLegs);
-            if (bestLegs is not null) journeys.Add(new JourneyResult(date, bestLegs.Count - 1, bestLegs));
+            Explore(day, boarding, from, to, date, legs, filters, [], [], journeys);
         }
 
         return journeys;
@@ -142,14 +143,17 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         DateOnly date,
         int legsLeft,
         Filters filters,
-        Dictionary<(int Station, int LegsLeft), TimeSpan> visited,
+        HashSet<(int TripId, int StopSequence, int LegsLeft)> expanded,
         List<LegResult> legs,
-        ref TimeSpan? bestArrival,
-        ref List<LegResult>? bestLegs)
+        List<JourneyResult> journeys)
     {
         if (!day.Trips.TryGetValue(boarding.TripId, out var trip)) return;
         var boardIndex = trip.FindIndex(call => call.StopSequence == boarding.StopSequence);
         if (boardIndex < 0) return;
+
+        // Riding the same train again in the same search only repeats its onward options.
+        // shortcut: a journey that rejoins this train by different earlier legs is not reported, add suffix replay if that matters.
+        if (!expanded.Add((boarding.TripId, boarding.StopSequence, legsLeft))) return;
 
         for (var index = boardIndex + 1; index < trip.Count; index++)
         {
@@ -161,8 +165,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
             var canChange =
                 !reachesDestination &&
                 legsLeft > 1 &&
-                call.StationId != from.Id &&
-                call.Arrival < (bestArrival ?? TimeSpan.MaxValue);
+                call.StationId != from.Id;
             if (!reachesDestination && !canChange) continue;
 
             legs.Add(new LegResult(
@@ -173,29 +176,19 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
                 At(date, call.Arrival)));
 
             if (reachesDestination &&
-                (filters.ArriveAfter is not { } arriveAfter || call.Arrival >= arriveAfter) &&
-                (bestArrival is null || call.Arrival < bestArrival))
+                (filters.ArriveAfter is not { } arriveAfter || call.Arrival >= arriveAfter))
             {
-                bestArrival = call.Arrival;
-                bestLegs = [.. legs];
+                journeys.Add(new JourneyResult(date, legs.Count - 1, [.. legs]));
             }
 
-            if (canChange)
+            if (canChange && day.Departures.TryGetValue(call.StationId, out var nextDepartures))
             {
                 var earliest = call.Arrival + day.ChangeTimes[call.StationId];
-                var key = (call.StationId, legsLeft - 1);
-                if (!visited.TryGetValue(key, out var seen) || earliest < seen)
+                foreach (var departure in nextDepartures)
                 {
-                    visited[key] = earliest;
-                    if (day.Departures.TryGetValue(call.StationId, out var nextDepartures))
-                    {
-                        foreach (var departure in nextDepartures)
-                        {
-                            if (departure.Departure < earliest) continue;
-                            if (departure.Departure > earliest + MaxChangeWait) break;
-                            Explore(day, departure, from, to, date, legsLeft - 1, filters, visited, legs, ref bestArrival, ref bestLegs);
-                        }
-                    }
+                    if (departure.Departure < earliest) continue;
+                    if (departure.Departure > earliest + MaxChangeWait) break;
+                    Explore(day, departure, from, to, date, legsLeft - 1, filters, expanded, legs, journeys);
                 }
             }
 

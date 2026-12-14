@@ -31,13 +31,28 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
 
         var journeys = await Repository().FindJourneysAsync("Lommel", "Brussel-Noord", Monday);
 
-        Assert.Equal(2, journeys.Count);
+        Assert.Equal(3, journeys.Count);
         Assert.All(journeys, journey => Assert.Equal(1, journey.Changes));
 
         // The 93 minute wait in Mol is legal; the three minute one (train 320 into 335) is not.
         Assert.Equal(["200", "335"], journeys[0].Legs.Select(leg => leg.TrainNumber));
         Assert.Equal(new DateTime(2026, 12, 21, 10, 20, 0), journeys[0].Legs[^1].Arrival);
         Assert.DoesNotContain(journeys, journey => journey.Legs.Select(leg => leg.TrainNumber).SequenceEqual(["320", "335"]));
+
+        // The same first train also connects to 330, so that journey is not hidden by the faster one.
+        Assert.Contains(journeys, journey => journey.Legs.Select(leg => leg.TrainNumber).SequenceEqual(["200", "330"]));
+    }
+
+    [Fact]
+    public async Task FindJourneys_ReachesATrainThatOnlyALaterArrivalCanCatch()
+    {
+        await SeedTightChangeWindowAsync();
+
+        var journey = Assert.Single(await Repository().FindJourneysAsync("Lommel", "Brussel-Noord", Monday));
+
+        // The 08:40 arrival in Antwerpen is too early for the 11:00 train; the 10:20 arrival catches it.
+        Assert.Equal(["200", "310", "400"], journey.Legs.Select(leg => leg.TrainNumber));
+        Assert.Equal(new DateTime(2026, 12, 21, 11, 40, 0), journey.Legs[^1].Arrival);
     }
 
     [Fact]
@@ -126,7 +141,38 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
     {
         await database.ResetAsync();
         var db = database.Context;
+        SeedNetwork(db);
 
+        AddTrip(db, 100, "100", ("Lommel", "08:00"), ("Antwerpen-Centraal", "09:00"));
+        AddTrip(db, 110, "110", ("Lommel", "10:00"), ("Antwerpen-Centraal", "11:00"));
+        AddTrip(db, 120, "120", ("Lommel", "11:00"), ("Antwerpen-Centraal", "12:00"));
+        AddTrip(db, 200, "200", ("Lommel", "07:30"), ("Mol", "08:00"));
+        AddTrip(db, 300, "300", ("Mol", "08:04"), ("Antwerpen-Centraal", "09:00"));
+        AddTrip(db, 310, "310", ("Mol", "08:10"), ("Antwerpen-Centraal", "09:10"));
+        AddTrip(db, 320, "320", ("Lommel", "09:00"), ("Mol", "09:30"));
+        AddTrip(db, 335, "335", ("Mol", "09:33"), ("Brussel-Noord", "10:20"));
+        AddTrip(db, 330, "330", ("Mol", "09:40"), ("Brussel-Noord", "10:30"));
+        AddTrip(db, 400, "400", ("Lommel", "23:30"), ("Gent-Sint-Pieters", "25:10"));
+
+        await db.SaveChangesAsync();
+    }
+
+    private async Task SeedTightChangeWindowAsync()
+    {
+        await database.ResetAsync();
+        var db = database.Context;
+        SeedNetwork(db);
+
+        AddTrip(db, 200, "200", ("Lommel", "07:30"), ("Mol", "08:00"));
+        AddTrip(db, 300, "300", ("Mol", "08:10"), ("Antwerpen-Centraal", "08:40"));
+        AddTrip(db, 310, "310", ("Mol", "09:40"), ("Antwerpen-Centraal", "10:20"));
+        AddTrip(db, 400, "400", ("Antwerpen-Centraal", "11:00"), ("Brussel-Noord", "11:40"));
+
+        await db.SaveChangesAsync();
+    }
+
+    private static void SeedNetwork(TicketServiceDbContext db)
+    {
         db.Stations.AddRange(
             new Station { Id = 1, GtfsStopId = "S1", NameNl = "Lommel", NameFr = "Lommel", MinChangeTime = TimeSpan.FromMinutes(5) },
             new Station { Id = 2, GtfsStopId = "S2", NameNl = "Mol", NameFr = "Mol", MinChangeTime = TimeSpan.FromMinutes(5) },
@@ -146,19 +192,6 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
         db.ServiceDates.AddRange(
             new ServiceDate { ServiceId = 1, Date = Monday },
             new ServiceDate { ServiceId = 1, Date = new DateOnly(2026, 12, 28) });
-
-        AddTrip(db, 100, "100", ("Lommel", "08:00"), ("Antwerpen-Centraal", "09:00"));
-        AddTrip(db, 110, "110", ("Lommel", "10:00"), ("Antwerpen-Centraal", "11:00"));
-        AddTrip(db, 120, "120", ("Lommel", "11:00"), ("Antwerpen-Centraal", "12:00"));
-        AddTrip(db, 200, "200", ("Lommel", "07:30"), ("Mol", "08:00"));
-        AddTrip(db, 300, "300", ("Mol", "08:04"), ("Antwerpen-Centraal", "09:00"));
-        AddTrip(db, 310, "310", ("Mol", "08:10"), ("Antwerpen-Centraal", "09:10"));
-        AddTrip(db, 320, "320", ("Lommel", "09:00"), ("Mol", "09:30"));
-        AddTrip(db, 335, "335", ("Mol", "09:33"), ("Brussel-Noord", "10:20"));
-        AddTrip(db, 330, "330", ("Mol", "09:40"), ("Brussel-Noord", "10:30"));
-        AddTrip(db, 400, "400", ("Lommel", "23:30"), ("Gent-Sint-Pieters", "25:10"));
-
-        await db.SaveChangesAsync();
     }
 
     private static void AddTrip(
