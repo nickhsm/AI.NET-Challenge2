@@ -1,0 +1,50 @@
+# TicketService
+
+The timetable behind the Teams assistant. Travellers ask about trains and tickets; the assistant holds no business data and asks this service for everything.
+
+## Timetable
+
+**Timetable**:
+The published train schedule for a range of dates, imported from the SNCB feed.
+_Avoid_: schedule, data, GTFS files
+
+**Station**:
+A place travellers name as an origin or destination, such as Lommel or Antwerpen-Centraal.
+_Avoid_: stop, city, location
+
+**Platform**:
+A track within a **Station** where trains stop. A **Station** has several.
+_Avoid_: track, berth, quay
+
+**Trip**:
+One scheduled train run in one direction, known to travellers by its train number.
+_Avoid_: service, connection, train, run
+
+**StopTime**:
+The scheduled arrival and departure of one **Trip** at one **Platform**.
+_Avoid_: call, stop
+
+**Service**:
+The calendar identity of a **Trip**, saying which dates it runs.
+_Avoid_: schedule, timetable
+
+**ServiceDate**:
+One date on which a **Service** runs.
+
+**Timetable coverage**:
+The first and last date the **Timetable** holds data for. A date outside it is unknown, not empty.
+_Avoid_: feed range, data range
+
+**Change time**:
+The minimum time a traveller needs to change trains at a **Station**.
+_Avoid_: transfer time, connection time, layover
+
+## Journeys
+
+**Journey**:
+One way to get from an origin **Station** to a destination **Station** on a date, made of one or more **Legs**.
+_Avoid_: connection, itinerary, route, trip
+
+**Leg**:
+One **Trip** ridden between two **Stations**, part of a **Journey**.
+_Avoid_: ride, segment, hop, stretch

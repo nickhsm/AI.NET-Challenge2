@@ -3,6 +3,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using OpenAI;
+using TicketServiceBot.Core.Tools;
 
 namespace TicketServiceBot.Core;
 
@@ -11,6 +12,19 @@ public static class DependencyInjection
     public static IServiceCollection AddTicketServiceChatbot(
         this IServiceCollection services)
     {
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton(sp =>
+        {
+            var config = sp.GetRequiredService<IConfiguration>();
+
+            var baseUrl = config["TicketService:BaseUrl"]
+                          ?? throw new InvalidOperationException(
+                              "TicketService:BaseUrl is not configured. Set it in appsettings or with 'dotnet user-secrets set TicketService:BaseUrl <url>'.");
+
+            return new HttpClient { BaseAddress = new Uri(baseUrl), Timeout = TimeSpan.FromSeconds(10) };
+        });
+        services.AddSingleton<TimetableToolbox>();
+
         services.AddSingleton<AIAgent>(sp =>
         {
             var config = sp.GetRequiredService<IConfiguration>();
@@ -29,13 +43,31 @@ public static class DependencyInjection
                                   Je bent de virtuele assistent van TicketService, een dienst die mensen helpt met het kopen en wijzigen van treintickets in België.
 
                                   - Antwoord altijd in het Nederlands, ook als de gebruiker een andere taal gebruikt.
-                                  - Je kunt nog geen dienstregelingen, stations of tickets opzoeken. Zeg dat gewoon als de gebruiker daarnaar vraagt.
                                   - Antwoord in gewone tekst (geen JSON).
+                                  - Vraag altijd eerst currentDate op voordat je een relatieve datum zoals "volgende maandag" omzet. Gebruik de datum die daar staat; reken zelf geen dagen bij.
+                                  - Gebruik searchStations als je een stationsnaam niet exact kent; bij meerdere treffers laat je de gebruiker kiezen.
+                                  - Gebruik findJourneys met exacte stationsnamen. Tijden zijn dienstregelingstijden: 24:30 betekent 00:30 de volgende ochtend.
+                                  - Noem bij een gewone vraag het totale aantal verbindingen en de eerste drie, plus de regelmaat (bijvoorbeeld "elk uur"). Vraagt de gebruiker om alles, gebruik dan limit 500 en toon ze allemaal.
+                                  - Fouten van de dienstregeling komen in het Engels terug met een code (unknown-station, outside-coverage, timetable-empty, invalid-time). Vertaal de uitleg en zeg eerlijk dat het niet kan; verzin nooit treinen, tijden of stations.
+                                  - Noem het aantal overstappen en waarschuw wanneer een verbinding meer dan twee overstappen vraagt.
+                                  - Je kunt nog geen tickets kopen, wijzigen of tonen. Zeg dat gewoon als de gebruiker daarnaar vraagt.
                                   """;
+
+            var toolbox = sp.GetRequiredService<TimetableToolbox>();
+            IList<AITool> tools =
+            [
+                AIFunctionFactory.Create(toolbox.CurrentDate, "currentDate",
+                    "Geeft de datum van vandaag met de weekdag in België."),
+                AIFunctionFactory.Create(toolbox.SearchStations, "searchStations",
+                    "Zoekt stations op een deel van de naam en geeft maximaal tien stationsnamen terug."),
+                AIFunctionFactory.Create(toolbox.FindJourneys, "findJourneys",
+                    "Zoekt treinverbindingen tussen twee stations op een datum (yyyy-MM-dd). Optioneel: departAfter, departBefore, arriveAfter, arriveBefore (HH:mm, met 24:xx voor na middernacht) en limit (standaard 10, 500 geeft alles).")
+            ];
 
             AIAgent agent = chatClient.AsAIAgent(
                 instructions: instructions,
-                name: "TicketServiceAssistant");
+                name: "TicketServiceAssistant",
+                tools: tools);
 
             return agent;
         });

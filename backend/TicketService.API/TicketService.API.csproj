@@ -17,6 +17,7 @@
     <ItemGroup>
       <ProjectReference Include="..\TicketService.Infrastructure\TicketService.Infrastructure.csproj" />
       <ProjectReference Include="..\TicketService.Domain\TicketService.Domain.csproj" />
+      <ProjectReference Include="..\TicketService.Contracts\TicketService.Contracts.csproj" />
     </ItemGroup>
 
 </Project>
