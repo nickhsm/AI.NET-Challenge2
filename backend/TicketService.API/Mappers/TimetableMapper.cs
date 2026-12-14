@@ -6,10 +6,17 @@ namespace TicketService.API.Mappers;
 
 public static class TimetableMapper
 {
-    public static StationDto ToDto(this Station station) => new(station.NameNl);
+    public static StationDto ToStationDto(this Station station) => new(station.NameNl);
 
-    public static JourneyDto ToDto(this JourneyResult journey) => new(
+    public static JourneyDto ToJourneyDto(this JourneyResult journey) => new(
         journey.Date,
         journey.Changes,
-        journey.Legs.Select(leg => new LegDto(leg.From, leg.To, leg.TrainNumber, leg.Departure, leg.Arrival)).ToList());
+        journey.Legs.Select(leg => leg.ToLegDto()).ToList());
+
+    public static LegDto ToLegDto(this LegResult leg) => new(
+        leg.From,
+        leg.To,
+        leg.TrainNumber,
+        leg.Departure,
+        leg.Arrival);
 }
