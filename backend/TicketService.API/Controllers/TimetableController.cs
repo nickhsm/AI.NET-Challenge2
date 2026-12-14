@@ -17,7 +17,7 @@ public class TimetableController(ITimetableRepository timetable) : ControllerBas
     public async Task<ActionResult<IReadOnlyList<StationDto>>> Stations(string query, CancellationToken cancellationToken)
     {
         var stations = await timetable.SearchStationsAsync(query, cancellationToken);
-        return Ok(stations.Select(station => station.ToDto()).ToList());
+        return Ok(stations.Select(station => station.ToStationDto()).ToList());
     }
 
     [HttpGet("journeys")]
@@ -45,7 +45,7 @@ public class TimetableController(ITimetableRepository timetable) : ControllerBas
 
             return Ok(new JourneysDto(
                 journeys.Count,
-                journeys.Take(Math.Clamp(limit, 1, MaxLimit)).Select(journey => journey.ToDto()).ToList()));
+                journeys.Take(Math.Clamp(limit, 1, MaxLimit)).Select(journey => journey.ToJourneyDto()).ToList()));
         }
         catch (UnknownStationException exception)
         {
