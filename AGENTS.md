@@ -1,6 +1,10 @@
 Project uses main branch with feature branching.
 
-Agents speak English. Maintainers will use Dutch.
+## Language
+
+Agents always write in English, including everything that lands on GitHub: issue bodies, PR descriptions, comments, review bodies and replies, and commit messages.
+
+Dutch text stays untouched. The maintainers write Dutch and it is theirs; never translate, rewrite or "fix" it, and do not switch to Dutch because the surrounding issue or PR happens to be Dutch.
 
 ## Model disclaimer (mandatory)
 
