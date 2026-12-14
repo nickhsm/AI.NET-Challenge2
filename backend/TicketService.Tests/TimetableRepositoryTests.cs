@@ -1,0 +1,214 @@
+using System.Globalization;
+using TicketService.Domain.Entities;
+using TicketService.Infrastructure.DbContexts;
+using TicketService.Infrastructure.Exceptions;
+using TicketService.Infrastructure.Repositories;
+
+namespace TicketService.Tests;
+
+public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<TestDatabase>
+{
+    private static readonly DateOnly Monday = new(2026, 12, 21);
+
+    [Fact]
+    public async Task FindJourneys_ReturnsOnlyDirectJourneysWhenTheyExist()
+    {
+        await SeedAsync();
+
+        var journeys = await Repository().FindJourneysAsync("Lommel", "Antwerpen-Centraal", Monday);
+
+        Assert.Equal(3, journeys.Count);
+        Assert.All(journeys, journey => Assert.Equal(0, journey.Changes));
+        Assert.Equal(["08:00", "10:00", "11:00"], journeys.Select(journey => journey.Legs[0].Departure.ToString("HH:mm")));
+        Assert.Equal(new DateTime(2026, 12, 21, 9, 0, 0), journeys[0].Legs[0].Arrival);
+        Assert.Equal("100", journeys[0].Legs[0].TrainNumber);
+    }
+
+    [Fact]
+    public async Task FindJourneys_FallsBackToAChangeAndRespectsTheChangeTime()
+    {
+        await SeedAsync();
+
+        var journeys = await Repository().FindJourneysAsync("Lommel", "Brussel-Noord", Monday);
+
+        Assert.Equal(2, journeys.Count);
+        Assert.All(journeys, journey => Assert.Equal(1, journey.Changes));
+
+        // The 93 minute wait in Mol is legal; the three minute one (train 320 into 335) is not.
+        Assert.Equal(["200", "335"], journeys[0].Legs.Select(leg => leg.TrainNumber));
+        Assert.Equal(new DateTime(2026, 12, 21, 10, 20, 0), journeys[0].Legs[^1].Arrival);
+        Assert.DoesNotContain(journeys, journey => journey.Legs.Select(leg => leg.TrainNumber).SequenceEqual(["320", "335"]));
+    }
+
+    [Fact]
+    public async Task FindJourneys_KeepsTrainsThatArriveAfterMidnightOnTheirServiceDate()
+    {
+        await SeedAsync();
+
+        var journey = Assert.Single(await Repository().FindJourneysAsync("Lommel", "Gent-Sint-Pieters", Monday));
+
+        Assert.Equal(Monday, journey.Date);
+        Assert.Equal(new DateTime(2026, 12, 22, 1, 10, 0), journey.Legs[^1].Arrival);
+    }
+
+    [Fact]
+    public async Task FindJourneys_AppliesTheDepartureAndArrivalFilters()
+    {
+        await SeedAsync();
+
+        var laterThanEight = await Repository().FindJourneysAsync(
+            "Lommel", "Antwerpen-Centraal", Monday, departAfter: TimeSpan.FromHours(8.5));
+        Assert.Equal(2, laterThanEight.Count);
+
+        var afterMidnight = await Repository().FindJourneysAsync(
+            "Lommel", "Gent-Sint-Pieters", Monday, arriveAfter: TimeSpan.FromHours(24));
+        Assert.Single(afterMidnight);
+
+        var beforeMidnight = await Repository().FindJourneysAsync(
+            "Lommel", "Gent-Sint-Pieters", Monday, arriveBefore: TimeSpan.FromHours(1));
+        Assert.Empty(beforeMidnight);
+    }
+
+    [Fact]
+    public async Task FindJourneys_RejectsDatesOutsideTheTimetableCoverage()
+    {
+        await SeedAsync();
+
+        var exception = await Assert.ThrowsAsync<OutsideTimetableCoverageException>(() =>
+            Repository().FindJourneysAsync("Lommel", "Antwerpen-Centraal", new DateOnly(2026, 12, 2)));
+
+        Assert.Equal(new DateOnly(2026, 12, 21), exception.First);
+        Assert.Equal(new DateOnly(2026, 12, 28), exception.Last);
+    }
+
+    [Fact]
+    public async Task FindJourneys_RejectsAnEmptyTimetable()
+    {
+        await database.ResetAsync();
+
+        await Assert.ThrowsAsync<TimetableEmptyException>(() =>
+            Repository().FindJourneysAsync("Lommel", "Antwerpen-Centraal", Monday));
+    }
+
+    [Fact]
+    public async Task FindJourneys_SuggestsStationsForAnUnknownName()
+    {
+        await SeedAsync();
+
+        var exception = await Assert.ThrowsAsync<UnknownStationException>(() =>
+            Repository().FindJourneysAsync("Lommel", "Antwerpn", Monday));
+
+        Assert.Contains("Antwerpen-Centraal", exception.Candidates);
+    }
+
+    [Fact]
+    public async Task SearchStations_RanksTheClosestNameFirst()
+    {
+        await SeedAsync();
+
+        var stations = await Repository().SearchStationsAsync("antw");
+
+        Assert.Equal("Antwerpen-Centraal", stations[0].NameNl);
+    }
+
+    [Theory]
+    [InlineData("Antwerpen-Centraal", "antw", true)]
+    [InlineData("Antwerpen-Centraal", "antwerpn", true)]
+    [InlineData("Antwerpen-Centraal", "lommel", false)]
+    public void Score_MatchesCharactersInOrder(string text, string query, bool matches)
+    {
+        Assert.Equal(matches, TimetableRepository.Score(text, query) > 0);
+    }
+
+    private TimetableRepository Repository() => new(database.Context);
+
+    private async Task SeedAsync()
+    {
+        await database.ResetAsync();
+        var db = database.Context;
+
+        db.Stations.AddRange(
+            new Station { Id = 1, GtfsStopId = "S1", NameNl = "Lommel", NameFr = "Lommel", MinChangeTime = TimeSpan.FromMinutes(5) },
+            new Station { Id = 2, GtfsStopId = "S2", NameNl = "Mol", NameFr = "Mol", MinChangeTime = TimeSpan.FromMinutes(5) },
+            new Station { Id = 3, GtfsStopId = "S3", NameNl = "Antwerpen-Centraal", NameFr = "Anvers-Central", MinChangeTime = TimeSpan.FromMinutes(5) },
+            new Station { Id = 4, GtfsStopId = "S4", NameNl = "Brussel-Noord", NameFr = "Bruxelles-Nord", MinChangeTime = TimeSpan.FromMinutes(5) },
+            new Station { Id = 5, GtfsStopId = "S5", NameNl = "Gent-Sint-Pieters", NameFr = "Gand-Saint-Pierre", MinChangeTime = TimeSpan.FromMinutes(5) });
+
+        db.Platforms.AddRange(
+            new Platform { Id = 1, GtfsStopId = "P1", StationId = 1 },
+            new Platform { Id = 2, GtfsStopId = "P2", StationId = 2 },
+            new Platform { Id = 3, GtfsStopId = "P3", StationId = 3 },
+            new Platform { Id = 4, GtfsStopId = "P4", StationId = 4 },
+            new Platform { Id = 5, GtfsStopId = "P5", StationId = 5 });
+
+        db.Routes.Add(new Route { Id = 1, GtfsRouteId = "R1", ShortName = "IC", LongName = "Intercity", Type = 2 });
+        db.Services.Add(new Service { Id = 1, GtfsServiceId = "SVC1" });
+        db.ServiceDates.AddRange(
+            new ServiceDate { ServiceId = 1, Date = Monday },
+            new ServiceDate { ServiceId = 1, Date = new DateOnly(2026, 12, 28) });
+
+        AddTrip(db, 100, "100", ("Lommel", "08:00"), ("Antwerpen-Centraal", "09:00"));
+        AddTrip(db, 110, "110", ("Lommel", "10:00"), ("Antwerpen-Centraal", "11:00"));
+        AddTrip(db, 120, "120", ("Lommel", "11:00"), ("Antwerpen-Centraal", "12:00"));
+        AddTrip(db, 200, "200", ("Lommel", "07:30"), ("Mol", "08:00"));
+        AddTrip(db, 300, "300", ("Mol", "08:04"), ("Antwerpen-Centraal", "09:00"));
+        AddTrip(db, 310, "310", ("Mol", "08:10"), ("Antwerpen-Centraal", "09:10"));
+        AddTrip(db, 320, "320", ("Lommel", "09:00"), ("Mol", "09:30"));
+        AddTrip(db, 335, "335", ("Mol", "09:33"), ("Brussel-Noord", "10:20"));
+        AddTrip(db, 330, "330", ("Mol", "09:40"), ("Brussel-Noord", "10:30"));
+        AddTrip(db, 400, "400", ("Lommel", "23:30"), ("Gent-Sint-Pieters", "25:10"));
+
+        await db.SaveChangesAsync();
+    }
+
+    private static void AddTrip(
+        TicketServiceDbContext db,
+        int id,
+        string trainNumber,
+        params (string Station, string Time)[] stops)
+    {
+        db.Trips.Add(new Trip
+        {
+            Id = id,
+            GtfsTripId = $"T{id}",
+            RouteId = 1,
+            ServiceId = 1,
+            TrainNumber = trainNumber,
+            Headsign = stops[^1].Station
+        });
+
+        for (var index = 0; index < stops.Length; index++)
+        {
+            var (station, time) = stops[index];
+            db.StopTimes.Add(new StopTime
+            {
+                TripId = id,
+                PlatformId = PlatformId(station),
+                StopSequence = index + 1,
+                ArrivalTime = Time(time),
+                DepartureTime = Time(time),
+                PickupType = 0,
+                DropOffType = 0
+            });
+        }
+    }
+
+    private static TimeSpan Time(string value)
+    {
+        var parts = value.Split(':');
+        return new TimeSpan(
+            int.Parse(parts[0], CultureInfo.InvariantCulture),
+            int.Parse(parts[1], CultureInfo.InvariantCulture),
+            0);
+    }
+
+    private static int PlatformId(string station) => station switch
+    {
+        "Lommel" => 1,
+        "Mol" => 2,
+        "Antwerpen-Centraal" => 3,
+        "Brussel-Noord" => 4,
+        "Gent-Sint-Pieters" => 5,
+        _ => throw new ArgumentOutOfRangeException(nameof(station), station, null)
+    };
+}

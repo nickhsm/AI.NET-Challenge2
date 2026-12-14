@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using TicketService.Infrastructure.DbContexts;
+using TicketService.Infrastructure.Repositories;
 using TicketService.Infrastructure.Seeder;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -9,6 +10,7 @@ builder.Services.AddSwaggerGen();
 builder.Services.AddDbContext<TicketServiceDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("Default")));
 builder.Services.AddScoped<GtfsSeeder>();
+builder.Services.AddScoped<ITimetableRepository, TimetableRepository>();
 
 var app = builder.Build();
 

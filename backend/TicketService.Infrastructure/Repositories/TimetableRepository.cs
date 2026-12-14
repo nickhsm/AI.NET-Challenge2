@@ -1,0 +1,265 @@
+using System.Globalization;
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+using TicketService.Domain.Entities;
+using TicketService.Infrastructure.DbContexts;
+using TicketService.Infrastructure.Exceptions;
+using TicketService.Infrastructure.Models;
+
+namespace TicketService.Infrastructure.Repositories;
+
+public class TimetableRepository(TicketServiceDbContext db) : ITimetableRepository
+{
+    private const int StationMatchCount = 10;
+    private const int SuggestionCount = 5;
+    private const int MaxLegs = 5;
+
+    // Nobody waits longer than this at one station while changing trains.
+    private static readonly TimeSpan MaxChangeWait = TimeSpan.FromHours(2);
+
+    public async Task<IReadOnlyList<Station>> SearchStationsAsync(string query, CancellationToken cancellationToken = default)
+    {
+        var stations = await db.Stations.AsNoTracking().ToListAsync(cancellationToken);
+        if (string.IsNullOrWhiteSpace(query))
+            return stations.OrderBy(s => s.NameNl).Take(StationMatchCount).ToList();
+
+        return stations
+            .Select(station => (station, score: Score(station.NameNl, query)))
+            .Where(match => match.score > 0)
+            .OrderByDescending(match => match.score)
+            .ThenBy(match => match.station.NameNl)
+            .Take(StationMatchCount)
+            .Select(match => match.station)
+            .ToList();
+    }
+
+    public async Task<IReadOnlyList<JourneyResult>> FindJourneysAsync(
+        string from,
+        string to,
+        DateOnly date,
+        TimeSpan? departAfter = null,
+        TimeSpan? departBefore = null,
+        TimeSpan? arriveAfter = null,
+        TimeSpan? arriveBefore = null,
+        CancellationToken cancellationToken = default)
+    {
+        var stations = await db.Stations.AsNoTracking().ToListAsync(cancellationToken);
+        var byName = stations.ToDictionary(station => station.NameNl, StringComparer.OrdinalIgnoreCase);
+
+        var first = await db.ServiceDates.MinAsync(serviceDate => (DateOnly?)serviceDate.Date, cancellationToken);
+        var last = await db.ServiceDates.MaxAsync(serviceDate => (DateOnly?)serviceDate.Date, cancellationToken);
+        if (first is null || last is null) throw new TimetableEmptyException();
+        if (date < first || date > last) throw new OutsideTimetableCoverageException(date, first.Value, last.Value);
+
+        var fromStation = byName.TryGetValue(from, out var foundFrom) ? foundFrom : throw Suggest(from, stations);
+        var toStation = byName.TryGetValue(to, out var foundTo) ? foundTo : throw Suggest(to, stations);
+        if (fromStation.Id == toStation.Id) return [];
+
+        var day = await LoadDayAsync(date, stations, cancellationToken);
+        var filters = new Filters(departAfter, departBefore, arriveAfter, arriveBefore);
+
+        // Only widen the search when nothing shallower matches.
+        for (var legs = 1; legs <= MaxLegs; legs++)
+        {
+            var journeys = FindWithLegs(day, fromStation, toStation, date, legs, filters);
+            if (journeys.Count > 0) return journeys.OrderBy(journey => journey.Legs[0].Departure).ToList();
+        }
+
+        return [];
+    }
+
+    private static UnknownStationException Suggest(string name, List<Station> stations) =>
+        new(name, stations
+            .Select(station => (station.NameNl, score: Score(station.NameNl, name)))
+            .Where(match => match.score > 0)
+            .OrderByDescending(match => match.score)
+            .Take(SuggestionCount)
+            .Select(match => match.NameNl)
+            .ToList());
+
+    private async Task<Day> LoadDayAsync(DateOnly date, List<Station> stations, CancellationToken cancellationToken)
+    {
+        var services = db.ServiceDates.Where(serviceDate => serviceDate.Date == date).Select(serviceDate => serviceDate.ServiceId);
+        var rows = await (from stopTime in db.StopTimes
+                          join trip in db.Trips on stopTime.TripId equals trip.Id
+                          join platform in db.Platforms on stopTime.PlatformId equals platform.Id
+                          where services.Contains(trip.ServiceId)
+                          select new
+                          {
+                              trip.Id,
+                              trip.TrainNumber,
+                              platform.StationId,
+                              stopTime.StopSequence,
+                              stopTime.ArrivalTime,
+                              stopTime.DepartureTime,
+                              stopTime.PickupType,
+                              stopTime.DropOffType
+                          }).AsNoTracking().ToListAsync(cancellationToken);
+
+        var calls = rows
+            .Select(row => new Call(
+                row.Id,
+                row.TrainNumber,
+                row.StationId,
+                row.StopSequence,
+                row.ArrivalTime,
+                row.DepartureTime,
+                row.PickupType == 0,
+                row.DropOffType == 0))
+            .ToList();
+
+        return new Day(
+            calls.GroupBy(call => call.TripId).ToDictionary(group => group.Key, group => group.OrderBy(call => call.StopSequence).ToList()),
+            calls.Where(call => call.Pickup).GroupBy(call => call.StationId).ToDictionary(group => group.Key, group => group.OrderBy(call => call.Departure).ToList()),
+            stations.ToDictionary(station => station.Id, station => station.NameNl),
+            stations.ToDictionary(station => station.Id, station => station.MinChangeTime));
+    }
+
+    private static List<JourneyResult> FindWithLegs(Day day, Station from, Station to, DateOnly date, int legs, Filters filters)
+    {
+        var journeys = new List<JourneyResult>();
+        if (!day.Departures.TryGetValue(from.Id, out var boardings)) return journeys;
+
+        foreach (var boarding in boardings)
+        {
+            if (filters.DepartAfter is { } departAfter && boarding.Departure < departAfter) continue;
+            if (filters.DepartBefore is { } departBefore && boarding.Departure > departBefore) continue;
+
+            TimeSpan? bestArrival = null;
+            List<LegResult>? bestLegs = null;
+            Explore(day, boarding, from, to, date, legs, filters, [], [], ref bestArrival, ref bestLegs);
+            if (bestLegs is not null) journeys.Add(new JourneyResult(date, bestLegs.Count - 1, bestLegs));
+        }
+
+        return journeys;
+    }
+
+    private static void Explore(
+        Day day,
+        Call boarding,
+        Station from,
+        Station to,
+        DateOnly date,
+        int legsLeft,
+        Filters filters,
+        Dictionary<(int Station, int LegsLeft), TimeSpan> visited,
+        List<LegResult> legs,
+        ref TimeSpan? bestArrival,
+        ref List<LegResult>? bestLegs)
+    {
+        if (!day.Trips.TryGetValue(boarding.TripId, out var trip)) return;
+        var boardIndex = trip.FindIndex(call => call.StopSequence == boarding.StopSequence);
+        if (boardIndex < 0) return;
+
+        for (var index = boardIndex + 1; index < trip.Count; index++)
+        {
+            var call = trip[index];
+            if (!call.DropOff) continue;
+            if (filters.ArriveBefore is { } arriveBefore && call.Arrival > arriveBefore) break;
+
+            var reachesDestination = call.StationId == to.Id;
+            var canChange =
+                !reachesDestination &&
+                legsLeft > 1 &&
+                call.StationId != from.Id &&
+                call.Arrival < (bestArrival ?? TimeSpan.MaxValue);
+            if (!reachesDestination && !canChange) continue;
+
+            legs.Add(new LegResult(
+                day.Names[boarding.StationId],
+                day.Names[call.StationId],
+                call.TrainNumber,
+                At(date, boarding.Departure),
+                At(date, call.Arrival)));
+
+            if (reachesDestination &&
+                (filters.ArriveAfter is not { } arriveAfter || call.Arrival >= arriveAfter) &&
+                (bestArrival is null || call.Arrival < bestArrival))
+            {
+                bestArrival = call.Arrival;
+                bestLegs = [.. legs];
+            }
+
+            if (canChange)
+            {
+                var earliest = call.Arrival + day.ChangeTimes[call.StationId];
+                var key = (call.StationId, legsLeft - 1);
+                if (!visited.TryGetValue(key, out var seen) || earliest < seen)
+                {
+                    visited[key] = earliest;
+                    if (day.Departures.TryGetValue(call.StationId, out var nextDepartures))
+                    {
+                        foreach (var departure in nextDepartures)
+                        {
+                            if (departure.Departure < earliest) continue;
+                            if (departure.Departure > earliest + MaxChangeWait) break;
+                            Explore(day, departure, from, to, date, legsLeft - 1, filters, visited, legs, ref bestArrival, ref bestLegs);
+                        }
+                    }
+                }
+            }
+
+            legs.RemoveAt(legs.Count - 1);
+        }
+    }
+
+    private static DateTime At(DateOnly date, TimeSpan time) => date.ToDateTime(TimeOnly.MinValue).Add(time);
+
+    // Orders station names the way a fuzzy finder would: matching characters in order,
+    // rewarded for a prefix and for staying together. Returns 0 when the query does not match.
+    internal static int Score(string text, string query)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return 0;
+
+        var haystack = Fold(text);
+        var score = 0;
+        var position = 0;
+        var run = 0;
+        foreach (var character in Fold(query))
+        {
+            if (char.IsWhiteSpace(character)) continue;
+            var found = haystack.IndexOf(character, position);
+            if (found < 0) return 0;
+
+            score += 20 - Math.Min(19, found - position);
+            run = found == position ? run + 1 : 0;
+            score += found == 0 ? 10 : 0;
+            score += run * 3;
+            position = found + 1;
+        }
+
+        return score;
+    }
+
+    private static string Fold(string value)
+    {
+        var decomposed = value.Normalize(NormalizationForm.FormD);
+        var folded = new StringBuilder(decomposed.Length);
+        foreach (var character in decomposed)
+            if (CharUnicodeInfo.GetUnicodeCategory(character) != UnicodeCategory.NonSpacingMark)
+                folded.Append(char.ToLowerInvariant(character));
+        return folded.ToString();
+    }
+
+    private sealed record Call(
+        int TripId,
+        string TrainNumber,
+        int StationId,
+        int StopSequence,
+        TimeSpan Arrival,
+        TimeSpan Departure,
+        bool Pickup,
+        bool DropOff);
+
+    private sealed record Day(
+        Dictionary<int, List<Call>> Trips,
+        Dictionary<int, List<Call>> Departures,
+        Dictionary<int, string> Names,
+        Dictionary<int, TimeSpan> ChangeTimes);
+
+    private readonly record struct Filters(
+        TimeSpan? DepartAfter,
+        TimeSpan? DepartBefore,
+        TimeSpan? ArriveAfter,
+        TimeSpan? ArriveBefore);
+}
