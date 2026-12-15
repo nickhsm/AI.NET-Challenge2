@@ -87,6 +87,25 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
     }
 
     [Fact]
+    public async Task FindJourneys_FindsBothOccurrencesOfAServiceActiveOnBothDays()
+    {
+        await SeedAsync();
+        var db = database.Context;
+        db.ServiceDates.Add(new ServiceDate { ServiceId = 1, Date = new DateOnly(2026, 12, 22) });
+        AddTrip(db, 410, "410", ("Lommel", "24:30"), ("Brussel-Noord", "25:30"));
+        await db.SaveChangesAsync();
+
+        var journeys = await Repository().FindJourneysAsync(
+            "Lommel", "Brussel-Noord", new DateOnly(2026, 12, 22), departAfter: TimeSpan.FromMinutes(15));
+
+        Assert.Equal(2, journeys.Count);
+        Assert.Equal(new DateTime(2026, 12, 22, 0, 30, 0), journeys[0].Legs[0].Departure);
+        Assert.Equal(new DateTime(2026, 12, 22, 1, 30, 0), journeys[0].Legs[0].Arrival);
+        Assert.Equal(new DateTime(2026, 12, 23, 0, 30, 0), journeys[1].Legs[0].Departure);
+        Assert.Equal(new DateTime(2026, 12, 23, 1, 30, 0), journeys[1].Legs[0].Arrival);
+    }
+
+    [Fact]
     public async Task FindJourneys_AppliesTheDepartureAndArrivalFilters()
     {
         await SeedAsync();

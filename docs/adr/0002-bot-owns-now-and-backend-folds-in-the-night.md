@@ -12,4 +12,4 @@ The backend has no clock: it answers for the date and time it is asked about. So
 
 - Every journey query loads one extra service date and scans its calls, so roughly double the rows for the requested day. ADR-0001 already accepts a per-request scan of the timetable.
 - The bot's clock is trusted to the minute; a skewed host skews "next train" by the same amount.
-- A **Service** that runs on both days is loaded once, on the requested day's axis; its other occurrence is a different departure and stays out of the answer.
+- A **Service** that runs on both days is loaded once for each **ServiceDate**, so its previous-day occurrence after midnight and its same-day late-night occurrence are separate departures.
