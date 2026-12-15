@@ -14,7 +14,7 @@ public class ChatController(
     [HttpPost]
     public async Task<IActionResult> Post(ChatRequestDto request)
     {
-        logger.LogInformation("chat request for session {SessionId}: {Message}", request.SessionId, request.Message);
+        logger.LogInformation("chat request for session {SessionId}", request.SessionId);
 
         var botreply = await agentChatService.GetChatResponseAsync(request.SessionId, request.Message);
 
