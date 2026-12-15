@@ -94,7 +94,7 @@ The smallest change depends on what the lecturer can change in GatewayBot:
 ## Open items for the map/follow-up
 
 - The map's assumption that sender identity is available is unverified until GatewayBot's forwarding contract is confirmed by the lecturer or a captured request.
-- If GatewayBot forwards only `sessionId` + `message`, and the lecturer cannot expose `from.id` / `from.aadObjectId`, the `$login` / `$loguit` fallback in map #20's "Not yet specified" applies.
+- If GatewayBot forwards only `sessionId` + `message`, and the lecturer cannot expose `from.id` / `from.aadObjectId`, the `$login` / `$logout` fallback in map #20's "Not yet specified" applies.
 - If GatewayBot can forward `from.aadObjectId`, account linking can use that as the stable per-user key.
 
 AI: DeepSeek V4.1 Flash 1214
