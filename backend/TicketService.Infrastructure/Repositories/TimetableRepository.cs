@@ -88,9 +88,16 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
             .Where(serviceDate => serviceDate.Date == date || serviceDate.Date == date.AddDays(-1))
             .AsNoTracking()
             .ToListAsync(cancellationToken);
-        var today = serviceDates.Where(serviceDate => serviceDate.Date == date).Select(serviceDate => serviceDate.ServiceId).ToHashSet();
         var serviceIds = serviceDates.Select(serviceDate => serviceDate.ServiceId).Distinct().ToList();
-        var offsets = serviceIds.ToDictionary(id => id, id => today.Contains(id) ? TimeSpan.Zero : TimeSpan.FromHours(-24));
+        var occurrences = serviceDates
+            .GroupBy(serviceDate => serviceDate.ServiceId)
+            .ToDictionary(
+                group => group.Key,
+                group => group
+                    .Select(serviceDate => (
+                        ServiceDate: serviceDate.Date,
+                        Offset: serviceDate.Date == date ? TimeSpan.Zero : TimeSpan.FromHours(-24)))
+                    .ToList());
 
         var rows = await (from stopTime in db.StopTimes
                           join trip in db.Trips on stopTime.TripId equals trip.Id
@@ -110,11 +117,11 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
                           }).AsNoTracking().ToListAsync(cancellationToken);
 
         var calls = rows
-            .Select(row =>
+            .SelectMany(row => occurrences[row.ServiceId].Select(occurrence =>
             {
-                var offset = offsets[row.ServiceId];
+                var offset = occurrence.Offset;
                 return new Call(
-                    row.Id,
+                    new TripOccurrence(row.Id, occurrence.ServiceDate),
                     row.TrainNumber,
                     row.StationId,
                     row.StopSequence,
@@ -122,12 +129,12 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
                     row.DepartureTime + offset,
                     row.PickupType == 0,
                     row.DropOffType == 0);
-            })
+            }))
             .Where(call => call.Arrival >= TimeSpan.Zero || call.Departure >= TimeSpan.Zero)
             .ToList();
 
         return new Day(
-            calls.GroupBy(call => call.TripId).ToDictionary(group => group.Key, group => group.OrderBy(call => call.StopSequence).ToList()),
+            calls.GroupBy(call => call.Trip).ToDictionary(group => group.Key, group => group.OrderBy(call => call.StopSequence).ToList()),
             calls.Where(call => call.Pickup).GroupBy(call => call.StationId).ToDictionary(group => group.Key, group => group.OrderBy(call => call.Departure).ToList()),
             stations.ToDictionary(station => station.Id, station => station.NameNl),
             stations.ToDictionary(station => station.Id, station => station.MinChangeTime));
@@ -157,17 +164,17 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         DateOnly date,
         int legsLeft,
         Filters filters,
-        HashSet<(int TripId, int StopSequence, int LegsLeft)> expanded,
+        HashSet<(TripOccurrence Trip, int StopSequence, int LegsLeft)> expanded,
         List<LegResult> legs,
         List<JourneyResult> journeys)
     {
-        if (!day.Trips.TryGetValue(boarding.TripId, out var trip)) return;
+        if (!day.Trips.TryGetValue(boarding.Trip, out var trip)) return;
         var boardIndex = trip.FindIndex(call => call.StopSequence == boarding.StopSequence);
         if (boardIndex < 0) return;
 
         // Riding the same train again in the same search only repeats its onward options.
         // shortcut: a journey that rejoins this train by different earlier legs is not reported, add suffix replay if that matters.
-        if (!expanded.Add((boarding.TripId, boarding.StopSequence, legsLeft))) return;
+        if (!expanded.Add((boarding.Trip, boarding.StopSequence, legsLeft))) return;
 
         for (var index = boardIndex + 1; index < trip.Count; index++)
         {
@@ -248,8 +255,10 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         return folded.ToString();
     }
 
+    private readonly record struct TripOccurrence(int TripId, DateOnly ServiceDate);
+
     private sealed record Call(
-        int TripId,
+        TripOccurrence Trip,
         string TrainNumber,
         int StationId,
         int StopSequence,
@@ -259,7 +268,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         bool DropOff);
 
     private sealed record Day(
-        Dictionary<int, List<Call>> Trips,
+        Dictionary<TripOccurrence, List<Call>> Trips,
         Dictionary<int, List<Call>> Departures,
         Dictionary<int, string> Names,
         Dictionary<int, TimeSpan> ChangeTimes);
