@@ -28,6 +28,7 @@ public class AccountRepository(TicketServiceDbContext db) : IAccountRepository
             await db.SaveChangesAsync(cancellationToken);
             return account;
         }
+        // Two chats can create an account with the same email at once; the loser returns the winner's account.
         catch (DbUpdateException exception) when (exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
             db.Entry(account).State = EntityState.Detached;
