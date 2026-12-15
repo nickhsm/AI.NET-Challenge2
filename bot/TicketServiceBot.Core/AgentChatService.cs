@@ -1,38 +1,140 @@
 using System.Collections.Concurrent;
 using Microsoft.Agents.AI;
+using TicketServiceBot.Core.Tools;
 
 namespace TicketServiceBot.Core;
 
-public class AgentChatService
+public class AgentChatService(AIAgent agent, AccountToolbox accounts)
 {
-    private readonly AIAgent _agent;
+    private const string LoginPrompt = "Geef je e-mailadres op om in te loggen.";
+    private const string LoginSucceeded = "Je bent ingelogd.";
+    private const string InvalidEmail = "Ongeldig e-mailadres. Gebruik het formaat naam@voorbeeld.be.";
+    private const string InvalidEmailPrompt = "Ongeldig e-mailadres. Geef een geldig e-mailadres op om in te loggen.";
+    private const string BackendUnavailable = "De accountdienst is momenteel niet bereikbaar. Probeer het later opnieuw.";
+    private const string LoggedOut = "Je bent uitgelogd.";
+    private const string Cancelled = "De actie is geannuleerd.";
+    private const string LoginUsage = "Gebruik: $login <e-mailadres>.";
+    private const string LogoutUsage = "Gebruik: $logout zonder argumenten.";
+    private const string CancelUsage = "Gebruik: $cancel zonder argumenten.";
+    private const string UnknownCommand = "Onbekend commando. Beschikbare commando's: $login, $inloggen, $logout, $uitloggen, $cancel, $annuleren.";
 
-    private ConcurrentDictionary<string, AgentSession> _sessions = new();
+    private readonly ConcurrentDictionary<string, SessionState> _sessions = new();
 
-    public AgentChatService(AIAgent agent)
+    public async Task<string> GetChatResponseAsync(string sessionId, string userInput)
     {
-        _agent = agent;
+        var input = userInput.Trim();
+        var session = await GetOrCreateSessionAsync(sessionId);
+
+        if (session.AwaitingEmail && LooksLikeEmail(input))
+            return await LoginAsync(session, input);
+
+        if (TryParseCommand(input, out var command, out var argument))
+            return await HandleCommandAsync(session, command, argument);
+
+        if (session.AwaitingEmail)
+            return LoginPrompt;
+
+        var response = await agent.RunAsync(input, session.AgentSession);
+        return response.Text;
     }
 
-    public async Task<string> GetChatResponseAsync(
-        string sessionId,
-        string userInput)
+    private async Task<string> HandleCommandAsync(SessionState session, string command, string argument)
     {
-        AgentSession session;
+        var hasArgument = argument.Length > 0;
+        var hasMultipleArguments = argument.Any(char.IsWhiteSpace);
 
-        if (_sessions.ContainsKey(sessionId))
+        switch (command.ToLowerInvariant())
         {
-            session = _sessions[sessionId];
+            case "$login":
+            case "$inloggen":
+                if (!hasArgument)
+                {
+                    session.AwaitingEmail = true;
+                    return LoginPrompt;
+                }
+
+                if (hasMultipleArguments)
+                    return LoginUsage;
+
+                return await LoginAsync(session, argument);
+
+            case "$logout":
+            case "$uitloggen":
+                if (hasArgument)
+                    return LogoutUsage;
+
+                session.AccountId = null;
+                session.AwaitingEmail = false;
+                session.PendingAction = null;
+                return LoggedOut;
+
+            case "$cancel":
+            case "$annuleren":
+                if (hasArgument)
+                    return CancelUsage;
+
+                session.AwaitingEmail = false;
+                session.PendingAction = null;
+                return Cancelled;
+
+            default:
+                return UnknownCommand;
         }
-        else
+    }
+
+    private async Task<string> LoginAsync(SessionState session, string email)
+    {
+        var wasAwaiting = session.AwaitingEmail;
+        var result = await accounts.LoginAsync(email);
+
+        if (result.Status == AccountToolbox.LoginStatus.Success)
         {
-            session = await _agent.CreateSessionAsync();
-            _sessions[sessionId] = session;
+            session.AccountId = result.AccountId;
+            session.AwaitingEmail = false;
+            return LoginSucceeded;
         }
 
-        var response = await _agent.RunAsync(
-            userInput, session);
+        if (result.Status == AccountToolbox.LoginStatus.InvalidEmail)
+            return wasAwaiting ? InvalidEmailPrompt : InvalidEmail;
 
-        return response.Text;
+        return BackendUnavailable;
+    }
+
+    private async ValueTask<SessionState> GetOrCreateSessionAsync(string sessionId)
+    {
+        if (_sessions.TryGetValue(sessionId, out var existing))
+            return existing;
+
+        var session = new SessionState(await agent.CreateSessionAsync());
+        return _sessions.GetOrAdd(sessionId, session);
+    }
+
+    private static bool LooksLikeEmail(string input) =>
+        input.Contains('@') && !input.Any(char.IsWhiteSpace);
+
+    private static bool TryParseCommand(string input, out string command, out string argument)
+    {
+        if (!input.StartsWith('$'))
+        {
+            command = "";
+            argument = "";
+            return false;
+        }
+
+        var end = 0;
+        while (end < input.Length && !char.IsWhiteSpace(input[end]))
+            end++;
+
+        command = input[..end];
+        argument = input[end..].Trim();
+        return true;
+    }
+
+    private sealed class SessionState(AgentSession agentSession)
+    {
+        public AgentSession AgentSession { get; } = agentSession;
+        public Guid? AccountId { get; set; }
+        public bool AwaitingEmail { get; set; }
+        public object? PendingAction { get; set; }
     }
 }
