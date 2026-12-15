@@ -349,7 +349,8 @@ public class AgentChatServiceTests
 
         var replay = await service.GetChatResponseAsync("session-1", "$login user@example.com");
 
-        Assert.Equal("""{"ticket":"ok"}""", replay);
+        Assert.Equal("agent reply", replay);
+        Assert.Contains(agent.Runs, r => r.Contains("""{"ticket":"ok"}"""));
         var ticketRequest = Assert.Single(backend.Requests, r => r.Path == "/api/tickets");
         Assert.Equal($"Bearer {AccountId}", ticketRequest.Authorization);
         Assert.Equal(BuyTicketArgs.GetRawText(), ticketRequest.Body);
@@ -412,7 +413,8 @@ public class AgentChatServiceTests
                 : Json(HttpStatusCode.OK, """{"ticket":"ok"}""");
         });
         var guard = Guard(backend);
-        var service = Service(BuyTicketAgent(guard), backend, guard);
+        var agent = BuyTicketAgent(guard);
+        var service = Service(agent, backend, guard);
 
         await service.GetChatResponseAsync("session-1", "$login user@example.com");
         var prompt = await service.GetChatResponseAsync("session-1", "buy ticket");
@@ -421,10 +423,117 @@ public class AgentChatServiceTests
 
         var replay = await service.GetChatResponseAsync("session-1", "user@example.com");
 
-        Assert.Equal("""{"ticket":"ok"}""", replay);
+        Assert.Equal("agent reply", replay);
+        Assert.Contains(agent.Runs, r => r.Contains("""{"ticket":"ok"}"""));
         var ticketRequests = backend.Requests.Where(r => r.Path == "/api/tickets").ToList();
         Assert.Equal(2, ticketRequests.Count);
         Assert.All(ticketRequests, r => Assert.Equal($"Bearer {AccountId}", r.Authorization));
+    }
+
+    [Fact]
+    public async Task Replay_FeedsBackendErrorsToTheAgentForADutchReply()
+    {
+        var backend = new StubBackend((request, _) => request.RequestUri!.AbsolutePath == "/api/accounts/login"
+            ? LoginOk()
+            : Json(HttpStatusCode.InternalServerError, """{"title":"boom"}"""));
+        var guard = Guard(backend);
+        var agent = new FakeAgent(
+            onRun: async message =>
+            {
+                if (message == "buy ticket")
+                    await guard.CallAsync("buyTicket", BuyTicketArgs);
+            },
+            reply: text => text.Contains("HTTP 500") ? "Er ging iets mis bij de actie." : "agent reply");
+        var service = Service(agent, backend, guard);
+
+        await service.GetChatResponseAsync("session-1", "buy ticket");
+        var replay = await service.GetChatResponseAsync("session-1", "$login user@example.com");
+
+        Assert.Equal("Er ging iets mis bij de actie.", replay);
+        Assert.Contains(agent.Runs, r => r.Contains("HTTP 500"));
+    }
+
+    [Fact]
+    public async Task ReplayConnectionFailure_RepliesInDutchAndPreservesPendingAction()
+    {
+        var ticketCalls = 0;
+        var backend = new StubBackend((request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/accounts/login")
+                return LoginOk();
+
+            ticketCalls++;
+            if (ticketCalls == 1)
+                throw new HttpRequestException("down");
+            return ticketCalls == 2
+                ? Json(HttpStatusCode.Unauthorized, """{"title":"unknown-account"}""")
+                : Json(HttpStatusCode.OK, """{"ticket":"ok"}""");
+        });
+        var guard = Guard(backend);
+        var agent = new FakeAgent(onRun: async message =>
+        {
+            if (message == "buy ticket")
+                await guard.CallAsync("buyTicket", BuyTicketArgs);
+            if (message == "other")
+                await guard.CallAsync("buyTicket", JsonSerializer.SerializeToElement(new { from = "Gent", to = "Brugge" }));
+        });
+        var service = Service(agent, backend, guard);
+
+        await service.GetChatResponseAsync("session-1", "buy ticket");
+        var failed = await service.GetChatResponseAsync("session-1", "$login user@example.com");
+
+        Assert.Contains("niet bereikbaar", failed);
+        Assert.Single(backend.Requests, r => r.Path == "/api/tickets");
+
+        await service.GetChatResponseAsync("session-1", "other");
+        var replay = await service.GetChatResponseAsync("session-1", "user@example.com");
+
+        Assert.Equal("agent reply", replay);
+        var ticketRequests = backend.Requests.Where(r => r.Path == "/api/tickets").ToList();
+        Assert.Equal(3, ticketRequests.Count);
+        Assert.Equal(BuyTicketArgs.GetRawText(), ticketRequests[^1].Body);
+    }
+
+    [Fact]
+    public async Task ReplayTimeout_ReportsUnknownOutcomeAndDoesNotReplayThePurchaseAgain()
+    {
+        var otherArguments = JsonSerializer.SerializeToElement(new { from = "Gent", to = "Brugge" });
+        var ticketCalls = 0;
+        var backend = new StubBackend((request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/accounts/login")
+                return LoginOk();
+
+            ticketCalls++;
+            if (ticketCalls == 1)
+                throw new TaskCanceledException("timeout");
+            return ticketCalls == 2
+                ? Json(HttpStatusCode.Unauthorized, """{"title":"unknown-account"}""")
+                : Json(HttpStatusCode.OK, """{"ticket":"new"}""");
+        });
+        var guard = Guard(backend);
+        var agent = new FakeAgent(onRun: async message =>
+        {
+            if (message == "buy ticket")
+                await guard.CallAsync("buyTicket", BuyTicketArgs);
+            if (message == "other")
+                await guard.CallAsync("buyTicket", otherArguments);
+        });
+        var service = Service(agent, backend, guard);
+
+        await service.GetChatResponseAsync("session-1", "buy ticket");
+        var timedOut = await service.GetChatResponseAsync("session-1", "$login user@example.com");
+
+        Assert.Contains("mogelijk", timedOut);
+        Assert.Single(backend.Requests, r => r.Path == "/api/tickets");
+
+        await service.GetChatResponseAsync("session-1", "other");
+        var replay = await service.GetChatResponseAsync("session-1", "user@example.com");
+
+        Assert.Equal("agent reply", replay);
+        var ticketRequests = backend.Requests.Where(r => r.Path == "/api/tickets").ToList();
+        Assert.Equal(3, ticketRequests.Count);
+        Assert.Equal(otherArguments.GetRawText(), ticketRequests[^1].Body);
     }
 
     [Fact]
@@ -516,7 +625,7 @@ public class AgentChatServiceTests
 
     private sealed record RecordedRequest(HttpMethod Method, string Path, string? Authorization, string Body);
 
-    private sealed class FakeAgent(int sessionDelayMs = 0, Func<string, Task>? onRun = null) : AIAgent
+    private sealed class FakeAgent(int sessionDelayMs = 0, Func<string, Task>? onRun = null, Func<string, string>? reply = null) : AIAgent
     {
         private int _sessionCreations;
 
@@ -541,7 +650,7 @@ public class AgentChatServiceTests
             Runs.Add(text);
             if (onRun is not null)
                 await onRun(text);
-            return new AgentResponse(new ChatMessage(ChatRole.Assistant, "agent reply"));
+            return new AgentResponse(new ChatMessage(ChatRole.Assistant, reply?.Invoke(text) ?? "agent reply"));
         }
 
         protected override IAsyncEnumerable<AgentResponseUpdate> RunCoreStreamingAsync(

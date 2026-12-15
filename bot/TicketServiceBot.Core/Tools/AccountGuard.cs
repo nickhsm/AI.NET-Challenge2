@@ -42,12 +42,14 @@ public sealed class AccountGuard(HttpClient http)
             return AgentChatService.LoginPrompt;
         }
 
+        session.PendingAction = null;
         return response.IsSuccessStatusCode ? body : $"HTTP {(int)response.StatusCode}: {body}";
     }
 
     private static void SavePending(ChatSession session, string toolName, JsonElement arguments)
     {
-        session.PendingAction ??= new PendingAction(toolName, arguments.Clone());
+        if (session.PendingAction is null or { OutcomeUnknown: true })
+            session.PendingAction = new PendingAction(toolName, arguments.Clone());
         session.AwaitingEmail = true;
     }
 
