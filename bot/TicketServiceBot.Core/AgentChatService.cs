@@ -25,17 +25,25 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts)
         var input = userInput.Trim();
         var session = await GetOrCreateSessionAsync(sessionId);
 
-        if (session.AwaitingEmail && LooksLikeEmail(input))
-            return await LoginAsync(session, input);
+        await session.Gate.WaitAsync();
+        try
+        {
+            if (session.AwaitingEmail && LooksLikeEmail(input))
+                return await LoginAsync(session, input);
 
-        if (TryParseCommand(input, out var command, out var argument))
-            return await HandleCommandAsync(session, command, argument);
+            if (TryParseCommand(input, out var command, out var argument))
+                return await HandleCommandAsync(session, command, argument);
 
-        if (session.AwaitingEmail)
-            return LoginPrompt;
+            if (session.AwaitingEmail)
+                return LoginPrompt;
 
-        var response = await agent.RunAsync(input, session.AgentSession);
-        return response.Text;
+            var response = await agent.RunAsync(input, session.AgentSession);
+            return response.Text;
+        }
+        finally
+        {
+            session.Gate.Release();
+        }
     }
 
     private async Task<string> HandleCommandAsync(SessionState session, string command, string argument)
@@ -132,6 +140,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts)
     private sealed class SessionState(AgentSession agentSession)
     {
         public AgentSession AgentSession { get; } = agentSession;
+        public SemaphoreSlim Gate { get; } = new(1, 1);
         public Guid? AccountId { get; set; }
         public bool AwaitingEmail { get; set; }
         public object? PendingAction { get; set; }

@@ -289,6 +289,37 @@ public class AgentChatServiceTests
     }
 
     [Fact]
+    public async Task Logout_WaitsForAnInFlightLoginAndLeavesTheSessionLoggedOut()
+    {
+        using var started = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        var backend = new StubBackend(_ =>
+        {
+            started.Set();
+            release.Wait();
+            return LoginOk();
+        });
+        var service = Service(new FakeAgent(), backend);
+
+        var login = Task.Run(() => service.GetChatResponseAsync("session-1", "$login user@example.com"));
+        try
+        {
+            Assert.True(started.Wait(TimeSpan.FromSeconds(5)));
+            var logout = service.GetChatResponseAsync("session-1", "$logout");
+
+            Assert.False(logout.IsCompleted);
+            release.Set();
+
+            Assert.Contains("ingelogd", await login);
+            Assert.Contains("uitgelogd", await logout);
+        }
+        finally
+        {
+            release.Set();
+        }
+    }
+
+    [Fact]
     public async Task PlainMessages_AreTrimmedBeforeReachingTheLlm()
     {
         var agent = new FakeAgent();
