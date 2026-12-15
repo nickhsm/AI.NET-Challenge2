@@ -67,6 +67,26 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
     }
 
     [Fact]
+    public async Task FindJourneys_ReachesThePreviousServiceDatesTrainThatHasNotLeftYet()
+    {
+        await SeedAsync();
+        var db = database.Context;
+        AddTrip(db, 410, "410", ("Lommel", "24:30"), ("Antwerpen-Centraal", "25:30"));
+        await db.SaveChangesAsync();
+
+        var journeys = await Repository().FindJourneysAsync(
+            "Lommel", "Antwerpen-Centraal", new DateOnly(2026, 12, 22), departAfter: TimeSpan.FromMinutes(15));
+
+        var journey = Assert.Single(journeys);
+        Assert.Equal(new DateOnly(2026, 12, 22), journey.Date);
+        Assert.Equal(new DateTime(2026, 12, 22, 0, 30, 0), journey.Legs[0].Departure);
+
+        var afterItLeft = await Repository().FindJourneysAsync(
+            "Lommel", "Antwerpen-Centraal", new DateOnly(2026, 12, 22), departAfter: TimeSpan.FromMinutes(45));
+        Assert.Empty(afterItLeft);
+    }
+
+    [Fact]
     public async Task FindJourneys_AppliesTheDepartureAndArrivalFilters()
     {
         await SeedAsync();

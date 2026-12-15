@@ -83,14 +83,23 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
 
     private async Task<Day> LoadDayAsync(DateOnly date, List<Station> stations, CancellationToken cancellationToken)
     {
-        var services = db.ServiceDates.Where(serviceDate => serviceDate.Date == date).Select(serviceDate => serviceDate.ServiceId);
+        // The feed keeps late-night trips on their service date, so yesterday's 25:22 is today's 01:22 train.
+        var serviceDates = await db.ServiceDates
+            .Where(serviceDate => serviceDate.Date == date || serviceDate.Date == date.AddDays(-1))
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+        var today = serviceDates.Where(serviceDate => serviceDate.Date == date).Select(serviceDate => serviceDate.ServiceId).ToHashSet();
+        var serviceIds = serviceDates.Select(serviceDate => serviceDate.ServiceId).Distinct().ToList();
+        var offsets = serviceIds.ToDictionary(id => id, id => today.Contains(id) ? TimeSpan.Zero : TimeSpan.FromHours(-24));
+
         var rows = await (from stopTime in db.StopTimes
                           join trip in db.Trips on stopTime.TripId equals trip.Id
                           join platform in db.Platforms on stopTime.PlatformId equals platform.Id
-                          where services.Contains(trip.ServiceId)
+                          where serviceIds.Contains(trip.ServiceId)
                           select new
                           {
                               trip.Id,
+                              trip.ServiceId,
                               trip.TrainNumber,
                               platform.StationId,
                               stopTime.StopSequence,
@@ -101,15 +110,20 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
                           }).AsNoTracking().ToListAsync(cancellationToken);
 
         var calls = rows
-            .Select(row => new Call(
-                row.Id,
-                row.TrainNumber,
-                row.StationId,
-                row.StopSequence,
-                row.ArrivalTime,
-                row.DepartureTime,
-                row.PickupType == 0,
-                row.DropOffType == 0))
+            .Select(row =>
+            {
+                var offset = offsets[row.ServiceId];
+                return new Call(
+                    row.Id,
+                    row.TrainNumber,
+                    row.StationId,
+                    row.StopSequence,
+                    row.ArrivalTime + offset,
+                    row.DepartureTime + offset,
+                    row.PickupType == 0,
+                    row.DropOffType == 0);
+            })
+            .Where(call => call.Arrival >= TimeSpan.Zero || call.Departure >= TimeSpan.Zero)
             .ToList();
 
         return new Day(
