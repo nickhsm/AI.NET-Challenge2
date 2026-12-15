@@ -48,3 +48,13 @@ _Avoid_: connection, itinerary, route, trip
 **Leg**:
 One **Trip** ridden between two **Stations**, part of a **Journey**.
 _Avoid_: ride, segment, hop, stretch
+
+## Accounts
+
+**Account**:
+A traveller's identity in TicketService, keyed by email, that an **Account-bound action** belongs to.
+_Avoid_: user, profile, login
+
+**Account-bound action**:
+An action that belongs to an **Account**, such as buying, viewing or changing tickets.
+_Avoid_: authenticated action, protected action
