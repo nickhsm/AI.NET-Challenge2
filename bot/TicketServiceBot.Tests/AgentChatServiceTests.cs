@@ -276,6 +276,19 @@ public class AgentChatServiceTests
     }
 
     [Fact]
+    public async Task ConcurrentFirstMessages_CreateOnlyOneSession()
+    {
+        var agent = new FakeAgent(sessionDelayMs: 50);
+        var service = Service(agent, new StubBackend(_ => LoginOk()));
+
+        await Task.WhenAll(
+            service.GetChatResponseAsync("session-1", "$logout"),
+            service.GetChatResponseAsync("session-1", "$logout"));
+
+        Assert.Equal(1, agent.SessionCreations);
+    }
+
+    [Fact]
     public async Task PlainMessages_AreTrimmedBeforeReachingTheLlm()
     {
         var agent = new FakeAgent();
@@ -308,12 +321,20 @@ public class AgentChatServiceTests
         }
     }
 
-    private sealed class FakeAgent : AIAgent
+    private sealed class FakeAgent(int sessionDelayMs = 0) : AIAgent
     {
-        public List<string> Runs { get; } = [];
+        private int _sessionCreations;
 
-        protected override ValueTask<AgentSession> CreateSessionCoreAsync(CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult<AgentSession>(new FakeSession());
+        public List<string> Runs { get; } = [];
+        public int SessionCreations => _sessionCreations;
+
+        protected override async ValueTask<AgentSession> CreateSessionCoreAsync(CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _sessionCreations);
+            if (sessionDelayMs > 0)
+                await Task.Delay(sessionDelayMs, cancellationToken);
+            return new FakeSession();
+        }
 
         protected override Task<AgentResponse> RunCoreAsync(
             IEnumerable<ChatMessage> messages,

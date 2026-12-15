@@ -18,7 +18,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts)
     private const string CancelUsage = "Gebruik: $cancel zonder argumenten.";
     private const string UnknownCommand = "Onbekend commando. Beschikbare commando's: $login, $inloggen, $logout, $uitloggen, $cancel, $annuleren.";
 
-    private readonly ConcurrentDictionary<string, SessionState> _sessions = new();
+    private readonly ConcurrentDictionary<string, Lazy<Task<SessionState>>> _sessions = new();
 
     public async Task<string> GetChatResponseAsync(string sessionId, string userInput)
     {
@@ -100,13 +100,12 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts)
         return BackendUnavailable;
     }
 
-    private async ValueTask<SessionState> GetOrCreateSessionAsync(string sessionId)
+    private Task<SessionState> GetOrCreateSessionAsync(string sessionId)
     {
-        if (_sessions.TryGetValue(sessionId, out var existing))
-            return existing;
-
-        var session = new SessionState(await agent.CreateSessionAsync());
-        return _sessions.GetOrAdd(sessionId, session);
+        var lazy = _sessions.GetOrAdd(
+            sessionId,
+            _ => new Lazy<Task<SessionState>>(async () => new SessionState(await agent.CreateSessionAsync())));
+        return lazy.Value;
     }
 
     private static bool LooksLikeEmail(string input) =>

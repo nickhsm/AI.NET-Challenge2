@@ -33,6 +33,17 @@ public class AccountToolboxTests
     }
 
     [Fact]
+    public async Task Login_TreatsAnother422ProblemAsAFailure()
+    {
+        var handler = new StubHandler(_ => Json(HttpStatusCode.UnprocessableEntity, """{"title":"something-else"}"""));
+
+        var result = await Toolbox(handler).LoginAsync("user@example.com");
+
+        Assert.Equal(AccountToolbox.LoginStatus.Failed, result.Status);
+        Assert.Null(result.AccountId);
+    }
+
+    [Fact]
     public async Task Login_ReportsAnUnreachableBackend()
     {
         var handler = new StubHandler(_ => throw new HttpRequestException("down"));

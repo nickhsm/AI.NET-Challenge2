@@ -22,7 +22,12 @@ public class AccountToolbox(HttpClient http)
             using var response = await http.PostAsJsonAsync("api/accounts/login", new { email }, cancellationToken);
 
             if (response.StatusCode == HttpStatusCode.UnprocessableEntity)
-                return new LoginResult(LoginStatus.InvalidEmail);
+            {
+                var problem = await response.Content.ReadFromJsonAsync<ProblemResponse>(cancellationToken);
+                return problem?.Title == "invalid-email"
+                    ? new LoginResult(LoginStatus.InvalidEmail)
+                    : new LoginResult(LoginStatus.Failed);
+            }
 
             if (!response.IsSuccessStatusCode)
                 return new LoginResult(LoginStatus.Failed);
@@ -39,4 +44,6 @@ public class AccountToolbox(HttpClient http)
     }
 
     private sealed record LoginResponse(Guid? AccountId);
+
+    private sealed record ProblemResponse(string? Title);
 }
