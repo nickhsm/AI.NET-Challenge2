@@ -1,0 +1,351 @@
+using System.Net;
+using System.Text.Json;
+using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
+using TicketServiceBot.Core;
+using TicketServiceBot.Core.Tools;
+
+namespace TicketServiceBot.Tests;
+
+public class AgentChatServiceTests
+{
+    private static readonly Guid AccountId = Guid.Parse("019b3f2a-1111-7000-8000-000000000001");
+
+    [Fact]
+    public async Task OneShotLogin_StoresTheAccountAndConfirmsInDutch()
+    {
+        var backend = new StubBackend(_ => LoginOk());
+        var agent = new FakeAgent();
+        var service = Service(agent, backend);
+
+        var reply = await service.GetChatResponseAsync("session-1", "$login user@example.com");
+
+        Assert.Contains("ingelogd", reply);
+        Assert.Empty(agent.Runs);
+        Assert.Equal("""{"email":"user@example.com"}""", backend.Bodies.Single());
+    }
+
+    [Theory]
+    [InlineData("  $LOGIN   User@Example.com  ")]
+    [InlineData("$inloggen User@Example.com")]
+    [InlineData("\t$Inloggen\tUser@Example.com\t")]
+    public async Task Login_TrimsTheMessageAndAcceptsBothAliasesInAnyCase(string input)
+    {
+        var backend = new StubBackend(_ => LoginOk());
+        var service = Service(new FakeAgent(), backend);
+
+        var reply = await service.GetChatResponseAsync("session-1", input);
+
+        Assert.Contains("ingelogd", reply);
+        Assert.Equal("""{"email":"User@Example.com"}""", backend.Bodies.Single());
+    }
+
+    [Fact]
+    public async Task BareLogin_PromptsForAnEmailAndAcceptsTheNextPlainEmailReply()
+    {
+        var backend = new StubBackend(_ => LoginOk());
+        var agent = new FakeAgent();
+        var service = Service(agent, backend);
+
+        var prompt = await service.GetChatResponseAsync("session-1", "$login");
+        var reply = await service.GetChatResponseAsync("session-1", " user@example.com ");
+
+        Assert.Contains("e-mailadres", prompt);
+        Assert.Contains("ingelogd", reply);
+        Assert.Empty(agent.Runs);
+        Assert.Equal("""{"email":"user@example.com"}""", backend.Bodies.Single());
+    }
+
+    [Fact]
+    public async Task PromptedLogin_AcceptsAnEmailThatStartsWithADollarSign()
+    {
+        var backend = new StubBackend(_ => LoginOk());
+        var service = Service(new FakeAgent(), backend);
+
+        await service.GetChatResponseAsync("session-1", "$login");
+        var reply = await service.GetChatResponseAsync("session-1", "$user@example.com");
+
+        Assert.Contains("ingelogd", reply);
+        Assert.Equal("""{"email":"$user@example.com"}""", backend.Bodies.Single());
+    }
+
+    [Fact]
+    public async Task PromptedLogin_RePromptsOnAnInvalidEmailAndStaysAwaiting()
+    {
+        var backend = new StubBackend(body => body.Contains("good")
+            ? LoginOk()
+            : Json(HttpStatusCode.UnprocessableEntity, """{"title":"invalid-email"}"""));
+        var service = Service(new FakeAgent(), backend);
+
+        await service.GetChatResponseAsync("session-1", "$login");
+        var invalid = await service.GetChatResponseAsync("session-1", "bad@example");
+        var reply = await service.GetChatResponseAsync("session-1", "good@example.com");
+
+        Assert.Contains("Ongeldig e-mailadres", invalid);
+        Assert.Contains("e-mailadres", invalid);
+        Assert.Contains("ingelogd", reply);
+        Assert.Equal(2, backend.Bodies.Count);
+    }
+
+    [Fact]
+    public async Task OneShotLogin_WithInvalidEmailRepliesInDutchAndLeavesTheSessionUnchanged()
+    {
+        var backend = new StubBackend(_ => Json(HttpStatusCode.UnprocessableEntity, """{"title":"invalid-email"}"""));
+        var agent = new FakeAgent();
+        var service = Service(agent, backend);
+
+        var reply = await service.GetChatResponseAsync("session-1", "$login nope");
+        var next = await service.GetChatResponseAsync("session-1", "user@example.com");
+
+        Assert.Contains("Ongeldig e-mailadres", reply);
+        Assert.Single(agent.Runs);
+        Assert.Equal("user@example.com", agent.Runs[0]);
+        Assert.Single(backend.Bodies);
+    }
+
+    [Fact]
+    public async Task PromptedLogin_IgnoresNonEmailTextWithoutCallingTheLlm()
+    {
+        var backend = new StubBackend(_ => LoginOk());
+        var agent = new FakeAgent();
+        var service = Service(agent, backend);
+
+        var prompt = await service.GetChatResponseAsync("session-1", "$login");
+        var reply = await service.GetChatResponseAsync("session-1", "not an email");
+        var login = await service.GetChatResponseAsync("session-1", "user@example.com");
+
+        Assert.Contains("e-mailadres", prompt);
+        Assert.Contains("e-mailadres", reply);
+        Assert.Contains("ingelogd", login);
+        Assert.Empty(agent.Runs);
+        Assert.Single(backend.Bodies);
+    }
+
+    [Fact]
+    public async Task Login_ReportsAnUnreachableBackendInDutch()
+    {
+        var backend = new StubBackend(_ => throw new HttpRequestException("down"));
+        var service = Service(new FakeAgent(), backend);
+
+        var reply = await service.GetChatResponseAsync("session-1", "$login user@example.com");
+
+        Assert.Contains("niet bereikbaar", reply);
+    }
+
+    [Theory]
+    [InlineData("$logout")]
+    [InlineData("$uitloggen")]
+    [InlineData("  $UitLoggen  ")]
+    public async Task Logout_ConfirmsInDutchWithoutCallingTheBackendOrLlm(string command)
+    {
+        var backend = new StubBackend(_ => throw new InvalidOperationException("should not call backend"));
+        var agent = new FakeAgent();
+        var service = Service(agent, backend);
+
+        var reply = await service.GetChatResponseAsync("session-1", command);
+
+        Assert.Contains("uitgelogd", reply);
+        Assert.Empty(agent.Runs);
+        Assert.Empty(backend.Bodies);
+    }
+
+    [Fact]
+    public async Task Logout_GivesTheSameConfirmationWhenLoggedInAndClearsAwaitingState()
+    {
+        var backend = new StubBackend(_ => LoginOk());
+        var agent = new FakeAgent();
+        var service = Service(agent, backend);
+
+        var loggedOut = await service.GetChatResponseAsync("session-1", "$logout");
+        await service.GetChatResponseAsync("session-2", "$login user@example.com");
+        var loggedIn = await service.GetChatResponseAsync("session-2", "$logout");
+
+        await service.GetChatResponseAsync("session-3", "$login");
+        await service.GetChatResponseAsync("session-3", "$logout");
+        await service.GetChatResponseAsync("session-3", "user@example.com");
+
+        Assert.Equal(loggedOut, loggedIn);
+        Assert.Single(agent.Runs);
+        Assert.Equal("user@example.com", agent.Runs[0]);
+        Assert.Single(backend.Bodies);
+    }
+
+    [Theory]
+    [InlineData("$cancel")]
+    [InlineData("$annuleren")]
+    [InlineData("  $ANNULEREN  ")]
+    public async Task Cancel_ConfirmsInDutchWithoutCallingTheBackendOrLlm(string command)
+    {
+        var backend = new StubBackend(_ => throw new InvalidOperationException("should not call backend"));
+        var agent = new FakeAgent();
+        var service = Service(agent, backend);
+
+        var reply = await service.GetChatResponseAsync("session-1", command);
+
+        Assert.Contains("geannuleerd", reply);
+        Assert.Empty(agent.Runs);
+        Assert.Empty(backend.Bodies);
+    }
+
+    [Fact]
+    public async Task Cancel_ClearsTheAwaitingEmailState()
+    {
+        var backend = new StubBackend(_ => LoginOk());
+        var agent = new FakeAgent();
+        var service = Service(agent, backend);
+
+        await service.GetChatResponseAsync("session-1", "$login");
+        var cancelled = await service.GetChatResponseAsync("session-1", "$cancel");
+        await service.GetChatResponseAsync("session-1", "user@example.com");
+
+        Assert.Contains("geannuleerd", cancelled);
+        Assert.Single(agent.Runs);
+        Assert.Equal("user@example.com", agent.Runs[0]);
+        Assert.Empty(backend.Bodies);
+    }
+
+    [Theory]
+    [InlineData("$login a@b.be extra", "$login")]
+    [InlineData("$inloggen a@b.be extra", "$login")]
+    [InlineData("$logout now", "$logout")]
+    [InlineData("$uitloggen now", "$logout")]
+    [InlineData("$cancel now", "$cancel")]
+    [InlineData("$annuleren now", "$cancel")]
+    public async Task WrongArgumentCounts_ReplyWithADutchUsageErrorWithoutCallingTheBackendOrLlm(string input, string usageCommand)
+    {
+        var backend = new StubBackend(_ => throw new InvalidOperationException("should not call backend"));
+        var agent = new FakeAgent();
+        var service = Service(agent, backend);
+
+        var reply = await service.GetChatResponseAsync("session-1", input);
+
+        Assert.Contains("Gebruik", reply);
+        Assert.Contains(usageCommand, reply);
+        Assert.Empty(agent.Runs);
+        Assert.Empty(backend.Bodies);
+    }
+
+    [Fact]
+    public async Task UnknownCommand_ListsTheKnownCommandsInDutchWithoutCallingTheBackendOrLlm()
+    {
+        var backend = new StubBackend(_ => throw new InvalidOperationException("should not call backend"));
+        var agent = new FakeAgent();
+        var service = Service(agent, backend);
+
+        var reply = await service.GetChatResponseAsync("session-1", "$buy a ticket");
+
+        Assert.Contains("commando", reply);
+        Assert.Contains("$login", reply);
+        Assert.Contains("$logout", reply);
+        Assert.Contains("$cancel", reply);
+        Assert.Empty(agent.Runs);
+        Assert.Empty(backend.Bodies);
+    }
+
+    [Fact]
+    public async Task Sessions_DoNotShareAwaitingEmailState()
+    {
+        var backend = new StubBackend(_ => LoginOk());
+        var agent = new FakeAgent();
+        var service = Service(agent, backend);
+
+        await service.GetChatResponseAsync("session-1", "$login");
+        await service.GetChatResponseAsync("session-2", "hello");
+        var reply = await service.GetChatResponseAsync("session-1", "user@example.com");
+
+        Assert.Single(agent.Runs);
+        Assert.Equal("hello", agent.Runs[0]);
+        Assert.Contains("ingelogd", reply);
+        Assert.Single(backend.Bodies);
+    }
+
+    [Fact]
+    public async Task Sessions_DoNotSurviveAProcessRestart()
+    {
+        var backend = new StubBackend(_ => LoginOk());
+        var agent = new FakeAgent();
+        var firstProcess = Service(agent, backend);
+
+        await firstProcess.GetChatResponseAsync("session-1", "$login");
+        var secondProcess = Service(agent, backend);
+        await secondProcess.GetChatResponseAsync("session-1", "user@example.com");
+
+        Assert.Single(agent.Runs);
+        Assert.Equal("user@example.com", agent.Runs[0]);
+        Assert.Empty(backend.Bodies);
+    }
+
+    [Fact]
+    public async Task PlainMessages_AreTrimmedBeforeReachingTheLlm()
+    {
+        var agent = new FakeAgent();
+        var service = Service(agent, new StubBackend(_ => LoginOk()));
+
+        var reply = await service.GetChatResponseAsync("session-1", "  waar is de trein?  ");
+
+        Assert.Equal("agent reply", reply);
+        Assert.Equal("waar is de trein?", agent.Runs.Single());
+    }
+
+    private static AgentChatService Service(FakeAgent agent, StubBackend backend) =>
+        new(agent, new AccountToolbox(new HttpClient(backend) { BaseAddress = new Uri("http://tickets") }));
+
+    private static HttpResponseMessage LoginOk() =>
+        Json(HttpStatusCode.OK, $$"""{"accountId":"{{AccountId}}","email":"user@example.com"}""");
+
+    private static HttpResponseMessage Json(HttpStatusCode status, string body) =>
+        new(status) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+
+    private sealed class StubBackend(Func<string, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        public List<string> Bodies { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
+            Bodies.Add(body);
+            return respond(body);
+        }
+    }
+
+    private sealed class FakeAgent : AIAgent
+    {
+        public List<string> Runs { get; } = [];
+
+        protected override ValueTask<AgentSession> CreateSessionCoreAsync(CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult<AgentSession>(new FakeSession());
+
+        protected override Task<AgentResponse> RunCoreAsync(
+            IEnumerable<ChatMessage> messages,
+            AgentSession? session = null,
+            AgentRunOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            Runs.Add(string.Concat(messages.SelectMany(m => m.Contents.OfType<TextContent>()).Select(t => t.Text)));
+            return Task.FromResult(new AgentResponse(new ChatMessage(ChatRole.Assistant, "agent reply")));
+        }
+
+        protected override IAsyncEnumerable<AgentResponseUpdate> RunCoreStreamingAsync(
+            IEnumerable<ChatMessage> messages,
+            AgentSession? session = null,
+            AgentRunOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        protected override ValueTask<JsonElement> SerializeSessionCoreAsync(
+            AgentSession session,
+            JsonSerializerOptions? jsonSerializerOptions = null,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        protected override ValueTask<AgentSession> DeserializeSessionCoreAsync(
+            JsonElement serializedSession,
+            JsonSerializerOptions? jsonSerializerOptions = null,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class FakeSession : AgentSession
+    {
+    }
+}

@@ -24,6 +24,7 @@ public static class DependencyInjection
             return new HttpClient { BaseAddress = new Uri(baseUrl), Timeout = TimeSpan.FromSeconds(10) };
         });
         services.AddSingleton<TimetableToolbox>();
+        services.AddSingleton<AccountToolbox>();
 
         services.AddSingleton<AIAgent>(sp =>
         {
