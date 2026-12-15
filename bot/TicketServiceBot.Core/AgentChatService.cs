@@ -4,9 +4,9 @@ using TicketServiceBot.Core.Tools;
 
 namespace TicketServiceBot.Core;
 
-public class AgentChatService(AIAgent agent, AccountToolbox accounts)
+public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGuard guard)
 {
-    private const string LoginPrompt = "Geef je e-mailadres op om in te loggen.";
+    internal const string LoginPrompt = "Geef je e-mailadres op om in te loggen.";
     private const string LoginSucceeded = "Je bent ingelogd.";
     private const string InvalidEmail = "Ongeldig e-mailadres. Gebruik het formaat naam@voorbeeld.be.";
     private const string InvalidEmailPrompt = "Ongeldig e-mailadres. Geef een geldig e-mailadres op om in te loggen.";
@@ -18,7 +18,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts)
     private const string CancelUsage = "Gebruik: $cancel zonder argumenten.";
     private const string UnknownCommand = "Onbekend commando. Beschikbare commando's: $login, $inloggen, $logout, $uitloggen, $cancel, $annuleren.";
 
-    private readonly ConcurrentDictionary<string, Lazy<Task<SessionState>>> _sessions = new();
+    private readonly ConcurrentDictionary<string, Lazy<Task<ChatSession>>> _sessions = new();
 
     public async Task<string> GetChatResponseAsync(string sessionId, string userInput)
     {
@@ -37,8 +37,9 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts)
             if (session.AwaitingEmail)
                 return LoginPrompt;
 
+            using var _ = guard.UseSession(session);
             var response = await agent.RunAsync(input, session.AgentSession);
-            return response.Text;
+            return session.AwaitingEmail ? LoginPrompt : response.Text;
         }
         finally
         {
@@ -46,7 +47,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts)
         }
     }
 
-    private async Task<string> HandleCommandAsync(SessionState session, string command, string argument)
+    private async Task<string> HandleCommandAsync(ChatSession session, string command, string argument)
     {
         var hasArgument = argument.Length > 0;
         var hasMultipleArguments = argument.Any(char.IsWhiteSpace);
@@ -90,7 +91,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts)
         }
     }
 
-    private async Task<string> LoginAsync(SessionState session, string email)
+    private async Task<string> LoginAsync(ChatSession session, string email)
     {
         var wasAwaiting = session.AwaitingEmail;
         var result = await accounts.LoginAsync(email);
@@ -99,6 +100,15 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts)
         {
             session.AccountId = result.AccountId;
             session.AwaitingEmail = false;
+
+            if (session.PendingAction is { } pending)
+            {
+                session.PendingAction = null;
+                using var _ = guard.UseSession(session);
+                var replay = await guard.CallAsync(pending.ToolName, pending.Arguments);
+                return session.AwaitingEmail ? LoginPrompt : replay;
+            }
+
             return LoginSucceeded;
         }
 
@@ -108,11 +118,11 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts)
         return BackendUnavailable;
     }
 
-    private Task<SessionState> GetOrCreateSessionAsync(string sessionId)
+    private Task<ChatSession> GetOrCreateSessionAsync(string sessionId)
     {
         var lazy = _sessions.GetOrAdd(
             sessionId,
-            _ => new Lazy<Task<SessionState>>(async () => new SessionState(await agent.CreateSessionAsync())));
+            _ => new Lazy<Task<ChatSession>>(async () => new ChatSession(await agent.CreateSessionAsync())));
         return lazy.Value;
     }
 
@@ -137,12 +147,4 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts)
         return true;
     }
 
-    private sealed class SessionState(AgentSession agentSession)
-    {
-        public AgentSession AgentSession { get; } = agentSession;
-        public SemaphoreSlim Gate { get; } = new(1, 1);
-        public Guid? AccountId { get; set; }
-        public bool AwaitingEmail { get; set; }
-        public object? PendingAction { get; set; }
-    }
 }

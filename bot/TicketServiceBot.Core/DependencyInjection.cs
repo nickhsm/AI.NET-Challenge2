@@ -25,6 +25,7 @@ public static class DependencyInjection
         });
         services.AddSingleton<TimetableToolbox>();
         services.AddSingleton<AccountToolbox>();
+        services.AddSingleton<AccountGuard>();
 
         services.AddSingleton<AIAgent>(sp =>
         {
