@@ -42,7 +42,7 @@ public class AccountRepository(TicketServiceDbContext db) : IAccountRepository
     // Spec: local@domain.tld, no whitespace, exactly one @, non-empty local part, domain containing a dot.
     private static bool IsValidEmail(string email)
     {
-        if (email.Any(char.IsWhiteSpace)) return false;
+        if (email.Length > 254 || email.Any(char.IsWhiteSpace)) return false;
 
         var at = email.IndexOf('@');
         if (at <= 0 || email.IndexOf('@', at + 1) >= 0) return false;
