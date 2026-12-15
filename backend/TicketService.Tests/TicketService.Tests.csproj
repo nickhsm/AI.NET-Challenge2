@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\TicketService.Infrastructure\TicketService.Infrastructure.csproj" />
+    <ProjectReference Include="..\TicketService.API\TicketService.API.csproj" />
   </ItemGroup>
 
 </Project>

@@ -13,6 +13,7 @@ public class TicketServiceDbContext(DbContextOptions<TicketServiceDbContext> opt
     public DbSet<Trip> Trips => Set<Trip>();
     public DbSet<StopTime> StopTimes => Set<StopTime>();
     public DbSet<Transfer> Transfers => Set<Transfer>();
+    public DbSet<Account> Accounts => Set<Account>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -76,6 +77,12 @@ public class TicketServiceDbContext(DbContextOptions<TicketServiceDbContext> opt
             e.HasIndex(t => t.ToPlatformId);
             e.HasOne<Platform>().WithMany().HasForeignKey(t => t.FromPlatformId);
             e.HasOne<Platform>().WithMany().HasForeignKey(t => t.ToPlatformId);
+        });
+
+        modelBuilder.Entity<Account>(e =>
+        {
+            e.ToTable("Accounts");
+            e.HasIndex(a => a.Email).IsUnique();
         });
     }
 }
