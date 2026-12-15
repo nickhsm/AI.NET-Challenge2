@@ -29,7 +29,7 @@ public sealed class AccountFilter(IAccountRepository accounts) : IAsyncActionFil
         await next();
     }
 
-    public static bool TryParseAccountId(string header, out Guid accountId)
+    private static bool TryParseAccountId(string header, out Guid accountId)
     {
         accountId = Guid.Empty;
         if (!AuthenticationHeaderValue.TryParse(header, out var value)) return false;
