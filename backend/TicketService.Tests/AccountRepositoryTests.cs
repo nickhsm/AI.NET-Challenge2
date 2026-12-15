@@ -51,6 +51,16 @@ public class AccountRepositoryTests(TestDatabase database) : IClassFixture<TestD
     }
 
     [Fact]
+    public async Task Login_RejectsAnOverlongEmailWithoutCreatingAnAccount()
+    {
+        await database.ResetAsync();
+        var email = $"{new string('a', 243)}@example.com";
+
+        await Assert.ThrowsAsync<InvalidEmailException>(() => Repository().LoginAsync(email));
+        Assert.Equal(0, await database.Context.Accounts.CountAsync());
+    }
+
+    [Fact]
     public async Task FindById_ReturnsTheStoredAccountOrNull()
     {
         await database.ResetAsync();
