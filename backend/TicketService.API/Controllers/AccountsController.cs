@@ -11,12 +11,12 @@ namespace TicketService.API.Controllers;
 public class AccountsController(IAccountRepository accounts) : ControllerBase
 {
     [HttpPost("accounts/login")]
-    public async Task<ActionResult<LoginResponse>> Login(LoginRequest request, CancellationToken cancellationToken)
+    public async Task<ActionResult<LoginResponseDto>> Login(LoginRequestDto request, CancellationToken cancellationToken)
     {
         try
         {
             var account = await accounts.LoginAsync(request.Email ?? string.Empty, cancellationToken);
-            return Ok(account.ToLoginResponse());
+            return Ok(account.ToLoginResponseDto());
         }
         catch (InvalidEmailException exception)
         {
