@@ -422,7 +422,9 @@ public class AgentChatServiceTests
         var replay = await service.GetChatResponseAsync("session-1", "user@example.com");
 
         Assert.Equal("""{"ticket":"ok"}""", replay);
-        Assert.Equal(2, backend.Requests.Count(r => r.Path == "/api/tickets"));
+        var ticketRequests = backend.Requests.Where(r => r.Path == "/api/tickets").ToList();
+        Assert.Equal(2, ticketRequests.Count);
+        Assert.All(ticketRequests, r => Assert.Equal($"Bearer {AccountId}", r.Authorization));
     }
 
     [Fact]

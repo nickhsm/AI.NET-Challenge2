@@ -47,7 +47,7 @@ public sealed class AccountGuard(HttpClient http)
 
     private static void SavePending(ChatSession session, string toolName, JsonElement arguments)
     {
-        session.PendingAction ??= new PendingAction(toolName, arguments);
+        session.PendingAction ??= new PendingAction(toolName, arguments.Clone());
         session.AwaitingEmail = true;
     }
 
