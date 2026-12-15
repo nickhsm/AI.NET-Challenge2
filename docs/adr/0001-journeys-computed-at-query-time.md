@@ -13,4 +13,4 @@ When the assistant is asked whether a train runs from one station to another on 
 
 - A reseeded feed or a changed `MinChangeTime` changes answers immediately; nothing is cached.
 - Deep searches cost more and only run when nothing shallower matches.
-- The bot has to ask its `currentDate` tool before quoting a date; the backend has no idea what "next Monday" means.
+- The bot has to ask its `currentDateTime` tool before quoting a date; the backend has no idea what "next Monday" means.
