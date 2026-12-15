@@ -1,0 +1,15 @@
+using System.Text.Json;
+using Microsoft.Agents.AI;
+
+namespace TicketServiceBot.Core;
+
+internal sealed class ChatSession(AgentSession agentSession)
+{
+    public AgentSession AgentSession { get; } = agentSession;
+    public SemaphoreSlim Gate { get; } = new(1, 1);
+    public Guid? AccountId { get; set; }
+    public bool AwaitingEmail { get; set; }
+    public PendingAction? PendingAction { get; set; }
+}
+
+internal sealed record PendingAction(string ToolName, JsonElement Arguments);
