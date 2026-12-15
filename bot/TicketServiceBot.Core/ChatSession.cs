@@ -12,4 +12,4 @@ internal sealed class ChatSession(AgentSession agentSession)
     public PendingAction? PendingAction { get; set; }
 }
 
-internal sealed record PendingAction(string ToolName, JsonElement Arguments);
+internal sealed record PendingAction(string ToolName, JsonElement Arguments, bool OutcomeUnknown = false);
