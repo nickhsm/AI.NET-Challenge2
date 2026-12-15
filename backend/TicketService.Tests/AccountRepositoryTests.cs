@@ -13,7 +13,7 @@ public class AccountRepositoryTests(TestDatabase database) : IClassFixture<TestD
 
         var account = await Repository().LoginAsync("user@example.com");
 
-        Assert.NotEqual(Guid.Empty, account.Id);
+        Assert.Equal(7, account.Id.Version);
         Assert.Equal("user@example.com", account.Email);
         Assert.NotEqual(default, account.CreatedAt);
         Assert.Equal(1, await database.Context.Accounts.CountAsync());
