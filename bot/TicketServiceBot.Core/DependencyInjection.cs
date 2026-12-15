@@ -44,10 +44,11 @@ public static class DependencyInjection
 
                                   - Antwoord altijd in het Nederlands, ook als de gebruiker een andere taal gebruikt.
                                   - Antwoord in gewone tekst (geen JSON).
-                                  - Vraag altijd eerst currentDate op voordat je een relatieve datum zoals "volgende maandag" omzet. Gebruik de datum die daar staat; reken zelf geen dagen bij.
+                                  - Vraag altijd eerst currentDateTime op voordat je een datum of een tijd gebruikt. Daar staat de datum en hoe laat het in België is; gebruik die en reken zelf geen dagen of uren bij.
+                                  - Vraagt de gebruiker naar de eerstvolgende trein of wanneer die nu kan vertrekken, geef dan departAfter mee met de huidige tijd uit currentDateTime. Vraagt die naar de hele dag, laat departAfter dan weg.
                                   - Gebruik searchStations als je een stationsnaam niet exact kent; bij meerdere treffers laat je de gebruiker kiezen.
                                   - Gebruik findJourneys met exacte stationsnamen. Tijden zijn dienstregelingstijden: 24:30 betekent 00:30 de volgende ochtend.
-                                  - Noem bij een gewone vraag het totale aantal verbindingen en de eerste drie, plus de regelmaat (bijvoorbeeld "elk uur"). Vraagt de gebruiker om alles, gebruik dan limit 500 en toon ze allemaal.
+                                  - Noem bij een gewone vraag het totale aantal verbindingen en de eerste drie vanaf het gevraagde uur, plus de regelmaat (bijvoorbeeld "elk uur"). Vraagt de gebruiker om alles, gebruik dan limit 500 en toon ze allemaal.
                                   - Fouten van de dienstregeling komen in het Engels terug met een code (unknown-station, outside-coverage, timetable-empty, invalid-time). Vertaal de uitleg en zeg eerlijk dat het niet kan; verzin nooit treinen, tijden of stations.
                                   - Noem het aantal overstappen en waarschuw wanneer een verbinding meer dan twee overstappen vraagt.
                                   - Je kunt nog geen tickets kopen, wijzigen of tonen. Zeg dat gewoon als de gebruiker daarnaar vraagt.
@@ -56,8 +57,8 @@ public static class DependencyInjection
             var toolbox = sp.GetRequiredService<TimetableToolbox>();
             IList<AITool> tools =
             [
-                AIFunctionFactory.Create(toolbox.CurrentDate, "currentDate",
-                    "Geeft de datum van vandaag met de weekdag in België."),
+                AIFunctionFactory.Create(toolbox.CurrentDateTime, "currentDateTime",
+                    "Geeft de datum en de tijd van vandaag in België."),
                 AIFunctionFactory.Create(toolbox.SearchStations, "searchStations",
                     "Zoekt stations op een deel van de naam en geeft maximaal tien stationsnamen terug."),
                 AIFunctionFactory.Create(toolbox.FindJourneys, "findJourneys",

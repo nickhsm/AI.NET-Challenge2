@@ -6,17 +6,18 @@ namespace TicketServiceBot.Tests;
 public class TimetableToolboxTests
 {
     [Theory]
-    [InlineData("2026-12-14T08:00:00Z", "2026-12-14", "2026-12-21")] // Monday counts into next week
-    [InlineData("2026-12-16T08:00:00Z", "2026-12-16", "2026-12-21")]
-    [InlineData("2026-12-20T08:00:00Z", "2026-12-20", "2026-12-21")]
-    [InlineData("2026-12-14T23:30:00Z", "2026-12-15", "2026-12-21")] // Brussels is an hour ahead of UTC
-    public void CurrentDate_ReturnsTodayAndTheNextMonday(string utc, string today, string nextMonday)
+    [InlineData("2026-12-14T08:00:00Z", "2026-12-14", "09:00", "2026-12-21")] // Monday counts into next week
+    [InlineData("2026-12-16T08:00:00Z", "2026-12-16", "09:00", "2026-12-21")]
+    [InlineData("2026-12-20T08:00:00Z", "2026-12-20", "09:00", "2026-12-21")]
+    [InlineData("2026-12-14T23:30:00Z", "2026-12-15", "00:30", "2026-12-21")] // Brussels is an hour ahead of UTC
+    public void CurrentDateTime_ReturnsTodayTheTimeAndTheNextMonday(string utc, string today, string time, string nextMonday)
     {
         var toolbox = Toolbox(new StubHandler(_ => Ok("{}")), DateTimeOffset.Parse(utc));
 
-        var answer = toolbox.CurrentDate();
+        var answer = toolbox.CurrentDateTime();
 
         Assert.StartsWith(today, answer);
+        Assert.Contains($"het is nu {time}.", answer);
         Assert.Contains($"Volgende maandag: {nextMonday}", answer);
     }
 
