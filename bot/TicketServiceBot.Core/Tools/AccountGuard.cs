@@ -32,6 +32,8 @@ public sealed class AccountGuard(HttpClient http)
         using var request = _tools[toolName](arguments);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accountId.ToString());
 
+        // This call supersedes any earlier pending action; a 401 must save this one.
+        session.PendingAction = null;
         using var response = await http.SendAsync(request, cancellationToken);
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
 
