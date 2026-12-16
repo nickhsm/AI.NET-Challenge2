@@ -11,7 +11,6 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
     private const string InvalidEmail = "Ongeldig e-mailadres. Gebruik het formaat naam@voorbeeld.be.";
     private const string InvalidEmailPrompt = "Ongeldig e-mailadres. Geef een geldig e-mailadres op om in te loggen.";
     private const string BackendUnavailable = "De accountdienst is momenteel niet bereikbaar. Probeer het later opnieuw.";
-    private const string ActionUnreachable = "De actie is niet uitgevoerd omdat de ticketdienst niet bereikbaar is. Probeer het later opnieuw.";
     private const string ActionOutcomeUnknown = "De ticketdienst antwoordde niet op tijd. De actie is mogelijk wel uitgevoerd; controleer dat voordat je het opnieuw probeert.";
     private const string LoggedOut = "Je bent uitgelogd.";
     private const string Cancelled = "De actie is geannuleerd.";
@@ -117,11 +116,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 {
                     replay = await guard.CallAsync(pending.ToolName, pending.Arguments);
                 }
-                catch (HttpRequestException)
-                {
-                    return ActionUnreachable;
-                }
-                catch (TaskCanceledException)
+                catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
                 {
                     session.PendingAction = pending with { OutcomeUnknown = true };
                     return ActionOutcomeUnknown;
@@ -130,11 +125,18 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 if (session.AwaitingEmail)
                     return LoginPrompt;
 
-                var response = await agent.RunAsync(
-                    $"De actie '{pending.ToolName}' is al uitgevoerd en gaf dit resultaat: {replay}. "
-                    + "Vat het resultaat in het Nederlands samen voor de gebruiker en voer de actie niet opnieuw uit.",
-                    session.AgentSession);
-                return response.Text;
+                try
+                {
+                    var response = await agent.RunAsync(
+                        $"De actie '{pending.ToolName}' is al uitgevoerd en gaf dit resultaat: {replay}. "
+                        + "Vat het resultaat in het Nederlands samen voor de gebruiker en voer de actie niet opnieuw uit.",
+                        session.AgentSession);
+                    return response.Text;
+                }
+                catch (Exception)
+                {
+                    return $"De actie '{pending.ToolName}' is al uitgevoerd en gaf dit resultaat: {replay}.";
+                }
             }
 
             return LoginSucceeded;
