@@ -7,14 +7,15 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     private static readonly CultureInfo Dutch = CultureInfo.GetCultureInfo("nl-BE");
     private static readonly TimeZoneInfo Belgium = TimeZoneInfo.FindSystemTimeZoneById("Europe/Brussels");
 
-    // Includes the next Monday and the next two days so the model never has to add days itself.
-    public string CurrentDate()
+    // Includes the time and the next Monday, so the model never has to add days or hours itself.
+    public string CurrentDateTime()
     {
-        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(time.GetUtcNow().UtcDateTime, Belgium));
+        var now = TimeZoneInfo.ConvertTime(time.GetUtcNow(), Belgium);
+        var today = DateOnly.FromDateTime(now.DateTime);
         var daysUntilMonday = ((int)DayOfWeek.Monday - (int)today.DayOfWeek + 7) % 7;
         var nextMonday = today.AddDays(daysUntilMonday == 0 ? 7 : daysUntilMonday);
 
-        return $"{Day(today)} ({today.ToString("dddd", Dutch)}). " +
+        return $"{Day(today)} ({today.ToString("dddd", Dutch)}), het is nu {now:HH:mm}. " +
                $"Volgende maandag: {Day(nextMonday)}. " +
                $"Morgen: {Day(today.AddDays(1))}. Overmorgen: {Day(today.AddDays(2))}.";
     }
