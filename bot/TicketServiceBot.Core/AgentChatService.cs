@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
 using TicketServiceBot.Core.Tools;
 
 namespace TicketServiceBot.Core;
@@ -110,10 +111,10 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
             if (session.PendingAction is { } pending)
             {
-                using var _ = guard.UseSession(session);
                 string replay;
                 try
                 {
+                    using var _ = guard.UseSession(session);
                     replay = await guard.CallAsync(pending.ToolName, pending.Arguments);
                 }
                 catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
@@ -130,7 +131,8 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                     var response = await agent.RunAsync(
                         $"De actie '{pending.ToolName}' is al uitgevoerd en gaf dit resultaat: {replay}. "
                         + "Vat het resultaat in het Nederlands samen voor de gebruiker en voer de actie niet opnieuw uit.",
-                        session.AgentSession);
+                        session.AgentSession,
+                        new ChatClientAgentRunOptions(new ChatOptions { ToolMode = ChatToolMode.None }));
                     return response.Text;
                 }
                 catch (Exception)

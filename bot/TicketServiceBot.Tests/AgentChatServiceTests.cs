@@ -523,6 +523,48 @@ public class AgentChatServiceTests
         Assert.Equal(otherArguments.GetRawText(), ticketRequests[^1].Body);
     }
 
+    [Fact]
+    public async Task ReplaySummary_DisablesToolsAndCannotInvokeGuardedActionAgain()
+    {
+        var ticketCalls = 0;
+        var backend = new StubBackend((request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/accounts/login")
+                return LoginOk();
+
+            ticketCalls++;
+            return Json(HttpStatusCode.OK, """{"ticket":"ok"}""");
+        });
+        var guard = Guard(backend);
+        Exception? summaryToolError = null;
+        var agent = new FakeAgent(onRun: async message =>
+        {
+            if (message == "buy ticket")
+                await guard.CallAsync("buyTicket", BuyTicketArgs);
+            else if (message.Contains("Vat het resultaat"))
+            {
+                try
+                {
+                    await guard.CallAsync("buyTicket", BuyTicketArgs);
+                }
+                catch (Exception exception)
+                {
+                    summaryToolError = exception;
+                }
+            }
+        });
+        var service = Service(agent, backend, guard);
+
+        await service.GetChatResponseAsync("session-1", "buy ticket");
+        var replay = await service.GetChatResponseAsync("session-1", "$login user@example.com");
+
+        Assert.Equal("agent reply", replay);
+        Assert.Equal(1, ticketCalls);
+        Assert.IsType<InvalidOperationException>(summaryToolError);
+        var summaryOptions = Assert.IsType<ChatClientAgentRunOptions>(agent.RunOptions[^1]);
+        Assert.Equal(ChatToolMode.None, summaryOptions.ChatOptions?.ToolMode);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -686,6 +728,7 @@ public class AgentChatServiceTests
         private int _sessionCreations;
 
         public List<string> Runs { get; } = [];
+        public List<AgentRunOptions?> RunOptions { get; } = [];
         public int SessionCreations => _sessionCreations;
 
         protected override async ValueTask<AgentSession> CreateSessionCoreAsync(CancellationToken cancellationToken = default)
@@ -704,6 +747,7 @@ public class AgentChatServiceTests
         {
             var text = string.Concat(messages.SelectMany(m => m.Contents.OfType<TextContent>()).Select(t => t.Text));
             Runs.Add(text);
+            RunOptions.Add(options);
             if (onRun is not null)
                 await onRun(text);
             if (fail?.Invoke(text) is { } exception)
