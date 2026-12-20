@@ -58,18 +58,41 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         var day = await LoadDayAsync(date, stations, cancellationToken);
         var filters = new Filters(departAfter, departBefore, arriveAfter, arriveBefore);
 
-        // Only widen the search when nothing shallower matches.
+        // Only widen the search when nothing shallower matches, except when a departure time is
+        // given: then keep connections that leave before the earliest journey found so far.
+        var journeys = new List<JourneyResult>();
+        DateTime? earliestDeparture = null;
         for (var legs = 1; legs <= MaxLegs; legs++)
         {
-            var journeys = FindWithLegs(day, fromStation, toStation, date, legs, filters);
-            if (journeys.Count > 0)
-                return journeys
-                    .OrderBy(journey => journey.Legs[0].Departure)
-                    .ThenBy(journey => journey.Legs[^1].Arrival)
-                    .ToList();
+            var legFilters = filters;
+            if (earliestDeparture is { } cutoff)
+            {
+                var limit = cutoff - date.ToDateTime(TimeOnly.MinValue);
+                legFilters = filters with
+                {
+                    DepartBefore = filters.DepartBefore is { } before && before < limit ? before : limit
+                };
+            }
+
+            var found = FindWithLegs(day, fromStation, toStation, date, legs, legFilters)
+                .Where(journey => journey.Changes == legs - 1)
+                .ToList();
+            if (journeys.Count == 0)
+            {
+                if (found.Count == 0) continue;
+                journeys.AddRange(found);
+                if (departAfter is null) break;
+                earliestDeparture = found.Min(journey => journey.Legs[0].Departure);
+                continue;
+            }
+
+            journeys.AddRange(found.Where(journey => journey.Legs[0].Departure < earliestDeparture));
         }
 
-        return [];
+        return journeys
+            .OrderBy(journey => journey.Legs[0].Departure)
+            .ThenBy(journey => journey.Legs[^1].Arrival)
+            .ToList();
     }
 
     private static UnknownStationException Suggest(string name, List<Station> stations) =>

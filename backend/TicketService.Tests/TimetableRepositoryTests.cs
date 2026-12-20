@@ -25,6 +25,23 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
     }
 
     [Fact]
+    public async Task FindJourneys_KeepsAnEarlierConnectionWhenADirectJourneyExists()
+    {
+        await SeedAsync();
+
+        var journeys = await Repository().FindJourneysAsync(
+            "Lommel", "Antwerpen-Centraal", Monday, departAfter: TimeSpan.FromMinutes(7 * 60 + 30));
+
+        Assert.Equal(4, journeys.Count);
+        Assert.Equal(["200", "310"], journeys[0].Legs.Select(leg => leg.TrainNumber));
+        Assert.Equal(1, journeys[0].Changes);
+        Assert.Equal(new DateTime(2026, 12, 21, 7, 30, 0), journeys[0].Legs[0].Departure);
+        Assert.Equal(
+            ["07:30", "08:00", "10:00", "11:00"],
+            journeys.Select(journey => journey.Legs[0].Departure.ToString("HH:mm")));
+    }
+
+    [Fact]
     public async Task FindJourneys_FallsBackToAChangeAndRespectsTheChangeTime()
     {
         await SeedAsync();

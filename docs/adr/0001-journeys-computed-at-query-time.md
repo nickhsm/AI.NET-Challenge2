@@ -1,6 +1,6 @@
 # Journeys are computed from the timetable on every query
 
-When the assistant is asked whether a train runs from one station to another on a date, the backend searches the imported **Timetable** per request instead of keeping a precomputed index of journeys. The search reads the **ServiceDates** of the requested date, tries direct **Trips** first, and only widens to one, two, then up to four changes when nothing shallower exists; every change is bounded by the **Station**'s **Change time**. Answers carry the service date and local date-times, so a train that leaves Monday 23:30 and arrives Tuesday 01:10 is still Monday's train. Results are returned in departure order with an optional `limit`, and a `total` so the assistant can say "17 connections, here are the first 10".
+When the assistant is asked whether a train runs from one station to another on a date, the backend searches the imported **Timetable** per request instead of keeping a precomputed index of journeys. The search reads the **ServiceDates** of the requested date, tries direct **Trips** first, and only widens to one, two, then up to four changes when nothing shallower exists — except when a `departAfter` time is given, where deeper searches still run to keep connections that leave before the earliest journey found; every change is bounded by the **Station**'s **Change time**. Answers carry the service date and local date-times, so a train that leaves Monday 23:30 and arrives Tuesday 01:10 is still Monday's train. Results are returned in departure order with an optional `limit`, and a `total` so the assistant can say "17 connections, here are the first 10".
 
 ## Considered Options
 
@@ -12,5 +12,5 @@ When the assistant is asked whether a train runs from one station to another on 
 ## Consequences
 
 - A reseeded feed or a changed `MinChangeTime` changes answers immediately; nothing is cached.
-- Deep searches cost more and only run when nothing shallower matches.
+- Deep searches cost more and only run when nothing shallower matches or when a `departAfter` time is given.
 - The bot has to ask its `currentDateTime` tool before quoting a date; the backend has no idea what "next Monday" means.
