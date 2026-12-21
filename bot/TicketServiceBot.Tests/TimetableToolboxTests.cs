@@ -52,7 +52,25 @@ public class TimetableToolboxTests
         Assert.Equal(tomorrow, result);
         Assert.Collection(queries,
             today => Assert.EndsWith("&date=2026-12-14&limit=1&departAfter=09:00&departBefore=23:59", today),
-            nextDay => Assert.EndsWith("&date=2026-12-15&limit=1&departBefore=23:59", nextDay));
+            nextDay => Assert.EndsWith("&date=2026-12-15&limit=1&departAfter=00:00&departBefore=23:59", nextDay));
+    }
+
+    [Fact]
+    public async Task FindJourneys_WithoutDateOrTimeReturnsTomorrowsEarlierConnectingJourney()
+    {
+        const string connecting = """{"total":1,"journeys":[{"date":"2026-12-15","legs":[{"departure":"2026-12-15T00:30:00"}]}]}""";
+        // Like the repository: without departAfter it stops at the first direct journey at 06:00.
+        const string direct = """{"total":1,"journeys":[{"date":"2026-12-15","legs":[{"departure":"2026-12-15T06:00:00"}]}]}""";
+        var handler = new StubHandler(request =>
+        {
+            var query = Uri.UnescapeDataString(request.RequestUri!.Query);
+            if (query.Contains("date=2026-12-14")) return Ok("""{"total":0,"journeys":[]}""");
+            return Ok(query.Contains("departAfter=00:00") ? connecting : direct);
+        });
+
+        var result = await Toolbox(handler).FindJourneys("Lommel", "Antwerpen-Centraal");
+
+        Assert.Equal(connecting, result);
     }
 
     [Theory]
