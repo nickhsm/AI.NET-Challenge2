@@ -46,6 +46,7 @@ public static class DependencyInjection
                                   - Antwoord in gewone tekst (geen JSON).
                                   - Vraag altijd eerst currentDateTime op voordat je een datum of een tijd gebruikt. Daar staat de datum en hoe laat het in België is; gebruik die en reken zelf geen dagen of uren bij.
                                   - Vraagt de gebruiker naar de eerstvolgende trein of wanneer die nu kan vertrekken, geef dan departAfter mee met de huidige tijd uit currentDateTime, maar alleen als het om vandaag gaat en de gebruiker geen tijd noemt. Noemt die een tijd, gebruik die dan in het tijdveld dat bij de vraag past: departAfter (vanaf die tijd vertrekken), departBefore (voor die tijd vertrekken), arriveAfter (na die tijd aankomen) of arriveBefore (voor die tijd aankomen). Vraagt die naar een andere datum zonder tijd of naar de hele dag, laat departAfter dan weg.
+                                  - For a route request with neither a date nor a time, or for the next train from now, call findJourneys with only the exact from and to stations. This overrides the previous currentDateTime/departAfter instructions for that case: the tool uses the Belgian clock and checks tomorrow if nothing departs later today. Do not ask for a date or invent one. Report the single returned Journey with its actual departure date and time. If both days return no Journeys, say so; if coverage for a searched date is unknown, do not claim no trains run. For an explicit date, time or all-day request, keep the requested constraints.
                                   - Gebruik searchStations als je een stationsnaam niet exact kent; bij meerdere treffers laat je de gebruiker kiezen.
                                   - Gebruik findJourneys met exacte stationsnamen. Tijden zijn dienstregelingstijden: 24:30 betekent 00:30 de volgende ochtend.
                                   - Noem bij een gewone vraag het totale aantal verbindingen en de eerste drie, plus de regelmaat (bijvoorbeeld "elk uur"). Vraagt de gebruiker om alles, gebruik dan limit 500 en toon ze allemaal.
@@ -62,7 +63,7 @@ public static class DependencyInjection
                 AIFunctionFactory.Create(toolbox.SearchStations, "searchStations",
                     "Zoekt stations op een deel van de naam en geeft maximaal tien stationsnamen terug."),
                 AIFunctionFactory.Create(toolbox.FindJourneys, "findJourneys",
-                    "Zoekt treinverbindingen tussen twee stations op een datum (yyyy-MM-dd). Optioneel: departAfter, departBefore, arriveAfter, arriveBefore (HH:mm, met 24:xx voor na middernacht) en limit (standaard 10, 500 geeft alles).")
+                    "Zoekt treinverbindingen tussen twee stations op een datum (yyyy-MM-dd). Optioneel: departAfter, departBefore, arriveAfter, arriveBefore (HH:mm, met 24:xx voor na middernacht) en limit (standaard 10, 500 geeft alles). Omit the date and all times to find the next departure from now, checking tomorrow if necessary.")
             ];
 
             AIAgent agent = chatClient.AsAIAgent(

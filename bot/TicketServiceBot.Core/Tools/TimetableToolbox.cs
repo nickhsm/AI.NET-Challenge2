@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 
 namespace TicketServiceBot.Core.Tools;
 
@@ -26,7 +27,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     public Task<string> FindJourneys(
         string from,
         string to,
-        string date,
+        string? date = null,
         string? departAfter = null,
         string? departBefore = null,
         string? arriveAfter = null,
@@ -34,6 +35,17 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         int limit = 10,
         CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(date))
+        {
+            var now = TimeZoneInfo.ConvertTime(time.GetUtcNow(), Belgium);
+            var today = DateOnly.FromDateTime(now.DateTime);
+            if (string.IsNullOrWhiteSpace(departAfter) && string.IsNullOrWhiteSpace(departBefore) &&
+                string.IsNullOrWhiteSpace(arriveAfter) && string.IsNullOrWhiteSpace(arriveBefore))
+                return FindNextJourney(from, to, today, now.ToString("HH:mm", CultureInfo.InvariantCulture), cancellationToken);
+
+            date = Day(today);
+        }
+
         var query = $"api/journeys?from={Uri.EscapeDataString(from)}&to={Uri.EscapeDataString(to)}&date={Uri.EscapeDataString(date)}&limit={limit}";
         if (!string.IsNullOrWhiteSpace(departAfter)) query += $"&departAfter={Uri.EscapeDataString(departAfter)}";
         if (!string.IsNullOrWhiteSpace(departBefore)) query += $"&departBefore={Uri.EscapeDataString(departBefore)}";
@@ -41,6 +53,32 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         if (!string.IsNullOrWhiteSpace(arriveBefore)) query += $"&arriveBefore={Uri.EscapeDataString(arriveBefore)}";
 
         return Get(query, cancellationToken);
+    }
+
+    private async Task<string> FindNextJourney(string from, string to, DateOnly today, string now, CancellationToken cancellationToken)
+    {
+        // GTFS can put tomorrow's departures on today's service date; compare one calendar day at a time.
+        var result = await FindJourneys(from, to, Day(today), departAfter: now, departBefore: "23:59",
+            limit: 1, cancellationToken: cancellationToken);
+        if (!HasNoDepartures(result)) return result;
+
+        return await FindJourneys(from, to, Day(today.AddDays(1)), departBefore: "23:59",
+            limit: 1, cancellationToken: cancellationToken);
+    }
+
+    private static bool HasNoDepartures(string result)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(result);
+            return json.RootElement.ValueKind == JsonValueKind.Object &&
+                json.RootElement.TryGetProperty("journeys", out var journeys) &&
+                journeys.ValueKind == JsonValueKind.Array && journeys.GetArrayLength() == 0;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static string Day(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
