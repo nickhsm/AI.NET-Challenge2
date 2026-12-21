@@ -62,7 +62,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             limit: 1, cancellationToken: cancellationToken);
         if (!HasNoDepartures(result)) return result;
 
-        return await FindJourneys(from, to, Day(today.AddDays(1)), departBefore: "23:59",
+        return await FindJourneys(from, to, Day(today.AddDays(1)), departAfter: "00:00", departBefore: "23:59",
             limit: 1, cancellationToken: cancellationToken);
     }
 
