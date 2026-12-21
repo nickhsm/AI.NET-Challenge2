@@ -19,14 +19,14 @@ public sealed class AccountGuard(HttpClient http)
         return new SessionScope(this, previous);
     }
 
-    public async Task<string> CallAsync(string toolName, JsonElement arguments, CancellationToken cancellationToken = default)
+    public async Task<ToolResult> CallAsync(string toolName, JsonElement arguments, CancellationToken cancellationToken = default)
     {
         var session = _session.Value ?? throw new InvalidOperationException("Account-bound tools require a chat session.");
 
         if (session.AccountId is not Guid accountId)
         {
             SavePending(session, toolName, arguments);
-            return AgentChatService.LoginPrompt;
+            return new ToolResult(false, AgentChatService.LoginPrompt);
         }
 
         using var request = _tools[toolName](arguments);
@@ -41,11 +41,13 @@ public sealed class AccountGuard(HttpClient http)
         {
             session.AccountId = null;
             SavePending(session, toolName, arguments);
-            return AgentChatService.LoginPrompt;
+            return new ToolResult(false, AgentChatService.LoginPrompt);
         }
 
         session.PendingAction = null;
-        return response.IsSuccessStatusCode ? body : $"HTTP {(int)response.StatusCode}: {body}";
+        return response.IsSuccessStatusCode
+            ? new ToolResult(true, body)
+            : new ToolResult(false, $"HTTP {(int)response.StatusCode}: {body}");
     }
 
     private static void SavePending(ChatSession session, string toolName, JsonElement arguments)
@@ -67,6 +69,8 @@ public sealed class AccountGuard(HttpClient http)
             return false;
         }
     }
+
+    public sealed record ToolResult(bool IsSuccess, string Body);
 
     private sealed record ProblemResponse(string? Title);
 
