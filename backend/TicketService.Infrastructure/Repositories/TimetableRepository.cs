@@ -13,6 +13,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
     private const int StationMatchCount = 10;
     private const int SuggestionCount = 5;
     private const int MaxLegs = 5;
+    private const int GtfsBusRouteType = 3;
 
     // Nobody waits longer than this at one station while changing trains.
     private static readonly TimeSpan MaxChangeWait = TimeSpan.FromHours(2);
@@ -86,12 +87,14 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         var services = db.ServiceDates.Where(serviceDate => serviceDate.Date == date).Select(serviceDate => serviceDate.ServiceId);
         var rows = await (from stopTime in db.StopTimes
                           join trip in db.Trips on stopTime.TripId equals trip.Id
+                          join route in db.Routes on trip.RouteId equals route.Id
                           join platform in db.Platforms on stopTime.PlatformId equals platform.Id
                           where services.Contains(trip.ServiceId)
                           select new
                           {
                               trip.Id,
                               trip.TrainNumber,
+                              IsBus = route.Type == GtfsBusRouteType,
                               platform.StationId,
                               stopTime.StopSequence,
                               stopTime.ArrivalTime,
@@ -104,6 +107,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
             .Select(row => new Call(
                 row.Id,
                 row.TrainNumber,
+                row.IsBus,
                 row.StationId,
                 row.StopSequence,
                 row.ArrivalTime,
@@ -173,7 +177,9 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
                 day.Names[call.StationId],
                 call.TrainNumber,
                 At(date, boarding.Departure),
-                At(date, call.Arrival)));
+                At(date, call.Arrival),
+                trip.Skip(boardIndex).Take(index - boardIndex + 1).Select(stop => day.Names[stop.StationId]).ToArray(),
+                call.IsBus));
 
             if (reachesDestination &&
                 (filters.ArriveAfter is not { } arriveAfter || call.Arrival >= arriveAfter))
@@ -237,6 +243,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
     private sealed record Call(
         int TripId,
         string TrainNumber,
+        bool IsBus,
         int StationId,
         int StopSequence,
         TimeSpan Arrival,

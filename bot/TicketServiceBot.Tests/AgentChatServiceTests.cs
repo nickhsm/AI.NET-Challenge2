@@ -694,7 +694,8 @@ public class AgentChatServiceTests
     private static AgentChatService Service(FakeAgent agent, StubBackend backend, AccountGuard? guard = null) =>
         new(agent,
             new AccountToolbox(new HttpClient(backend) { BaseAddress = new Uri("http://tickets") }),
-            guard ?? new AccountGuard(new HttpClient(backend) { BaseAddress = new Uri("http://tickets") }));
+            guard ?? new AccountGuard(new HttpClient(backend) { BaseAddress = new Uri("http://tickets") }),
+            new TimetableToolbox(new HttpClient(backend) { BaseAddress = new Uri("http://tickets") }, TimeProvider.System));
 
     private static AccountGuard Guard(StubBackend backend)
     {

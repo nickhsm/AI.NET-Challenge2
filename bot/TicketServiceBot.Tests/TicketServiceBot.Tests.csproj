@@ -19,7 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\TicketServiceBot.Core\TicketServiceBot.Core.csproj" />
+    <ProjectReference Include="..\TicketServiceBot.API\TicketServiceBot.API.csproj" />
   </ItemGroup>
 
 </Project>

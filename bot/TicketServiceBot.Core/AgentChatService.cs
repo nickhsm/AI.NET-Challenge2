@@ -1,11 +1,12 @@
 using System.Collections.Concurrent;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using TicketServiceBot.Core.AdaptiveCardBuilders;
 using TicketServiceBot.Core.Tools;
 
 namespace TicketServiceBot.Core;
 
-public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGuard guard)
+public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGuard guard, TimetableToolbox timetable)
 {
     internal const string LoginPrompt = "Geef je e-mailadres op om in te loggen.";
     private const string LoginSucceeded = "Je bent ingelogd.";
@@ -40,8 +41,12 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return LoginPrompt;
 
             using var _ = guard.UseSession(session);
-            var response = await agent.RunAsync(input, session.AgentSession);
-            return session.AwaitingEmail ? LoginPrompt : response.Text;
+            var reply = await timetable.RunJourneyTurnAsync(async () =>
+                (await agent.RunAsync(input, session.AgentSession)).Text);
+            if (session.AwaitingEmail)
+                return LoginPrompt;
+
+            return reply.Journey is { } journey ? JourneyCardBuilder.Build(journey) : PlainText(reply.Text);
         }
         finally
         {
@@ -136,7 +141,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                         outcome + " Vat het resultaat in het Nederlands samen voor de gebruiker en voer de actie niet opnieuw uit.",
                         session.AgentSession,
                         new ChatClientAgentRunOptions(new ChatOptions { ToolMode = ChatToolMode.None }));
-                    return response.Text;
+                    return PlainText(response.Text);
                 }
                 catch (Exception)
                 {
@@ -160,6 +165,9 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             _ => new Lazy<Task<ChatSession>>(async () => new ChatSession(await agent.CreateSessionAsync())));
         return lazy.Value;
     }
+
+    // GatewayBot can interpret a JSON object in Reply as a card; model text must not take that path.
+    private static string PlainText(string text) => text.TrimStart().StartsWith('{') ? $"Tekst: {text}" : text;
 
     private static bool LooksLikeEmail(string input) =>
         input.Contains('@') && !input.Any(char.IsWhiteSpace);
