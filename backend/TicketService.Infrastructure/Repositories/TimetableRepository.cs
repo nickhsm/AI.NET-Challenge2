@@ -49,13 +49,20 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         var first = await db.ServiceDates.MinAsync(serviceDate => (DateOnly?)serviceDate.Date, cancellationToken);
         var last = await db.ServiceDates.MaxAsync(serviceDate => (DateOnly?)serviceDate.Date, cancellationToken);
         if (first is null || last is null) throw new TimetableEmptyException();
-        if (date < first || date > last) throw new OutsideTimetableCoverageException(date, first.Value, last.Value);
+
+        // The last service date's trips may run past midnight into the next calendar day.
+        var afterLastServiceDate = date == last.Value.AddDays(1)
+            ? await LoadDayAsync(date, stations, cancellationToken)
+            : null;
+        if ((date < first || date > last) &&
+            (afterLastServiceDate is null || afterLastServiceDate.Departures.Count == 0))
+            throw new OutsideTimetableCoverageException(date, first.Value, last.Value);
 
         var fromStation = byName.TryGetValue(from, out var foundFrom) ? foundFrom : throw Suggest(from, stations);
         var toStation = byName.TryGetValue(to, out var foundTo) ? foundTo : throw Suggest(to, stations);
         if (fromStation.Id == toStation.Id) return [];
 
-        var day = await LoadDayAsync(date, stations, cancellationToken);
+        var day = afterLastServiceDate ?? await LoadDayAsync(date, stations, cancellationToken);
         var filters = new Filters(departAfter, departBefore, arriveAfter, arriveBefore);
 
         // Only widen the search when nothing shallower matches, except when a departure time is
