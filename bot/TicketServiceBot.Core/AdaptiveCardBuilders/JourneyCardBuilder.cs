@@ -5,7 +5,22 @@ namespace TicketServiceBot.Core.AdaptiveCardBuilders;
 
 internal static class JourneyCardBuilder
 {
-    public static string Build(JourneyDetails journey, string companionText)
+    public static string Build(JourneyDetails[] journeys, string companionText)
+    {
+        var body = journeys.Length == 1 ? Route(journeys[0]) : Departures(journeys);
+        if (!string.IsNullOrWhiteSpace(companionText))
+            body.Add(new { type = "TextBlock", text = companionText, wrap = true, separator = true });
+
+        return JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["$schema"] = "http://adaptivecards.io/schemas/adaptive-card.json",
+            ["type"] = "AdaptiveCard",
+            ["version"] = "1.0",
+            ["body"] = body
+        });
+    }
+
+    private static List<object> Route(JourneyDetails journey)
     {
         var first = journey.Legs[0];
         var last = journey.Legs[^1];
@@ -28,19 +43,29 @@ internal static class JourneyCardBuilder
                 weight = "Bolder",
                 wrap = true
             });
-            body.Add(new { type = "TextBlock", text = string.Join(" → ", leg.Stops), wrap = true });
+            foreach (var station in leg.Stops)
+                body.Add(new { type = "TextBlock", text = station, wrap = true, spacing = "Small" });
         }
 
-        if (!string.IsNullOrWhiteSpace(companionText))
-            body.Add(new { type = "TextBlock", text = companionText, wrap = true, separator = true });
+        return body;
+    }
 
-        return JsonSerializer.Serialize(new Dictionary<string, object>
+    private static List<object> Departures(JourneyDetails[] journeys)
+    {
+        var body = new List<object>
         {
-            ["$schema"] = "http://adaptivecards.io/schemas/adaptive-card.json",
-            ["type"] = "AdaptiveCard",
-            ["version"] = "1.0",
-            ["body"] = body
-        });
+            new { type = "TextBlock", text = "Vertrektijden", size = "Large", weight = "Bolder", wrap = true }
+        };
+        for (var index = 0; index < journeys.Length; index++)
+        {
+            var legs = journeys[index].Legs;
+            var first = legs[0];
+            var last = legs[^1];
+            var text = $"{index + 1}. {first.From} → {last.To} · {Time(first.Departure)} → {Time(last.Arrival)} · Overstappen: {legs.Length - 1}";
+            body.Add(new { type = "TextBlock", text, wrap = true });
+        }
+        body.Add(new { type = "TextBlock", text = "Kies een reisnummer om het traject te zien.", wrap = true });
+        return body;
     }
 
     private static string Time(DateTime value) => value.ToString("dd/MM HH:mm", CultureInfo.InvariantCulture);

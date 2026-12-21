@@ -17,7 +17,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     };
     private readonly AsyncLocal<JourneyTurn?> _turn = new();
 
-    internal async Task<(string Text, JourneyDetails? Journey)> RunJourneyTurnAsync(Func<Task<string>> run)
+    internal async Task<(string Text, JourneyDetails[]? CardJourneys)> RunJourneyTurnAsync(
+        bool cardRequested, Func<Task<string>> run)
     {
         var previous = _turn.Value;
         var turn = new JourneyTurn();
@@ -25,7 +26,24 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         try
         {
             var text = await run();
-            return (text, turn.Selected);
+            if (turn.SelectionAttempted)
+                return (text, turn.Selected is { } selected ? [selected] : null);
+
+            // shortcut: skip automatic cards for ambiguous multi-search turns; use showJourney to select explicitly.
+            if ((cardRequested || turn.AsCard) && turn.SearchCount == 1 &&
+                turn.Searches.Values.SingleOrDefault() is { } results)
+            {
+                var journeys = new JourneyDetails[results.Count];
+                for (var index = 0; index < results.Count; index++)
+                {
+                    if (ReadJourney(results[index]) is not { } journey)
+                        return (text, null);
+                    journeys[index] = journey;
+                }
+                return (text, journeys);
+            }
+
+            return (text, null);
         }
         finally
         {
@@ -57,8 +75,17 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         string? arriveAfter = null,
         string? arriveBefore = null,
         int limit = 10,
+        bool asCard = false,
         CancellationToken cancellationToken = default)
     {
+        var turn = _turn.Value;
+        if (turn is not null)
+        {
+            Interlocked.Increment(ref turn.SearchCount);
+            if (asCard)
+                turn.AsCard = true;
+        }
+
         var query = $"api/journeys?from={Uri.EscapeDataString(from)}&to={Uri.EscapeDataString(to)}&date={Uri.EscapeDataString(date)}&limit={limit}";
         if (!string.IsNullOrWhiteSpace(departAfter)) query += $"&departAfter={Uri.EscapeDataString(departAfter)}";
         if (!string.IsNullOrWhiteSpace(departBefore)) query += $"&departBefore={Uri.EscapeDataString(departBefore)}";
@@ -66,15 +93,15 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         if (!string.IsNullOrWhiteSpace(arriveBefore)) query += $"&arriveBefore={Uri.EscapeDataString(arriveBefore)}";
 
         var body = await Get(query, cancellationToken);
-        if (_turn.Value is not { } turn || !body.TrimStart().StartsWith('{'))
+        if (turn is null || !body.TrimStart().StartsWith('{'))
             return body;
 
         try
         {
-            if (JsonNode.Parse(body) is JsonObject result && result["journeys"] is JsonArray { Count: > 0 } journeys)
+            if (JsonNode.Parse(body, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false })
+                    is JsonObject result && result["journeys"] is JsonArray { Count: > 0 } journeys)
             {
                 var searchId = Guid.NewGuid().ToString("N");
-                turn.Searches[searchId] = journeys;
                 var summaries = (JsonArray)journeys.DeepClone();
                 foreach (var journey in summaries.OfType<JsonObject>())
                 {
@@ -84,7 +111,9 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 }
                 result["journeys"] = summaries;
                 result["searchId"] = searchId;
-                return result.ToJsonString();
+                var summary = result.ToJsonString();
+                turn.Searches[searchId] = journeys;
+                return summary;
             }
         }
         catch (JsonException)
@@ -100,33 +129,42 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         if (_turn.Value is not { } turn)
             return "A journey can only be shown during a chat turn.";
 
+        turn.SelectionAttempted = true;
         turn.Selected = null;
         if (string.IsNullOrEmpty(searchId) || !turn.Searches.TryGetValue(searchId, out var journeys) ||
             number < 1 || number > journeys.Count)
             return "Choose a valid journey number from a findJourneys result in this turn.";
 
+        turn.Selected = ReadJourney(journeys[number - 1]);
+        return turn.Selected is not null
+            ? "The bot will show the selected journey as a card."
+            : "This journey has no valid station details. Explain that the route cannot be displayed.";
+    }
+
+    private static JourneyDetails? ReadJourney(JsonNode? node)
+    {
         try
         {
-            var journey = journeys[number - 1].Deserialize<JourneyDetails>(JourneyJson);
+            var journey = node.Deserialize<JourneyDetails>(JourneyJson);
             if (journey is { Legs.Length: > 0 } && journey.Legs.All(leg => leg is { Stops.Length: >= 2 } &&
                     !leg.Stops.Any(string.IsNullOrWhiteSpace) && leg.Stops[0] == leg.From && leg.Stops[^1] == leg.To))
-            {
-                turn.Selected = journey;
-                return "The bot will show the selected journey as a card.";
-            }
+                return journey;
         }
         catch (JsonException)
         {
             // Old or malformed timetable responses cannot supply an authoritative card.
         }
 
-        return "This journey has no valid station details. Explain that the route cannot be displayed.";
+        return null;
     }
 
     private sealed class JourneyTurn
     {
         public ConcurrentDictionary<string, JsonArray> Searches { get; } = new();
         public JourneyDetails? Selected { get; set; }
+        public bool SelectionAttempted { get; set; }
+        public bool AsCard { get; set; }
+        public int SearchCount;
     }
 
     private static string Day(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);

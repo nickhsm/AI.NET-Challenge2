@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using TicketServiceBot.Core.AdaptiveCardBuilders;
@@ -42,13 +43,13 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return LoginPrompt;
 
             using var _ = guard.UseSession(session);
-            var reply = await timetable.RunJourneyTurnAsync(async () =>
+            var reply = await timetable.RunJourneyTurnAsync(RequestsTimetableCard(input), async () =>
                 (await agent.RunAsync(input, session.AgentSession)).Text);
             if (session.AwaitingEmail)
                 return LoginPrompt;
 
-            return reply.Journey is { } journey
-                ? JourneyCardBuilder.Build(journey, IsAdaptiveCard(reply.Text) ? "" : reply.Text)
+            return reply.CardJourneys is { } journeys
+                ? JourneyCardBuilder.Build(journeys, IsAdaptiveCard(reply.Text) ? "" : reply.Text)
                 : PlainText(reply.Text);
         }
         finally
@@ -167,6 +168,17 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             sessionId,
             _ => new Lazy<Task<ChatSession>>(async () => new ChatSession(await agent.CreateSessionAsync())));
         return lazy.Value;
+    }
+
+    // shortcut: match explicit Dutch and English wording; use the model's asCard for other phrasings.
+    private static bool RequestsTimetableCard(string input)
+    {
+        const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        return Regex.IsMatch(input,
+                   @"\b(?:tussenstops|(?:waar|welke stations)\s+[^.!?]*\b(?:stopt|stoppen|halt houdt)|(?:where|which stations)\s+[^.!?]*\bstops?)\b", options)
+               || (Regex.IsMatch(input,
+                       @"\b(?:in|als|as|using|met|with|into|toon|show|maak|make|create|geef|give)\s+(?:(?:een|de|an?|the)\s+)?adaptive[ -]cards?\b", options)
+                   && !Regex.IsMatch(input, @"\b(?:niet|geen|not|no|zonder|without)\s+(?:(?:in|als|as|using|een|an?)\s+)*adaptive[ -]cards?\b", options));
     }
 
     // GatewayBot can interpret a JSON object in Reply as a card; model text must not take that path.
