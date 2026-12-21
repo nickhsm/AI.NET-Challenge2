@@ -37,6 +37,64 @@ public class TimetableToolboxTests
     }
 
     [Fact]
+    public async Task FindJourneys_WithoutDateOrTimeChecksTomorrowWhenTodayHasNoDepartures()
+    {
+        var queries = new List<string>();
+        const string tomorrow = """{"total":1,"journeys":[{"date":"2026-12-15"}]}""";
+        var handler = new StubHandler(request =>
+        {
+            queries.Add(Uri.UnescapeDataString(request.RequestUri!.Query));
+            return Ok(queries.Count == 1 ? """{"total":0,"journeys":[]}""" : tomorrow);
+        });
+
+        var result = await Toolbox(handler).FindJourneys("Lommel", "Antwerpen-Centraal");
+
+        Assert.Equal(tomorrow, result);
+        Assert.Collection(queries,
+            today => Assert.EndsWith("&date=2026-12-14&limit=1&departAfter=09:00&departBefore=23:59", today),
+            nextDay => Assert.EndsWith("&date=2026-12-15&limit=1&departBefore=23:59", nextDay));
+    }
+
+    [Fact]
+    public async Task FindJourneys_WithoutDateOrTimeReturnsTodaysDepartureWithoutCheckingTomorrow()
+    {
+        var requests = 0;
+        const string departure = """{"total":8,"journeys":[{"date":"2026-12-15"}]}""";
+        var handler = new StubHandler(request =>
+        {
+            requests++;
+            Assert.EndsWith("&date=2026-12-15&limit=1&departAfter=00:30&departBefore=23:59",
+                Uri.UnescapeDataString(request.RequestUri!.Query));
+            return Ok(departure);
+        });
+
+        var result = await Toolbox(handler, DateTimeOffset.Parse("2026-12-14T23:30:00Z"))
+            .FindJourneys("Lommel", "Antwerpen-Centraal");
+
+        Assert.Equal(departure, result);
+        Assert.Equal(1, requests);
+    }
+
+    [Fact]
+    public async Task FindJourneys_WithoutDateOrTimeDoesNotRetryAnUnknownTimetable()
+    {
+        var requests = 0;
+        var handler = new StubHandler(_ =>
+        {
+            requests++;
+            return new HttpResponseMessage(HttpStatusCode.UnprocessableEntity)
+            {
+                Content = new StringContent("""{"title":"outside-coverage"}""")
+            };
+        });
+
+        var result = await Toolbox(handler).FindJourneys("Lommel", "Antwerpen-Centraal");
+
+        Assert.Contains("outside-coverage", result);
+        Assert.Equal(1, requests);
+    }
+
+    [Fact]
     public async Task SearchStations_EscapesTheQuery()
     {
         var handler = new StubHandler(_ => Ok("[]"));
