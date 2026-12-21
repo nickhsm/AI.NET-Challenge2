@@ -16,6 +16,8 @@ AI: <exact model name and version>
 
 Use the model actually running the session, e.g. `AI: DeepSeek V4.1 Flash 1017`, `AI: Opus 5.5`, `AI: GPT-6.2 Sol`. One line, last thing in the body, no other text after it. Applies to one-word replies too; never omit it.
 
+Exception: never duplicate the disclaimer. If the text already names the model, e.g. a skill adds a footer like `Answered with help from an AI: <model>`, omit the separate `AI:` line and leave the existing disclaimer as the last line.
+
 PR template shape:
 
 ```markdown
