@@ -55,20 +55,22 @@ public class TimetableToolboxTests
             nextDay => Assert.EndsWith("&date=2026-12-15&limit=1&departBefore=23:59", nextDay));
     }
 
-    [Fact]
-    public async Task FindJourneys_WithoutDateOrTimeReturnsTodaysDepartureWithoutCheckingTomorrow()
+    [Theory]
+    [InlineData("2026-12-20T23:30:00Z", "00:30")]
+    [InlineData("2026-12-21T17:02:00+08:00", "10:02")]
+    public async Task FindJourneys_WithoutDateOrTimeReturnsTodaysDepartureWithoutCheckingTomorrow(string now, string expectedTime)
     {
         var requests = 0;
-        const string departure = """{"total":8,"journeys":[{"date":"2026-12-15"}]}""";
+        const string departure = """{"total":8,"journeys":[{"date":"2026-12-21"}]}""";
         var handler = new StubHandler(request =>
         {
             requests++;
-            Assert.EndsWith("&date=2026-12-15&limit=1&departAfter=00:30&departBefore=23:59",
+            Assert.EndsWith($"&date=2026-12-21&limit=1&departAfter={expectedTime}&departBefore=23:59",
                 Uri.UnescapeDataString(request.RequestUri!.Query));
             return Ok(departure);
         });
 
-        var result = await Toolbox(handler, DateTimeOffset.Parse("2026-12-14T23:30:00Z"))
+        var result = await Toolbox(handler, DateTimeOffset.Parse(now).ToUniversalTime())
             .FindJourneys("Lommel", "Antwerpen-Centraal");
 
         Assert.Equal(departure, result);
