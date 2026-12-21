@@ -18,21 +18,29 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     private readonly AsyncLocal<JourneyTurn?> _turn = new();
 
     internal async Task<(string Text, JourneyDetails[]? CardJourneys, TicketPurchase? Purchase)> RunJourneyTurnAsync(
-        Func<Task<string>> run, bool cardRequested)
+        Func<Task<string>> run, bool cardRequested, bool purchaseAllowed)
     {
         var previous = _turn.Value;
-        var turn = new JourneyTurn();
+        var turn = new JourneyTurn(purchaseAllowed);
         _turn.Value = turn;
         try
         {
             var text = await run();
+            // A user-requested preview vetoes purchase; the model's asCard hint cannot replace a receipt.
+            var preview = turn.SelectionAttempted || cardRequested;
+            if (turn.PurchaseDenied)
+                text = TicketPurchase.OptInPrompt;
+            else if (preview && !turn.Purchases.IsEmpty)
+                text = "Er is geen ticket gekocht.";
+
             if (turn.SelectionAttempted)
                 return (text, turn.Selected is { } selected ? [selected] : null, null);
 
-            // A user-requested preview vetoes purchase; the model's asCard hint cannot replace a receipt.
-            var purchase = !cardRequested && turn.Purchases.Count == 1 ? turn.Purchases.Keys.Single() : null;
+            var purchase = !preview && turn.Purchases.Count == 1 ? turn.Purchases.Keys.Single() : null;
             if (purchase is not null)
-                return (text, null, turn.NoDepartures.ContainsKey(purchase) ? null : purchase);
+                return turn.NoDepartures.ContainsKey(purchase)
+                    ? ("Geen reizen na die tijd. Wil je vroeger vertrekken? Zeg dan ‘Koop het dagticket voor vroeger’.", null, null)
+                    : (text, null, purchase);
 
             // shortcut: skip automatic cards for ambiguous multi-search turns; use showJourney to select explicitly.
             if ((cardRequested || turn.AsCard) && turn.SearchCount == 1 &&
@@ -173,16 +181,25 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
 
     public string RequestTicketPurchase(string searchId)
     {
-        if (_turn.Value is not { } turn || string.IsNullOrEmpty(searchId) ||
-            !turn.Searches.TryGetValue(searchId, out var search) || search.Purchase is not { } purchase)
+        if (_turn.Value is not { } turn)
+            return "No matching journey search in this turn. No ticket was bought.";
+        if (!turn.PurchaseAllowed)
+        {
+            turn.PurchaseDenied = true;
+            return TicketPurchase.OptInPrompt;
+        }
+        if (string.IsNullOrEmpty(searchId) || !turn.Searches.TryGetValue(searchId, out var search) ||
+            search.Purchase is not { } purchase)
             return "No matching journey search in this turn. No ticket was bought.";
 
         turn.Purchases.TryAdd(purchase, 0);
         return "Purchase requested, not yet executed. Do not say that the ticket was bought.";
     }
 
-    private sealed class JourneyTurn
+    private sealed class JourneyTurn(bool purchaseAllowed)
     {
+        public bool PurchaseAllowed { get; } = purchaseAllowed;
+        public bool PurchaseDenied { get; set; }
         public ConcurrentDictionary<string, (JsonArray Journeys, TicketPurchase? Purchase)> Searches { get; } = new();
         public ConcurrentDictionary<TicketPurchase, byte> Purchases { get; } = new();
         public ConcurrentDictionary<TicketPurchase, byte> NoDepartures { get; } = new();

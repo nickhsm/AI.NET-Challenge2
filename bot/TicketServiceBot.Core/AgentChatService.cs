@@ -48,7 +48,8 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return (await agent.RunAsync(input, session.AgentSession)).Text;
             }
 
-            var reply = await timetable.RunJourneyTurnAsync(RunAgentAsync, RequestsTimetableCard(input));
+            var reply = await timetable.RunJourneyTurnAsync(
+                RunAgentAsync, RequestsTimetableCard(input), TicketPurchase.IsExplicitRequest(input));
             if (session.AwaitingEmail)
                 return LoginPrompt;
 
@@ -153,6 +154,9 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
         if (session.AwaitingEmail)
             return LoginPrompt;
+
+        if (action.ToolName == TicketPurchase.ToolName)
+            return TicketPurchase.FormatResult(result);
 
         var outcome = result.IsSuccess
             ? $"De actie '{action.ToolName}' is al uitgevoerd en gaf dit resultaat: {result.Body}."

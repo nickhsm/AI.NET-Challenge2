@@ -25,7 +25,10 @@ public class ChatCardContractTests
     private const string ModelCard = "  {\"type\":\"AdaptiveCard\",\"version\":\"1.0\",\"body\":[]}";
     private const string CombinedRequest = "Toon de tweede reis en geef ook de eerste vertrektijd.";
     private const string DepartureAnswer = "De eerste trein vertrekt om 08:00.";
+    private const string FilteredBrowse = "Lijst van reizen van Lommel naar Oostende na 08:00.";
+    private const string PickSecond = "Toon de tweede reis.";
     private const string CardRequest = "Toon de gegevens nog eens maar dan in adaptive cards.";
+    private const string PurchaseWithSelection = "Koop een dagticket en geef het traject van reis 2.";
 
     [Theory]
     [InlineData(CardRequest)]
@@ -175,6 +178,23 @@ public class ChatCardContractTests
     }
 
     [Fact]
+    public async Task FilteredBrowse_ThenPickSearchesWithTheSameFilterAndShowsTheJourney()
+    {
+        using var model = new ScriptedModel();
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases, filteredOnly: true);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Equal("Er zijn twee reizen.", await PostAsync(client, FilteredBrowse));
+        Assert.Equal(new[]
+        {
+            "Lommel → Oostende", "Trein 2 · 21/12 09:00 → 21/12 10:00", "Lommel", "Mol", "Antwerpen-Centraal",
+            "Overstap: Antwerpen-Centraal", "Vervangbus · 21/12 10:10 → 21/12 13:00", "Antwerpen-Centraal", "Brugge", "Oostende"
+        }, ReadCardLines(await PostAsync(client, PickSecond)));
+        Assert.Empty(purchases);
+    }
+
+    [Fact]
     public async Task OldSearchCannotShowACardInAnotherTurnOrSession_AndModelJsonIsOnlyText()
     {
         using var model = new ScriptedModel();
@@ -213,9 +233,10 @@ public class ChatCardContractTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Purchase_IsPostedOnceWithBearerAfterExplicitRequestAndLogin(bool loggedIn)
+    [InlineData(false, "Koop een dagticket van Lommel naar Oostende op 21 december 2026 na 08:00.")]
+    [InlineData(true, "Koop een dagticket van Lommel naar Oostende op 21 december 2026 na 08:00.")]
+    [InlineData(true, "Buy a day ticket from Lommel to Oostende on 21 December 2026 after 08:00.")]
+    public async Task Purchase_IsPostedOnceWithBearerAfterExplicitRequestAndLogin(bool loggedIn, string request)
     {
         using var model = new ScriptedModel();
         var purchases = new List<string>();
@@ -229,7 +250,7 @@ public class ChatCardContractTests
         Assert.Contains("AdaptiveCard", card);
         Assert.Empty(purchases);
 
-        var reply = await PostAsync(client, "Koop een dagticket van Lommel naar Oostende op 21 december 2026 na 08:00.");
+        var reply = await PostAsync(client, request);
         if (!loggedIn)
         {
             Assert.Contains("e-mailadres", reply);
@@ -237,9 +258,58 @@ public class ChatCardContractTests
             reply = await PostAsync(client, "user@example.com");
         }
 
-        Assert.Equal("Dagticket ticket-1 gekocht.", reply);
+        Assert.Equal("Dagticket ticket-1 gekocht: Lommel → Oostende op 21/12/2026.", reply);
+        Assert.False(model.SawPurchaseResult);
         Assert.Equal("Hallo!", await PostAsync(client, "Hallo"));
+        Assert.False(model.SawPurchaseResult);
         Assert.Equal("""{"from":"Lommel","to":"Oostende","date":"2026-12-21"}""", Assert.Single(purchases));
+    }
+
+    [Theory]
+    [InlineData("Welke reizen vertrekken er na 08:00?")]
+    [InlineData("Ik zou graag een dagticket kopen.")]
+    [InlineData("Koop een dagticket nog niet.")]
+    [InlineData("Koop een dagticket, wacht daarmee.")]
+    [InlineData("Buy a day ticket, just kidding.")]
+    [InlineData("Koop een dagticket of bekijk ik beter eerst de opties?")]
+    public async Task StrayBuyWithoutPreview_CannotWriteOrClaimAPurchase(string input)
+    {
+        using var model = new ScriptedModel(strayBuy: true);
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        var reply = await PostAsync(client, input);
+        Assert.Empty(purchases);
+        Assert.Equal("Er is geen ticket gekocht. Begin je aankoopverzoek met ‘Koop een dagticket’ of ‘Buy a day ticket’.", reply);
+    }
+
+    [Theory]
+    [InlineData("Waar stopt de trein?", "Vertrektijden")]
+    [InlineData("Koop een dagticket en geef de tussenstops.", "Vertrektijden")]
+    [InlineData(PurchaseWithSelection, "Lommel → Oostende")]
+    [InlineData("Koop een dagticket.", null)]
+    public async Task Cards_DoNotAuthorizePurchaseOrReplaceItsReceipt(string input, string? cardTitle)
+    {
+        using var model = new ScriptedModel(asCard: true, strayBuy: true);
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        var reply = await PostAsync(client, input);
+        if (cardTitle is not null)
+        {
+            Assert.Empty(purchases);
+            Assert.Equal(cardTitle, ReadCardLines(reply)[0]);
+            Assert.DoesNotContain("Dagticket ticket-1 gekocht.", reply);
+        }
+        else
+        {
+            Assert.Single(purchases);
+            Assert.Equal("Dagticket ticket-1 gekocht: Lommel → Oostende op 21/12/2026.", reply);
+        }
     }
 
     [Fact]
@@ -251,23 +321,52 @@ public class ChatCardContractTests
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
         await PostAsync(client, "$login user@example.com");
 
-        Assert.Equal("Geen reizen na die tijd. Wil je vroeger vertrekken?",
+        Assert.Equal("Geen reizen na die tijd. Wil je vroeger vertrekken? Zeg dan ‘Koop het dagticket voor vroeger’.",
             await PostAsync(client, "Koop een dagticket na 08:00."));
         Assert.Empty(purchases);
 
-        Assert.Equal("Dagticket ticket-1 gekocht.", await PostAsync(client, "Koop het dagticket voor vroeger."));
+        Assert.Equal("Dagticket ticket-1 gekocht: Lommel → Oostende op 21/12/2026.", await PostAsync(client, "Koop het dagticket voor vroeger."));
         Assert.Single(purchases);
     }
 
+    [Theory]
+    [InlineData(true, HttpStatusCode.UnprocessableEntity, "no-journey", "Er is geen ticket gekocht: er rijdt geen treinverbinding tussen deze stations op die datum.")]
+    [InlineData(false, HttpStatusCode.UnprocessableEntity, "unknown-station", "Er is geen ticket gekocht: een van de stations is onbekend.")]
+    [InlineData(true, HttpStatusCode.InternalServerError, "server-error", "De ticketdienst kon de aankoop niet bevestigen. Het ticket is mogelijk wel gekocht; koop het niet opnieuw zonder dit te controleren.")]
+    [InlineData(true, HttpStatusCode.Created, "bad-receipt", "De ticketdienst bevestigde de aankoop, maar stuurde geen bruikbaar aankoopbewijs. Koop het ticket niet opnieuw zonder dit te controleren.")]
+    public async Task PurchaseErrors_ReturnDutchTextWithoutSendingRawResultsToTheModel(bool loggedIn,
+        HttpStatusCode status, string problem, string expected)
+    {
+        using var model = new ScriptedModel();
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases,
+            purchaseResponse: (status, $$"""{"title":"{{problem}}","detail":"private-ticket-result"}"""));
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        if (loggedIn)
+            await PostAsync(client, "$login user@example.com");
+
+        var reply = await PostAsync(client, "Koop een dagticket van Lommel naar Oostende.");
+        if (!loggedIn)
+        {
+            Assert.Contains("e-mailadres", reply);
+            reply = await PostAsync(client, "user@example.com");
+        }
+        Assert.Equal(expected, reply);
+        Assert.Single(purchases);
+        Assert.Equal("Hallo!", await PostAsync(client, "Hallo"));
+        Assert.False(model.SawPurchaseResult);
+    }
+
     private static async Task<WebApplication> StartAsync(ScriptedModel model, string journeys,
-        List<string>? purchases = null, bool noLateDepartures = false)
+        List<string>? purchases = null, bool noLateDepartures = false,
+        (HttpStatusCode Status, string Body)? purchaseResponse = null, bool filteredOnly = false)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddControllers().AddApplicationPart(typeof(ChatController).Assembly);
         builder.Services.AddTicketServiceChatbot();
         builder.Services.AddSingleton<IChatClient>(model);
-        builder.Services.AddSingleton(new HttpClient(new TimetableBackend(journeys, purchases, noLateDepartures))
+        builder.Services.AddSingleton(new HttpClient(new TimetableBackend(journeys, purchases, noLateDepartures, purchaseResponse, filteredOnly))
         {
             BaseAddress = new Uri("http://timetable")
         });
@@ -285,7 +384,8 @@ public class ChatCardContractTests
         return envelope.RootElement.GetProperty("reply").GetString()!;
     }
 
-    private sealed class TimetableBackend(string journeys, List<string>? purchases, bool noLateDepartures) : HttpMessageHandler
+    private sealed class TimetableBackend(string journeys, List<string>? purchases, bool noLateDepartures,
+        (HttpStatusCode Status, string Body)? purchaseResponse, bool filteredOnly) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -296,19 +396,21 @@ public class ChatCardContractTests
                     Assert.Equal(HttpMethod.Get, request.Method);
                     Assert.Null(request.Headers.Authorization);
                     var filtered = request.RequestUri.Query.Contains("departAfter");
-                    if (filtered)
+                    if (filtered || filteredOnly)
                         Assert.Contains("departAfter=08:00", Uri.UnescapeDataString(request.RequestUri.Query));
                     var body = filtered && noLateDepartures ? """{"total":0,"journeys":[]}""" : journeys;
                     return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
                 case "/api/accounts/login" when purchases is not null:
                     return new HttpResponseMessage(HttpStatusCode.OK)
-                        { Content = new StringContent($$"""{"accountId":"{{accountId}}"}""") };
+                    { Content = new StringContent($$"""{"accountId":"{{accountId}}"}""") };
                 case "/api/tickets" when purchases is not null:
                     Assert.Equal(HttpMethod.Post, request.Method);
                     Assert.Equal("Bearer " + accountId, request.Headers.Authorization?.ToString());
                     purchases.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
+                    if (purchaseResponse is { } result)
+                        return new HttpResponseMessage(result.Status) { Content = new StringContent(result.Body) };
                     return new HttpResponseMessage(HttpStatusCode.Created)
-                        { Content = new StringContent("""{"id":"ticket-1","from":"Lommel","to":"Oostende","date":"2026-12-21"}""") };
+                    { Content = new StringContent("""{"id":"ticket-1","from":"Lommel","to":"Oostende","date":"2026-12-21"}""") };
                 default:
                     throw new InvalidOperationException("Unexpected backend request: " + request.RequestUri);
             }
@@ -316,23 +418,45 @@ public class ChatCardContractTests
     }
 
     private sealed class ScriptedModel(string greeting = "Hallo!", string cardOnlyReply = "",
-        bool selectJourney = true, bool? asCard = null, bool searchTwice = false) : IChatClient
+        bool selectJourney = true, bool? asCard = null, bool searchTwice = false, bool strayBuy = false) : IChatClient
     {
         private string? _searchId;
 
         public string? SearchResult { get; private set; }
+        public bool SawPurchaseResult { get; private set; }
 
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
             CancellationToken cancellationToken = default)
         {
             var last = messages.Last();
+            SawPurchaseResult |= messages.Any(message => message.Text.Contains("ticket-1") || message.Text.Contains("private-ticket-result"));
             var input = messages.Last(message => message.Role == ChatRole.User).Text;
+            var buying = input.StartsWith("Koop", StringComparison.Ordinal) || input.StartsWith("Buy", StringComparison.Ordinal);
             if (last.Role == ChatRole.User && input.Contains("ticket-1"))
                 return Respond(new TextContent("Dagticket ticket-1 gekocht."));
+            if (strayBuy)
+            {
+                if (last.Role == ChatRole.User)
+                    return Search("stray-search", filtered: input.Contains("08:00"));
+                if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "stray-search" } straySearch)
+                {
+                    using var results = JsonDocument.Parse(straySearch.Result!.ToString()!);
+                    _searchId = results.RootElement.GetProperty("searchId").GetString();
+                    var buy = Buy("stray", _searchId);
+                    return input == PurchaseWithSelection ? Respond(buy, ShowCall("show")) : Respond(buy);
+                }
+                return Respond(new TextContent("Dagticket ticket-1 gekocht."));
+            }
+            if (last.Role == ChatRole.User && input is FilteredBrowse or PickSecond)
+                return Search("search", filtered: messages.Any(message => message.Role == ChatRole.User && message.Text == FilteredBrowse));
+            if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "first-buy" })
+                return Search("mixed", mixedCase: true);
+            if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "earlier-buy" })
+                return Respond(new TextContent("Dagticket ticket-1 gekocht."));
             if (last.Role == ChatRole.User && (input.StartsWith("Toon") || input.StartsWith("Waar stopt") ||
-                input == "Lijst van reizen" || input.StartsWith("Koop")))
-                return Search("search", filtered: input.StartsWith("Koop") && input.Contains("08:00"));
-            if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "search" or "earlier" } result)
+                input == "Lijst van reizen" || buying))
+                return Search("search", filtered: buying && input.Contains("08:00"));
+            if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "search" or "earlier" or "mixed" } result)
             {
                 SearchResult = result.Result!.ToString()!;
                 if (searchTwice)
@@ -341,18 +465,22 @@ public class ChatCardContractTests
                     return Respond(new TextContent(DepartureAnswer));
 
                 using var results = JsonDocument.Parse(SearchResult);
-                if (input == "Lijst van reizen")
+                if (input is "Lijst van reizen" or FilteredBrowse)
                     return Respond(new TextContent("Er zijn twee reizen."));
                 if (!results.RootElement.TryGetProperty("searchId", out var searchId))
-                    return Search("earlier");
+                    return Search("earlier", mixedCase: true);
+                if (result.CallId == "mixed")
+                    return Respond(Buy("duplicate", searchId.GetString()));
                 _searchId = searchId.GetString();
-                if (input.StartsWith("Koop"))
-                    return Respond(Buy("buy", _searchId), Buy("duplicate", _searchId));
+                if (buying)
+                    return result.CallId == "earlier"
+                        ? Respond(Buy("earlier-buy", _searchId))
+                        : Respond(Buy("first-buy", _searchId));
                 if (input.Contains("koop niets"))
                     return Respond(Buy("stray", _searchId), ShowCall("show"));
                 return Show("show");
             }
-            if (input.StartsWith("Koop"))
+            if (buying)
                 return Respond(new TextContent("Geen reizen na die tijd. Wil je vroeger vertrekken?"));
 
             if (last.Role == ChatRole.User && last.Text == "Hergebruik")
@@ -374,11 +502,13 @@ public class ChatCardContractTests
                     : greeting));
         }
 
-        private Task<ChatResponse> Search(string callId, string to = "Oostende", bool filtered = false)
+        private Task<ChatResponse> Search(string callId, string to = "Oostende", bool filtered = false, bool mixedCase = false)
         {
             var arguments = new Dictionary<string, object?>
             {
-                ["from"] = "Lommel", ["to"] = to, ["date"] = "2026-12-21"
+                ["from"] = mixedCase ? "LOMMEL" : "Lommel",
+                ["to"] = mixedCase ? "oOsTeNdE" : to,
+                ["date"] = "2026-12-21"
             };
             if (filtered)
                 arguments["departAfter"] = "08:00";
