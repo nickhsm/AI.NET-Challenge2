@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using TicketServiceBot.Core.AdaptiveCardBuilders;
@@ -46,7 +47,9 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             if (session.AwaitingEmail)
                 return LoginPrompt;
 
-            return reply.Journey is { } journey ? JourneyCardBuilder.Build(journey) : PlainText(reply.Text);
+            return reply.Journey is { } journey
+                ? JourneyCardBuilder.Build(journey, IsAdaptiveCard(reply.Text) ? "" : reply.Text)
+                : PlainText(reply.Text);
         }
         finally
         {
@@ -167,7 +170,24 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
     }
 
     // GatewayBot can interpret a JSON object in Reply as a card; model text must not take that path.
-    private static string PlainText(string text) => text.TrimStart().StartsWith('{') ? $"Tekst: {text}" : text;
+    private static string PlainText(string text) => IsAdaptiveCard(text) ? $"Tekst: {text}" : text;
+
+    private static bool IsAdaptiveCard(string text)
+    {
+        if (!text.AsSpan().TrimStart().StartsWith("{"))
+            return false;
+
+        try
+        {
+            using var json = JsonDocument.Parse(text);
+            return json.RootElement.TryGetProperty("type", out var type) &&
+                type.ValueKind == JsonValueKind.String && type.ValueEquals("AdaptiveCard");
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
 
     private static bool LooksLikeEmail(string input) =>
         input.Contains('@') && !input.Any(char.IsWhiteSpace);

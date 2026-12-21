@@ -22,14 +22,29 @@ public class ChatCardContractTests
         ]}
         """;
 
-    [Fact]
-    public async Task SelectedJourney_ReturnsAnAdaptiveCardStringWithStationsTransfersAndReplacementBus()
+    private const string ModelCard = "  {\"type\":\"AdaptiveCard\",\"version\":\"1.0\",\"body\":[]}";
+    private const string CombinedRequest = "Toon de tweede reis en geef ook de eerste vertrektijd.";
+    private const string DepartureAnswer = "De eerste trein vertrekt om 08:00.";
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(ModelCard)]
+    public async Task SelectedJourney_ReturnsAnAdaptiveCardStringWithStationsTransfersAndReplacementBus(string modelReply)
     {
-        using var model = new ScriptedModel();
+        using var model = new ScriptedModel(cardOnlyReply: modelReply);
         await using var app = await StartAsync(model, Journeys);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
         var reply = await PostAsync(client, "Toon de tweede reis van Lommel naar Oostende.");
+
+        using var search = JsonDocument.Parse(model.SearchResult!);
+        Assert.False(string.IsNullOrWhiteSpace(search.RootElement.GetProperty("searchId").GetString()));
+        Assert.Equal(2, search.RootElement.GetProperty("total").GetInt32());
+        var journeys = search.RootElement.GetProperty("journeys").EnumerateArray().ToArray();
+        Assert.Equal(new[] { "1", "2" }, journeys.Select(journey =>
+            journey.GetProperty("legs")[0].GetProperty("trainNumber").GetString()));
+        Assert.All(journeys.SelectMany(journey => journey.GetProperty("legs").EnumerateArray()),
+            leg => Assert.False(leg.TryGetProperty("stops", out _)));
 
         using var card = JsonDocument.Parse(reply);
         Assert.Equal("AdaptiveCard", card.RootElement.GetProperty("type").GetString());
@@ -50,6 +65,21 @@ public class ChatCardContractTests
     }
 
     [Fact]
+    public async Task SelectedJourney_PreservesTheDepartureAnswerInTheSameCard()
+    {
+        using var model = new ScriptedModel();
+        await using var app = await StartAsync(model, Journeys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        using var card = JsonDocument.Parse(await PostAsync(client, CombinedRequest));
+        Assert.Equal("AdaptiveCard", card.RootElement.GetProperty("type").GetString());
+        var lines = card.RootElement.GetProperty("body").EnumerateArray()
+            .Select(block => block.GetProperty("text").GetString()).ToArray();
+        Assert.Contains("Lommel → Mol → Antwerpen-Centraal", lines);
+        Assert.Single(lines, line => line == DepartureAnswer);
+    }
+
+    [Fact]
     public async Task OldSearchCannotShowACardInAnotherTurnOrSession_AndModelJsonIsOnlyText()
     {
         using var model = new ScriptedModel();
@@ -59,6 +89,20 @@ public class ChatCardContractTests
         Assert.StartsWith("{", await PostAsync(client, "Toon de tweede reis van Lommel naar Oostende."));
         Assert.StartsWith("Tekst: ", await PostAsync(client, "Hergebruik"));
         Assert.StartsWith("Tekst: ", await PostAsync(client, "Hergebruik", "another-traveller"));
+    }
+
+    [Theory]
+    [InlineData("{voorbeeld} is geen kaart.")]
+    [InlineData("  {\"type\":\"status\",\"value\":\"ok\"}")]
+    [InlineData("{\"type\":42}")]
+    [InlineData("{\"nested\":{\"type\":\"AdaptiveCard\"}}")]
+    public async Task NonCardModelTextStartingWithABrace_IsReturnedUnchanged(string modelReply)
+    {
+        using var model = new ScriptedModel(modelReply);
+        await using var app = await StartAsync(model, Journeys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Equal(modelReply, await PostAsync(client, "Hallo"));
     }
 
     [Theory]
@@ -108,9 +152,11 @@ public class ChatCardContractTests
         }
     }
 
-    private sealed class ScriptedModel : IChatClient
+    private sealed class ScriptedModel(string greeting = "Hallo!", string cardOnlyReply = "") : IChatClient
     {
         private string? _searchId;
+
+        public string? SearchResult { get; private set; }
 
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
             CancellationToken cancellationToken = default)
@@ -124,7 +170,8 @@ public class ChatCardContractTests
 
             if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "search" } result)
             {
-                using var results = JsonDocument.Parse(result.Result!.ToString()!);
+                SearchResult = result.Result!.ToString()!;
+                using var results = JsonDocument.Parse(SearchResult);
                 if (messages.Last(message => message.Role == ChatRole.User).Text == "Lijst van reizen")
                     return Respond(new TextContent("Er zijn twee reizen."));
 
@@ -136,11 +183,16 @@ public class ChatCardContractTests
                 return Show("reuse");
 
             var shown = last.Contents.OfType<FunctionResultContent>().FirstOrDefault();
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("will show") == true)
+                return Respond(new TextContent(messages.Last(message => message.Role == ChatRole.User).Text == CombinedRequest
+                    ? DepartureAnswer
+                    : cardOnlyReply));
+
             return Respond(new TextContent(shown?.CallId == "reuse"
-                ? "  {\"type\":\"AdaptiveCard\",\"version\":\"1.0\",\"body\":[]}"
+                ? ModelCard
                 : shown?.Result?.ToString()?.Contains("no valid station details") == true
                     ? "Ik kan het traject niet tonen."
-                    : "Hallo!"));
+                    : greeting));
         }
 
         private Task<ChatResponse> Show(string callId) => Respond(new FunctionCallContent(

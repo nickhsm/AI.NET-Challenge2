@@ -75,6 +75,14 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             {
                 var searchId = Guid.NewGuid().ToString("N");
                 turn.Searches[searchId] = journeys;
+                var summaries = (JsonArray)journeys.DeepClone();
+                foreach (var journey in summaries.OfType<JsonObject>())
+                {
+                    if (journey["legs"] is JsonArray legs)
+                        foreach (var leg in legs.OfType<JsonObject>())
+                            leg.Remove("stops");
+                }
+                result["journeys"] = summaries;
                 result["searchId"] = searchId;
                 return result.ToJsonString();
             }

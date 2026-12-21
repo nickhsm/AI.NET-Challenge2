@@ -5,7 +5,7 @@ namespace TicketServiceBot.Core.AdaptiveCardBuilders;
 
 internal static class JourneyCardBuilder
 {
-    public static string Build(JourneyDetails journey)
+    public static string Build(JourneyDetails journey, string companionText)
     {
         var first = journey.Legs[0];
         var last = journey.Legs[^1];
@@ -30,6 +30,9 @@ internal static class JourneyCardBuilder
             });
             body.Add(new { type = "TextBlock", text = string.Join(" → ", leg.Stops), wrap = true });
         }
+
+        if (!string.IsNullOrWhiteSpace(companionText))
+            body.Add(new { type = "TextBlock", text = companionText, wrap = true, separator = true });
 
         return JsonSerializer.Serialize(new Dictionary<string, object>
         {
