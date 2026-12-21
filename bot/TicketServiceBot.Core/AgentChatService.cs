@@ -111,7 +111,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
             if (session.PendingAction is { } pending)
             {
-                string replay;
+                AccountGuard.ToolResult replay;
                 try
                 {
                     using var _ = guard.UseSession(session);
@@ -126,18 +126,21 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 if (session.AwaitingEmail)
                     return LoginPrompt;
 
+                var outcome = replay.IsSuccess
+                    ? $"De actie '{pending.ToolName}' is al uitgevoerd en gaf dit resultaat: {replay.Body}."
+                    : $"De actie '{pending.ToolName}' is mislukt en gaf dit resultaat: {replay.Body}.";
+
                 try
                 {
                     var response = await agent.RunAsync(
-                        $"De actie '{pending.ToolName}' is al uitgevoerd en gaf dit resultaat: {replay}. "
-                        + "Vat het resultaat in het Nederlands samen voor de gebruiker en voer de actie niet opnieuw uit.",
+                        outcome + " Vat het resultaat in het Nederlands samen voor de gebruiker en voer de actie niet opnieuw uit.",
                         session.AgentSession,
                         new ChatClientAgentRunOptions(new ChatOptions { ToolMode = ChatToolMode.None }));
                     return response.Text;
                 }
                 catch (Exception)
                 {
-                    return $"De actie '{pending.ToolName}' is al uitgevoerd en gaf dit resultaat: {replay}.";
+                    return outcome;
                 }
             }
 

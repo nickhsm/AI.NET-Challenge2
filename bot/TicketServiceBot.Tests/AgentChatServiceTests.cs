@@ -593,6 +593,34 @@ public class AgentChatServiceTests
     }
 
     [Fact]
+    public async Task RejectedReplay_WithSummaryFailure_ReportsFailureInBothSummaryAndFallback()
+    {
+        var backend = new StubBackend((request, _) => request.RequestUri!.AbsolutePath == "/api/accounts/login"
+            ? LoginOk()
+            : Json(HttpStatusCode.BadRequest, """{"title":"insufficient-funds"}"""));
+        var guard = Guard(backend);
+        var agent = new FakeAgent(
+            onRun: async message =>
+            {
+                if (message == "buy ticket")
+                    await guard.CallAsync("buyTicket", BuyTicketArgs);
+            },
+            fail: text => text.Contains("Vat het resultaat")
+                ? new HttpRequestException("openai down")
+                : null);
+        var service = Service(agent, backend, guard);
+
+        await service.GetChatResponseAsync("session-1", "buy ticket");
+        var replay = await service.GetChatResponseAsync("session-1", "$login user@example.com");
+
+        Assert.Contains("buyTicket", replay);
+        Assert.Contains("mislukt", replay);
+        Assert.DoesNotContain("al uitgevoerd", replay);
+        Assert.Contains("HTTP 400", replay);
+        Assert.Contains(agent.Runs, r => r.Contains("mislukt") && r.Contains("HTTP 400"));
+    }
+
+    [Fact]
     public async Task ReplayTimeout_ReportsUnknownOutcomeAndDoesNotReplayThePurchaseAgain()
     {
         var otherArguments = JsonSerializer.SerializeToElement(new { from = "Gent", to = "Brugge" });
