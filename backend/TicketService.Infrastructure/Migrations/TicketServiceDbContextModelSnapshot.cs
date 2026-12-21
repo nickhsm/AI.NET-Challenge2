@@ -213,6 +213,33 @@ namespace TicketService.Infrastructure.Migrations
                     b.ToTable("StopTimes", (string)null);
                 });
 
+            modelBuilder.Entity("TicketService.Domain.Entities.Ticket", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<string>("From")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("To")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId");
+
+                    b.ToTable("Tickets", (string)null);
+                });
+
             modelBuilder.Entity("TicketService.Domain.Entities.Transfer", b =>
                 {
                     b.Property<int>("FromPlatformId")
@@ -299,6 +326,15 @@ namespace TicketService.Infrastructure.Migrations
                         .WithMany()
                         .HasForeignKey("TripId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("TicketService.Domain.Entities.Ticket", b =>
+                {
+                    b.HasOne("TicketService.Domain.Entities.Account", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 

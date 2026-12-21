@@ -17,8 +17,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     };
     private readonly AsyncLocal<JourneyTurn?> _turn = new();
 
-    internal async Task<(string Text, JourneyDetails[]? CardJourneys)> RunJourneyTurnAsync(
-        bool cardRequested, Func<Task<string>> run)
+    internal async Task<(string Text, JourneyDetails[]? CardJourneys, TicketPurchase? Purchase)> RunJourneyTurnAsync(
+        Func<Task<string>> run, bool cardRequested)
     {
         var previous = _turn.Value;
         var turn = new JourneyTurn();
@@ -27,23 +27,28 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         {
             var text = await run();
             if (turn.SelectionAttempted)
-                return (text, turn.Selected is { } selected ? [selected] : null);
+                return (text, turn.Selected is { } selected ? [selected] : null, null);
+
+            // A user-requested preview vetoes purchase; the model's asCard hint cannot replace a receipt.
+            var purchase = !cardRequested && turn.Purchases.Count == 1 ? turn.Purchases.Keys.Single() : null;
+            if (purchase is not null)
+                return (text, null, turn.NoDepartures.ContainsKey(purchase) ? null : purchase);
 
             // shortcut: skip automatic cards for ambiguous multi-search turns; use showJourney to select explicitly.
             if ((cardRequested || turn.AsCard) && turn.SearchCount == 1 &&
-                turn.Searches.Values.SingleOrDefault() is { } results)
+                turn.Searches.Values.SingleOrDefault().Journeys is { } results)
             {
                 var journeys = new JourneyDetails[results.Count];
                 for (var index = 0; index < results.Count; index++)
                 {
                     if (ReadJourney(results[index]) is not { } journey)
-                        return (text, null);
+                        return (text, null, null);
                     journeys[index] = journey;
                 }
-                return (text, journeys);
+                return (text, journeys, null);
             }
 
-            return (text, null);
+            return (text, null, null);
         }
         finally
         {
@@ -99,21 +104,29 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         try
         {
             if (JsonNode.Parse(body, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false })
-                    is JsonObject result && result["journeys"] is JsonArray { Count: > 0 } journeys)
+                    is JsonObject result && result["journeys"] is JsonArray journeys)
             {
-                var searchId = Guid.NewGuid().ToString("N");
-                var summaries = (JsonArray)journeys.DeepClone();
-                foreach (var journey in summaries.OfType<JsonObject>())
+                var purchase = !string.IsNullOrWhiteSpace(from) && !string.IsNullOrWhiteSpace(to) &&
+                    DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
+                    ? new TicketPurchase(from, to, day) : null;
+                if (journeys.Count > 0)
                 {
-                    if (journey["legs"] is JsonArray legs)
-                        foreach (var leg in legs.OfType<JsonObject>())
-                            leg.Remove("stops");
+                    var searchId = Guid.NewGuid().ToString("N");
+                    var summaries = (JsonArray)journeys.DeepClone();
+                    foreach (var journey in summaries.OfType<JsonObject>())
+                    {
+                        if (journey["legs"] is JsonArray legs)
+                            foreach (var leg in legs.OfType<JsonObject>())
+                                leg.Remove("stops");
+                    }
+                    result["journeys"] = summaries;
+                    result["searchId"] = searchId;
+                    var summary = result.ToJsonString();
+                    turn.Searches[searchId] = (journeys, purchase);
+                    return summary;
                 }
-                result["journeys"] = summaries;
-                result["searchId"] = searchId;
-                var summary = result.ToJsonString();
-                turn.Searches[searchId] = journeys;
-                return summary;
+                if (purchase is not null && !string.IsNullOrWhiteSpace(departAfter))
+                    turn.NoDepartures.TryAdd(purchase, 0);
             }
         }
         catch (JsonException)
@@ -131,11 +144,11 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
 
         turn.SelectionAttempted = true;
         turn.Selected = null;
-        if (string.IsNullOrEmpty(searchId) || !turn.Searches.TryGetValue(searchId, out var journeys) ||
-            number < 1 || number > journeys.Count)
+        if (string.IsNullOrEmpty(searchId) || !turn.Searches.TryGetValue(searchId, out var search) ||
+            number < 1 || number > search.Journeys.Count)
             return "Choose a valid journey number from a findJourneys result in this turn.";
 
-        turn.Selected = ReadJourney(journeys[number - 1]);
+        turn.Selected = ReadJourney(search.Journeys[number - 1]);
         return turn.Selected is not null
             ? "The bot will show the selected journey as a card."
             : "This journey has no valid station details. Explain that the route cannot be displayed.";
@@ -158,9 +171,21 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         return null;
     }
 
+    public string RequestTicketPurchase(string searchId)
+    {
+        if (_turn.Value is not { } turn || string.IsNullOrEmpty(searchId) ||
+            !turn.Searches.TryGetValue(searchId, out var search) || search.Purchase is not { } purchase)
+            return "No matching journey search in this turn. No ticket was bought.";
+
+        turn.Purchases.TryAdd(purchase, 0);
+        return "Purchase requested, not yet executed. Do not say that the ticket was bought.";
+    }
+
     private sealed class JourneyTurn
     {
-        public ConcurrentDictionary<string, JsonArray> Searches { get; } = new();
+        public ConcurrentDictionary<string, (JsonArray Journeys, TicketPurchase? Purchase)> Searches { get; } = new();
+        public ConcurrentDictionary<TicketPurchase, byte> Purchases { get; } = new();
+        public ConcurrentDictionary<TicketPurchase, byte> NoDepartures { get; } = new();
         public JourneyDetails? Selected { get; set; }
         public bool SelectionAttempted { get; set; }
         public bool AsCard { get; set; }

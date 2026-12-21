@@ -11,7 +11,7 @@ namespace TicketService.Tests;
 
 public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<TestDatabase>
 {
-    private static readonly DateOnly Monday = new(2026, 12, 21);
+    internal static readonly DateOnly Monday = new(2026, 12, 21);
 
     [Fact]
     public async Task Journeys_ReturnsOrderedStopsAndTransportForEachLeg()
@@ -204,7 +204,7 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
         await db.SaveChangesAsync();
     }
 
-    private static void SeedNetwork(TicketServiceDbContext db)
+    internal static void SeedNetwork(TicketServiceDbContext db)
     {
         db.Stations.AddRange(
             new Station { Id = 1, GtfsStopId = "S1", NameNl = "Lommel", NameFr = "Lommel", MinChangeTime = TimeSpan.FromMinutes(5) },
@@ -227,7 +227,7 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
             new ServiceDate { ServiceId = 1, Date = new DateOnly(2026, 12, 28) });
     }
 
-    private static void AddTrip(
+    internal static void AddTrip(
         TicketServiceDbContext db,
         int id,
         string trainNumber,

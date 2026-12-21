@@ -1,5 +1,8 @@
 using System.IO.Compression;
 using System.Text;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using TicketService.Infrastructure.Exceptions;
 using TicketService.Infrastructure.Seeder;
 
 namespace TicketService.Tests;
@@ -81,5 +84,24 @@ public class GtfsSeederTests
 
         buffer.Position = 0;
         return new ZipArchive(buffer, ZipArchiveMode.Read);
+    }
+}
+
+public class GtfsReseedTests(TestDatabase database) : IClassFixture<TestDatabase>
+{
+    [Fact]
+    public async Task Reseed_RefusesToCascadeIntoAnUnlistedDependentTable()
+    {
+        await using var db = database.NewContext();
+        await db.Database.OpenConnectionAsync();
+        var connection = (NpgsqlConnection)db.Database.GetDbConnection();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using var dependent = new NpgsqlCommand(
+            "CREATE TABLE \"TimetableDependent\" (\"StationId\" integer REFERENCES \"Stations\" (\"Id\"))",
+            connection, transaction);
+        await dependent.ExecuteNonQueryAsync();
+
+        await Assert.ThrowsAsync<GtfsSeedConflictException>(() =>
+            GtfsSeeder.TruncateTimetableAsync(connection, transaction, CancellationToken.None));
     }
 }

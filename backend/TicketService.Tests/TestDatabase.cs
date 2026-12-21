@@ -30,7 +30,7 @@ public sealed class TestDatabase : IAsyncLifetime
     {
         Context.ChangeTracker.Clear();
         await Context.Database.ExecuteSqlRawAsync(
-            "TRUNCATE \"StopTimes\", \"ServiceDates\", \"Transfers\", \"Trips\", \"Services\", \"Platforms\", \"Routes\", \"Stations\", \"Accounts\" RESTART IDENTITY CASCADE");
+            "TRUNCATE \"StopTimes\", \"ServiceDates\", \"Transfers\", \"Trips\", \"Services\", \"Platforms\", \"Routes\", \"Stations\", \"Accounts\", \"Tickets\" RESTART IDENTITY RESTRICT");
     }
 
     private static async Task<string> EnsureDatabaseAsync()

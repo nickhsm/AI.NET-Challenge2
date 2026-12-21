@@ -42,11 +42,19 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             if (session.AwaitingEmail)
                 return LoginPrompt;
 
-            using var _ = guard.UseSession(session);
-            var reply = await timetable.RunJourneyTurnAsync(RequestsTimetableCard(input), async () =>
-                (await agent.RunAsync(input, session.AgentSession)).Text);
+            async Task<string> RunAgentAsync()
+            {
+                using var _ = guard.UseSession(session);
+                return (await agent.RunAsync(input, session.AgentSession)).Text;
+            }
+
+            var reply = await timetable.RunJourneyTurnAsync(RunAgentAsync, RequestsTimetableCard(input));
             if (session.AwaitingEmail)
                 return LoginPrompt;
+
+            if (reply.Purchase is { } purchase)
+                return await RunAccountActionAsync(session, new PendingAction(TicketPurchase.ToolName,
+                    JsonSerializer.SerializeToElement(purchase, JsonSerializerOptions.Web)));
 
             return reply.CardJourneys is { } journeys
                 ? JourneyCardBuilder.Build(journeys, IsAdaptiveCard(reply.Text) ? "" : reply.Text)
@@ -106,7 +114,6 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
     {
         var wasAwaiting = session.AwaitingEmail;
         var result = await accounts.LoginAsync(email);
-
         if (result.Status == AccountToolbox.LoginStatus.Success)
         {
             session.AccountId = result.AccountId;
@@ -119,39 +126,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             }
 
             if (session.PendingAction is { } pending)
-            {
-                AccountGuard.ToolResult replay;
-                try
-                {
-                    using var _ = guard.UseSession(session);
-                    replay = await guard.CallAsync(pending.ToolName, pending.Arguments);
-                }
-                catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
-                {
-                    session.PendingAction = pending with { OutcomeUnknown = true };
-                    return ActionOutcomeUnknown;
-                }
-
-                if (session.AwaitingEmail)
-                    return LoginPrompt;
-
-                var outcome = replay.IsSuccess
-                    ? $"De actie '{pending.ToolName}' is al uitgevoerd en gaf dit resultaat: {replay.Body}."
-                    : $"De actie '{pending.ToolName}' is mislukt en gaf dit resultaat: {replay.Body}.";
-
-                try
-                {
-                    var response = await agent.RunAsync(
-                        outcome + " Vat het resultaat in het Nederlands samen voor de gebruiker en voer de actie niet opnieuw uit.",
-                        session.AgentSession,
-                        new ChatClientAgentRunOptions(new ChatOptions { ToolMode = ChatToolMode.None }));
-                    return PlainText(response.Text);
-                }
-                catch (Exception)
-                {
-                    return outcome;
-                }
-            }
+                return await RunAccountActionAsync(session, pending);
 
             return LoginSucceeded;
         }
@@ -160,6 +135,41 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             return wasAwaiting ? InvalidEmailPrompt : InvalidEmail;
 
         return BackendUnavailable;
+    }
+
+    private async Task<string> RunAccountActionAsync(ChatSession session, PendingAction action)
+    {
+        AccountGuard.ToolResult result;
+        try
+        {
+            using var _ = guard.UseSession(session);
+            result = await guard.CallAsync(action.ToolName, action.Arguments);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
+        {
+            session.PendingAction = action with { OutcomeUnknown = true };
+            return ActionOutcomeUnknown;
+        }
+
+        if (session.AwaitingEmail)
+            return LoginPrompt;
+
+        var outcome = result.IsSuccess
+            ? $"De actie '{action.ToolName}' is al uitgevoerd en gaf dit resultaat: {result.Body}."
+            : $"De actie '{action.ToolName}' is mislukt en gaf dit resultaat: {result.Body}.";
+
+        try
+        {
+            var response = await agent.RunAsync(
+                outcome + " Vat het resultaat in het Nederlands samen voor de gebruiker en voer de actie niet opnieuw uit.",
+                session.AgentSession,
+                new ChatClientAgentRunOptions(new ChatOptions { ToolMode = ChatToolMode.None }));
+            return PlainText(response.Text);
+        }
+        catch (Exception)
+        {
+            return outcome;
+        }
     }
 
     private Task<ChatSession> GetOrCreateSessionAsync(string sessionId)

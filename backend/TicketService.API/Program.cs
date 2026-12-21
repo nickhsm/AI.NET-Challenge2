@@ -12,6 +12,7 @@ builder.Services.AddDbContext<TicketServiceDbContext>(options =>
 builder.Services.AddScoped<GtfsSeeder>();
 builder.Services.AddScoped<ITimetableRepository, TimetableRepository>();
 builder.Services.AddScoped<IAccountRepository, AccountRepository>();
+builder.Services.AddScoped<ITicketRepository, TicketRepository>();
 
 var app = builder.Build();
 
@@ -25,3 +26,6 @@ app.UseHttpsRedirection();
 app.MapControllers();
 
 app.Run();
+
+// Let WebApplicationFactory<Program> start the API in integration tests.
+public partial class Program;

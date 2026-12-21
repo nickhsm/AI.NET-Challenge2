@@ -212,14 +212,62 @@ public class ChatCardContractTests
         Assert.Equal("Ik kan het traject niet tonen.", await PostAsync(client, "Toon de tweede reis van Lommel naar Oostende."));
     }
 
-    private static async Task<WebApplication> StartAsync(ScriptedModel model, string journeys)
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Purchase_IsPostedOnceWithBearerAfterExplicitRequestAndLogin(bool loggedIn)
+    {
+        using var model = new ScriptedModel();
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        if (loggedIn)
+            Assert.Contains("ingelogd", await PostAsync(client, "$login user@example.com"));
+        Assert.Equal("Er zijn twee reizen.", await PostAsync(client, "Lijst van reizen"));
+        var card = await PostAsync(client, "Toon de tweede reis van Lommel naar Oostende, maar koop niets.");
+        Assert.Contains("AdaptiveCard", card);
+        Assert.Empty(purchases);
+
+        var reply = await PostAsync(client, "Koop een dagticket van Lommel naar Oostende op 21 december 2026 na 08:00.");
+        if (!loggedIn)
+        {
+            Assert.Contains("e-mailadres", reply);
+            Assert.Empty(purchases);
+            reply = await PostAsync(client, "user@example.com");
+        }
+
+        Assert.Equal("Dagticket ticket-1 gekocht.", reply);
+        Assert.Equal("Hallo!", await PostAsync(client, "Hallo"));
+        Assert.Equal("""{"from":"Lommel","to":"Oostende","date":"2026-12-21"}""", Assert.Single(purchases));
+    }
+
+    [Fact]
+    public async Task Purchase_WithNoMatchingDeparturesOffersAlternativesWithoutBuying()
+    {
+        using var model = new ScriptedModel();
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases, noLateDepartures: true);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        Assert.Equal("Geen reizen na die tijd. Wil je vroeger vertrekken?",
+            await PostAsync(client, "Koop een dagticket na 08:00."));
+        Assert.Empty(purchases);
+
+        Assert.Equal("Dagticket ticket-1 gekocht.", await PostAsync(client, "Koop het dagticket voor vroeger."));
+        Assert.Single(purchases);
+    }
+
+    private static async Task<WebApplication> StartAsync(ScriptedModel model, string journeys,
+        List<string>? purchases = null, bool noLateDepartures = false)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddControllers().AddApplicationPart(typeof(ChatController).Assembly);
         builder.Services.AddTicketServiceChatbot();
         builder.Services.AddSingleton<IChatClient>(model);
-        builder.Services.AddSingleton(new HttpClient(new TimetableBackend(journeys))
+        builder.Services.AddSingleton(new HttpClient(new TimetableBackend(journeys, purchases, noLateDepartures))
         {
             BaseAddress = new Uri("http://timetable")
         });
@@ -237,13 +285,33 @@ public class ChatCardContractTests
         return envelope.RootElement.GetProperty("reply").GetString()!;
     }
 
-    private sealed class TimetableBackend(string journeys) : HttpMessageHandler
+    private sealed class TimetableBackend(string journeys, List<string>? purchases, bool noLateDepartures) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Assert.Equal("/api/journeys", request.RequestUri!.AbsolutePath);
-            Assert.Null(request.Headers.Authorization);
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(journeys) });
+            const string accountId = "019b3f2a-1111-7000-8000-000000000001";
+            switch (request.RequestUri!.AbsolutePath)
+            {
+                case "/api/journeys":
+                    Assert.Equal(HttpMethod.Get, request.Method);
+                    Assert.Null(request.Headers.Authorization);
+                    var filtered = request.RequestUri.Query.Contains("departAfter");
+                    if (filtered)
+                        Assert.Contains("departAfter=08:00", Uri.UnescapeDataString(request.RequestUri.Query));
+                    var body = filtered && noLateDepartures ? """{"total":0,"journeys":[]}""" : journeys;
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
+                case "/api/accounts/login" when purchases is not null:
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                        { Content = new StringContent($$"""{"accountId":"{{accountId}}"}""") };
+                case "/api/tickets" when purchases is not null:
+                    Assert.Equal(HttpMethod.Post, request.Method);
+                    Assert.Equal("Bearer " + accountId, request.Headers.Authorization?.ToString());
+                    purchases.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
+                    return new HttpResponseMessage(HttpStatusCode.Created)
+                        { Content = new StringContent("""{"id":"ticket-1","from":"Lommel","to":"Oostende","date":"2026-12-21"}""") };
+                default:
+                    throw new InvalidOperationException("Unexpected backend request: " + request.RequestUri);
+            }
         }
     }
 
@@ -258,11 +326,13 @@ public class ChatCardContractTests
             CancellationToken cancellationToken = default)
         {
             var last = messages.Last();
-            if (last.Role == ChatRole.User && (last.Text.StartsWith("Toon") || last.Text.StartsWith("Waar stopt") ||
-                last.Text == "Lijst van reizen"))
-                return Search("search", "Oostende");
-
-            if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "search" } result)
+            var input = messages.Last(message => message.Role == ChatRole.User).Text;
+            if (last.Role == ChatRole.User && input.Contains("ticket-1"))
+                return Respond(new TextContent("Dagticket ticket-1 gekocht."));
+            if (last.Role == ChatRole.User && (input.StartsWith("Toon") || input.StartsWith("Waar stopt") ||
+                input == "Lijst van reizen" || input.StartsWith("Koop")))
+                return Search("search", filtered: input.StartsWith("Koop") && input.Contains("08:00"));
+            if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "search" or "earlier" } result)
             {
                 SearchResult = result.Result!.ToString()!;
                 if (searchTwice)
@@ -271,22 +341,29 @@ public class ChatCardContractTests
                     return Respond(new TextContent(DepartureAnswer));
 
                 using var results = JsonDocument.Parse(SearchResult);
-                if (messages.Last(message => message.Role == ChatRole.User).Text == "Lijst van reizen")
+                if (input == "Lijst van reizen")
                     return Respond(new TextContent("Er zijn twee reizen."));
-
-                _searchId = results.RootElement.GetProperty("searchId").GetString();
+                if (!results.RootElement.TryGetProperty("searchId", out var searchId))
+                    return Search("earlier");
+                _searchId = searchId.GetString();
+                if (input.StartsWith("Koop"))
+                    return Respond(Buy("buy", _searchId), Buy("duplicate", _searchId));
+                if (input.Contains("koop niets"))
+                    return Respond(Buy("stray", _searchId), ShowCall("show"));
                 return Show("show");
             }
+            if (input.StartsWith("Koop"))
+                return Respond(new TextContent("Geen reizen na die tijd. Wil je vroeger vertrekken?"));
 
             if (last.Role == ChatRole.User && last.Text == "Hergebruik")
                 return Show("reuse");
 
-            var shown = last.Contents.OfType<FunctionResultContent>().FirstOrDefault();
+            var shown = last.Contents.OfType<FunctionResultContent>()
+                .FirstOrDefault(content => content.CallId is "show" or "reuse" or "search-again");
             if (shown?.CallId == "search-again")
                 return Respond(new TextContent(DepartureAnswer));
-
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("will show") == true)
-                return Respond(new TextContent(messages.Last(message => message.Role == ChatRole.User).Text == CombinedRequest
+                return Respond(new TextContent(input == CombinedRequest
                     ? DepartureAnswer
                     : cardOnlyReply));
 
@@ -297,22 +374,29 @@ public class ChatCardContractTests
                     : greeting));
         }
 
-        private Task<ChatResponse> Search(string callId, string to)
+        private Task<ChatResponse> Search(string callId, string to = "Oostende", bool filtered = false)
         {
             var arguments = new Dictionary<string, object?>
             {
                 ["from"] = "Lommel", ["to"] = to, ["date"] = "2026-12-21"
             };
+            if (filtered)
+                arguments["departAfter"] = "08:00";
             if (asCard is not null)
                 arguments["asCard"] = asCard;
             return Respond(new FunctionCallContent(callId, "findJourneys", arguments));
         }
 
-        private Task<ChatResponse> Show(string callId) => Respond(new FunctionCallContent(
-            callId, "showJourney", new Dictionary<string, object?> { ["searchId"] = _searchId, ["number"] = 2 }));
+        private Task<ChatResponse> Show(string callId) => Respond(ShowCall(callId));
 
-        private static Task<ChatResponse> Respond(AIContent content) =>
-            Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, [content])));
+        private FunctionCallContent ShowCall(string callId) => new(
+            callId, "showJourney", new Dictionary<string, object?> { ["searchId"] = _searchId, ["number"] = 2 });
+
+        private static FunctionCallContent Buy(string callId, string? searchId) => new(
+            callId, "buyTicket", new Dictionary<string, object?> { ["searchId"] = searchId });
+
+        private static Task<ChatResponse> Respond(params AIContent[] contents) =>
+            Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, contents)));
 
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
             ChatOptions? options = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
