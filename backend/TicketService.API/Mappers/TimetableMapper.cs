@@ -21,5 +21,7 @@ public static class TimetableMapper
         leg.To,
         leg.TrainNumber,
         leg.Departure,
-        leg.Arrival);
+        leg.Arrival,
+        leg.StationNames,
+        leg.IsBus);
 }

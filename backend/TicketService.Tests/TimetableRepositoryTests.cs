@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using TicketService.API.Controllers;
 using TicketService.API.StationPhotos;
@@ -54,6 +55,52 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
         result = await controller.Journeys("Lommel", "Aken West", Monday);
         var outside = Assert.Single(Assert.IsType<JourneysDto>(Assert.IsType<OkObjectResult>(result.Result).Value).Journeys);
         Assert.Null(outside.ArrivalPhoto);
+    }
+
+    [Fact]
+    public async Task Journeys_ReturnsOrderedStationNamesAndTransportForEachLeg()
+    {
+        await database.ResetAsync();
+        var db = database.Context;
+        SeedNetwork(db);
+        db.Routes.Add(new Route { Id = 2, GtfsRouteId = "R2", ShortName = "BUS", LongName = "Replacement bus", Type = 3 });
+        AddTrip(db, 100, "100", ("Gent-Sint-Pieters", "07:40"), ("Lommel", "08:00"),
+            ("Antwerpen-Centraal", "08:10"), ("Mol", "08:30"));
+        AddTrip(db, 200, "200", ("Mol", "08:40"), ("Brussel-Noord", "09:00"),
+            ("Gent-Sint-Pieters", "09:30"), ("Antwerpen-Centraal", "10:00"));
+        db.Trips.Local.Single(trip => trip.Id == 200).RouteId = 2;
+        await db.SaveChangesAsync();
+
+        var response = await new TimetableController(Repository(), new StationPhotoCatalog())
+            .Journeys("Lommel", "Gent-Sint-Pieters", Monday);
+
+        var ok = Assert.IsType<OkObjectResult>(response.Result);
+        var json = JsonSerializer.SerializeToElement(ok.Value, JsonSerializerOptions.Web);
+        var journey = Assert.Single(json.GetProperty("journeys").EnumerateArray());
+        Assert.Collection(journey.GetProperty("legs").EnumerateArray(),
+            leg => AssertLeg(leg, false, ["Lommel", "Antwerpen-Centraal", "Mol"]),
+            leg => AssertLeg(leg, true, ["Mol", "Brussel-Noord", "Gent-Sint-Pieters"]));
+
+        static void AssertLeg(JsonElement leg, bool isBus, string[] stationNames)
+        {
+            Assert.Equal(stationNames, leg.GetProperty("stationNames").EnumerateArray().Select(station => station.GetString()));
+            Assert.Equal(isBus, leg.GetProperty("isBus").GetBoolean());
+        }
+    }
+
+    [Fact]
+    public async Task FindJourneys_TreatsRailReplacementBusRouteAsBus()
+    {
+        await SeedAsync();
+        var db = database.Context;
+        db.Routes.Add(new Route { Id = 2, GtfsRouteId = "R2", ShortName = "BUS", LongName = "Replacement bus", Type = 714 });
+        db.Trips.Local.Single(trip => trip.Id == 100).RouteId = 2;
+        await db.SaveChangesAsync();
+
+        var journey = Assert.Single(await Repository().FindJourneysAsync(
+            "Lommel", "Antwerpen-Centraal", Monday, departBefore: TimeSpan.FromHours(8.5)));
+
+        Assert.True(journey.Legs[0].IsBus);
     }
 
     [Fact]

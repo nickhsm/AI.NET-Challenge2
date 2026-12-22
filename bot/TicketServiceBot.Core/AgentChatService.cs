@@ -1,11 +1,14 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using TicketServiceBot.Core.AdaptiveCardBuilders;
 using TicketServiceBot.Core.Tools;
 
 namespace TicketServiceBot.Core;
 
-public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGuard guard)
+public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGuard guard, TimetableToolbox timetable)
 {
     internal const string LoginPrompt = "Geef je e-mailadres op om in te loggen.";
     private const string LoginSucceeded = "Je bent ingelogd.";
@@ -40,8 +43,14 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return LoginPrompt;
 
             using var _ = guard.UseSession(session);
-            var response = await agent.RunAsync(input, session.AgentSession);
-            return session.AwaitingEmail ? LoginPrompt : response.Text;
+            var reply = await timetable.RunJourneyTurnAsync(RequestsTimetableCard(input), async () =>
+                (await agent.RunAsync(input, session.AgentSession)).Text);
+            if (session.AwaitingEmail)
+                return LoginPrompt;
+
+            return reply.CardJourneys is { } journeys
+                ? JourneyCardBuilder.Build(journeys, IsAdaptiveCard(reply.Text) ? "" : reply.Text)
+                : PlainText(reply.Text);
         }
         finally
         {
@@ -136,7 +145,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                         outcome + " Vat het resultaat in het Nederlands samen voor de gebruiker en voer de actie niet opnieuw uit.",
                         session.AgentSession,
                         new ChatClientAgentRunOptions(new ChatOptions { ToolMode = ChatToolMode.None }));
-                    return response.Text;
+                    return PlainText(response.Text);
                 }
                 catch (Exception)
                 {
@@ -159,6 +168,37 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             sessionId,
             _ => new Lazy<Task<ChatSession>>(async () => new ChatSession(await agent.CreateSessionAsync())));
         return lazy.Value;
+    }
+
+    // shortcut: match explicit Dutch and English wording; use the model's asCard for other phrasings.
+    private static bool RequestsTimetableCard(string input)
+    {
+        const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        return Regex.IsMatch(input,
+                   @"\b(?:tussenstops|(?:waar|welke stations)\s+[^.!?]*\b(?:stopt|stoppen|halt houdt)|(?:where|which stations)\s+[^.!?]*\bstops?)\b", options)
+               || (Regex.IsMatch(input,
+                       @"\b(?:in|als|as|using|met|with|into|toon|show|maak|make|create|geef|give)\s+(?:(?:een|de|an?|the)\s+)?adaptive[ -]cards?\b", options)
+                   && !Regex.IsMatch(input, @"\b(?:niet|geen|not|no|zonder|without)\s+(?:(?:in|als|as|using|een|an?)\s+)*adaptive[ -]cards?\b", options));
+    }
+
+    // GatewayBot can interpret a JSON object in Reply as a card; model text must not take that path.
+    private static string PlainText(string text) => IsAdaptiveCard(text) ? $"Tekst: {text}" : text;
+
+    private static bool IsAdaptiveCard(string text)
+    {
+        if (!text.AsSpan().TrimStart().StartsWith("{"))
+            return false;
+
+        try
+        {
+            using var json = JsonDocument.Parse(text);
+            return json.RootElement.TryGetProperty("type", out var type) &&
+                type.ValueKind == JsonValueKind.String && type.ValueEquals("AdaptiveCard");
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static bool LooksLikeEmail(string input) =>
