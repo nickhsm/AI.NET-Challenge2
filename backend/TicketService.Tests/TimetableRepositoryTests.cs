@@ -19,27 +19,39 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
     {
         await SeedAsync();
         var db = database.Context;
-        (await db.Stations.FindAsync(1))!.GtfsStopId = "gs:nmbssncb:S8811007";
+        (await db.Stations.FindAsync(1))!.GtfsStopId = "gs:nmbssncb:S8832565";
         (await db.Stations.FindAsync(2))!.GtfsStopId = "gs:nmbssncb:S8832409";
-        (await db.Stations.FindAsync(4))!.GtfsStopId = "gs:nmbssncb:S8811825";
+        (await db.Stations.FindAsync(4))!.GtfsStopId = "gs:nmbssncb:S8812005";
+        var placeholderStation = (await db.Stations.FindAsync(3))!;
+        (placeholderStation.GtfsStopId, placeholderStation.NameNl, placeholderStation.NameFr) =
+            ("gs:nmbssncb:S8821311", "Kontich-Lint", "Kontich-Lint");
+        var foreignStation = (await db.Stations.FindAsync(5))!;
+        (foreignStation.GtfsStopId, foreignStation.NameNl, foreignStation.NameFr) =
+            ("nmbssncb:s-aixlachapelleouest", "Aken West", "Aix-la-Chapelle Ouest");
         await db.SaveChangesAsync();
         var controller = new TimetableController(Repository(), new StationPhotoCatalog());
 
         var result = await controller.Journeys("Lommel", "Brussel-Noord", Monday, limit: 1);
         var journey = Assert.Single(Assert.IsType<JourneysDto>(Assert.IsType<OkObjectResult>(result.Result).Value).Journeys);
         Assert.Equal(2, journey.Legs.Count);
-        var photo = Assert.IsType<StationPhotoDto>(journey.DeparturePhoto);
-        Assert.Equal("https://nhticketservicebot.blob.core.windows.net/images/S8811007.jpg", photo.ImageUrl);
-        var credit = Assert.IsType<StationPhotoCreditDto>(photo.Credit);
-        Assert.Equal("Trougnouf (Benoit Brummer)", credit.Author);
-        Assert.Equal("https://commons.wikimedia.org/wiki/File:Schaerbeek_station_(DSCF0592).jpg", credit.SourceUrl);
-        Assert.Equal("https://creativecommons.org/licenses/by/4.0", credit.LicenseUrl);
-        Assert.Equal("none", credit.Changes);
-        var placeholder = Assert.IsType<StationPhotoDto>(journey.ArrivalPhoto);
+        Assert.Equal(new StationPhotoDto(
+            "https://nhticketservicebot.blob.core.windows.net/images/S8832565.jpg",
+            new("Lommel - Station Lommel.jpg", "Sonuwe", null,
+                "https://commons.wikimedia.org/wiki/File:Lommel_-_Station_Lommel.jpg",
+                "CC BY-SA 3.0", "https://creativecommons.org/licenses/by-sa/3.0", "none")), journey.DeparturePhoto);
+        Assert.Equal(new StationPhotoDto(
+            "https://nhticketservicebot.blob.core.windows.net/images/S8812005.jpg",
+            new("Brussels North station (DSCF7427).jpg", "Trougnouf (Benoit Brummer)", null,
+                "https://commons.wikimedia.org/wiki/File:Brussels_North_station_(DSCF7427).jpg",
+                "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0", "none")), journey.ArrivalPhoto);
+
+        result = await controller.Journeys("Lommel", "Kontich-Lint", Monday, limit: 1);
+        var eligible = Assert.Single(Assert.IsType<JourneysDto>(Assert.IsType<OkObjectResult>(result.Result).Value).Journeys);
+        var placeholder = Assert.IsType<StationPhotoDto>(eligible.ArrivalPhoto);
         Assert.Equal("https://nhticketservicebot.blob.core.windows.net/images/belgian-station-placeholder.png", placeholder.ImageUrl);
         Assert.Null(placeholder.Credit);
 
-        result = await controller.Journeys("Lommel", "Gent-Sint-Pieters", Monday);
+        result = await controller.Journeys("Lommel", "Aken West", Monday);
         var outside = Assert.Single(Assert.IsType<JourneysDto>(Assert.IsType<OkObjectResult>(result.Result).Value).Journeys);
         Assert.Null(outside.ArrivalPhoto);
     }
