@@ -15,10 +15,10 @@ public class ChatCardContractTests
     private const string Journeys = """
         {"total":2,"journeys":[
           {"date":"2026-12-21","changes":0,"legs":[
-            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-21T08:00:00","arrival":"2026-12-21T12:00:00","stops":["Lommel","Brecht","Oostende"],"isBus":false}]},
+            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-21T08:00:00","arrival":"2026-12-21T12:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false}]},
           {"date":"2026-12-21","changes":1,"legs":[
-            {"from":"Lommel","to":"Antwerpen-Centraal","trainNumber":"2","departure":"2026-12-21T09:00:00","arrival":"2026-12-21T10:00:00","stops":["Lommel","Mol","Antwerpen-Centraal"],"isBus":false},
-            {"from":"Antwerpen-Centraal","to":"Oostende","trainNumber":"3","departure":"2026-12-21T10:10:00","arrival":"2026-12-21T13:00:00","stops":["Antwerpen-Centraal","Brugge","Oostende"],"isBus":true}]}
+            {"from":"Lommel","to":"Antwerpen-Centraal","trainNumber":"2","departure":"2026-12-21T09:00:00","arrival":"2026-12-21T10:00:00","stationNames":["Lommel","Mol","Antwerpen-Centraal"],"isBus":false},
+            {"from":"Antwerpen-Centraal","to":"Oostende","trainNumber":"3","departure":"2026-12-21T10:10:00","arrival":"2026-12-21T13:00:00","stationNames":["Antwerpen-Centraal","Brugge","Oostende"],"isBus":true}]}
         ]}
         """;
 
@@ -138,7 +138,7 @@ public class ChatCardContractTests
         Assert.Equal(new[] { "1", "2" }, journeys.Select(journey =>
             journey.GetProperty("legs")[0].GetProperty("trainNumber").GetString()));
         Assert.All(journeys.SelectMany(journey => journey.GetProperty("legs").EnumerateArray()),
-            leg => Assert.False(leg.TryGetProperty("stops", out _)));
+            leg => Assert.False(leg.TryGetProperty("stationNames", out _)));
 
         using var card = JsonDocument.Parse(reply);
         Assert.Equal("AdaptiveCard", card.RootElement.GetProperty("type").GetString());
@@ -206,6 +206,30 @@ public class ChatCardContractTests
         Assert.StartsWith("Tekst: ", await PostAsync(client, "Hergebruik", "another-traveller"));
     }
 
+    [Fact]
+    public async Task ValidShowJourneyThenInvalidShowJourney_StillShowsTheValidCard()
+    {
+        using var model = new ScriptedModel(invalidShowAfterValid: true);
+        await using var app = await StartAsync(model, Journeys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        var reply = await PostAsync(client, "Toon de tweede reis van Lommel naar Oostende.");
+
+        Assert.Equal(new[]
+        {
+            "Lommel → Oostende",
+            "Trein 2 · 21/12 09:00 → 21/12 10:00",
+            "Lommel",
+            "Mol",
+            "Antwerpen-Centraal",
+            "Overstap: Antwerpen-Centraal",
+            "Vervangbus · 21/12 10:10 → 21/12 13:00",
+            "Antwerpen-Centraal",
+            "Brugge",
+            "Oostende"
+        }, ReadCardLines(reply));
+    }
+
     [Theory]
     [InlineData("{voorbeeld} is geen kaart.")]
     [InlineData("  {\"type\":\"status\",\"value\":\"ok\"}")]
@@ -221,7 +245,7 @@ public class ChatCardContractTests
     }
 
     [Theory]
-    [InlineData("stops", "oldStops")]
+    [InlineData("stationNames", "oldStationNames")]
     [InlineData("isBus", "oldIsBus")]
     public async Task MissingLegDetails_DoNotProduceAPartialCard(string property, string oldProperty)
     {
@@ -418,7 +442,8 @@ public class ChatCardContractTests
     }
 
     private sealed class ScriptedModel(string greeting = "Hallo!", string cardOnlyReply = "",
-        bool selectJourney = true, bool? asCard = null, bool searchTwice = false, bool strayBuy = false) : IChatClient
+        bool selectJourney = true, bool? asCard = null, bool searchTwice = false, bool strayBuy = false,
+        bool invalidShowAfterValid = false) : IChatClient
     {
         private string? _searchId;
 
@@ -487,13 +512,21 @@ public class ChatCardContractTests
                 return Show("reuse");
 
             var shown = last.Contents.OfType<FunctionResultContent>()
-                .FirstOrDefault(content => content.CallId is "show" or "reuse" or "search-again");
+                .FirstOrDefault(content => content.CallId is "show" or "reuse" or "search-again" or "show-invalid");
             if (shown?.CallId == "search-again")
                 return Respond(new TextContent(DepartureAnswer));
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("will show") == true)
+            {
+                if (invalidShowAfterValid)
+                    return Respond(new FunctionCallContent("show-invalid", "showJourney",
+                        new Dictionary<string, object?> { ["searchId"] = _searchId, ["number"] = 0 }));
                 return Respond(new TextContent(input == CombinedRequest
                     ? DepartureAnswer
                     : cardOnlyReply));
+            }
+
+            if (shown?.CallId == "show-invalid")
+                return Respond(new TextContent(cardOnlyReply));
 
             return Respond(new TextContent(shown?.CallId == "reuse"
                 ? ModelCard

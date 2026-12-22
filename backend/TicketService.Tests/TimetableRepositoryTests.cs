@@ -14,7 +14,7 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
     internal static readonly DateOnly Monday = new(2026, 12, 21);
 
     [Fact]
-    public async Task Journeys_ReturnsOrderedStopsAndTransportForEachLeg()
+    public async Task Journeys_ReturnsOrderedStationNamesAndTransportForEachLeg()
     {
         await database.ResetAsync();
         var db = database.Context;
@@ -36,11 +36,26 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
             leg => AssertLeg(leg, false, ["Lommel", "Antwerpen-Centraal", "Mol"]),
             leg => AssertLeg(leg, true, ["Mol", "Brussel-Noord", "Gent-Sint-Pieters"]));
 
-        static void AssertLeg(JsonElement leg, bool isBus, string[] stops)
+        static void AssertLeg(JsonElement leg, bool isBus, string[] stationNames)
         {
-            Assert.Equal(stops, leg.GetProperty("stops").EnumerateArray().Select(stop => stop.GetString()));
+            Assert.Equal(stationNames, leg.GetProperty("stationNames").EnumerateArray().Select(station => station.GetString()));
             Assert.Equal(isBus, leg.GetProperty("isBus").GetBoolean());
         }
+    }
+
+    [Fact]
+    public async Task FindJourneys_TreatsRailReplacementBusRouteAsBus()
+    {
+        await SeedAsync();
+        var db = database.Context;
+        db.Routes.Add(new Route { Id = 2, GtfsRouteId = "R2", ShortName = "BUS", LongName = "Replacement bus", Type = 714 });
+        db.Trips.Local.Single(trip => trip.Id == 100).RouteId = 2;
+        await db.SaveChangesAsync();
+
+        var journey = Assert.Single(await Repository().FindJourneysAsync(
+            "Lommel", "Antwerpen-Centraal", Monday, departBefore: TimeSpan.FromHours(8.5)));
+
+        Assert.True(journey.Legs[0].IsBus);
     }
 
     [Fact]

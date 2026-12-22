@@ -125,7 +125,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                     {
                         if (journey["legs"] is JsonArray legs)
                             foreach (var leg in legs.OfType<JsonObject>())
-                                leg.Remove("stops");
+                                leg.Remove("stationNames");
                     }
                     result["journeys"] = summaries;
                     result["searchId"] = searchId;
@@ -151,15 +151,16 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             return "A journey can only be shown during a chat turn.";
 
         turn.SelectionAttempted = true;
-        turn.Selected = null;
         if (string.IsNullOrEmpty(searchId) || !turn.Searches.TryGetValue(searchId, out var search) ||
             number < 1 || number > search.Journeys.Count)
             return "Choose a valid journey number from a findJourneys result in this turn.";
 
-        turn.Selected = ReadJourney(search.Journeys[number - 1]);
-        return turn.Selected is not null
-            ? "The bot will show the selected journey as a card."
-            : "This journey has no valid station details. Explain that the route cannot be displayed.";
+        var selected = ReadJourney(search.Journeys[number - 1]);
+        if (selected is null)
+            return "This journey has no valid station details. Explain that the route cannot be displayed.";
+
+        turn.Selected = selected;
+        return "The bot will show the selected journey as a card.";
     }
 
     private static JourneyDetails? ReadJourney(JsonNode? node)
@@ -167,8 +168,9 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         try
         {
             var journey = node.Deserialize<JourneyDetails>(JourneyJson);
-            if (journey is { Legs.Length: > 0 } && journey.Legs.All(leg => leg is { Stops.Length: >= 2 } &&
-                    !leg.Stops.Any(string.IsNullOrWhiteSpace) && leg.Stops[0] == leg.From && leg.Stops[^1] == leg.To))
+            if (journey is { Legs.Length: > 0 } && journey.Legs.All(leg => leg is { StationNames.Length: >= 2 } &&
+                    !leg.StationNames.Any(string.IsNullOrWhiteSpace) &&
+                    leg.StationNames[0] == leg.From && leg.StationNames[^1] == leg.To))
                 return journey;
         }
         catch (JsonException)
