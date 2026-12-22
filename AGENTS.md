@@ -14,7 +14,9 @@ Every agent-generated piece of text that lands on GitHub must end with a blank l
 AI: <exact model name and version>
 ```
 
-Use the model actually running the session, e.g. `AI: DeepSeek V4.1 Flash 1017`, `AI: Opus 5.5`, `AI: GPT-6.2 Sol`. One line, last thing in the body, no other text after it. Applies to one-word replies too; never omit it.
+Use the model actually running the session, e.g. `AI: DeepSeek V4.1 Flash 1017`, `AI: Opus 5.5`, `AI: GPT-6.2 Sol`. One line, last thing in the body, no other text after it. Applies to one-word replies too; never omit it, except in the duplicate-disclaimer case below.
+
+Exception: never duplicate the disclaimer. If a skill already ends the text with a model disclaimer naming the exact model and version, e.g. `Answered with help from an AI: DeepSeek V4.1 Flash 1214`, omit the separate `AI:` line; keep the existing disclaimer as the last line with no other text after it.
 
 PR template shape:
 
