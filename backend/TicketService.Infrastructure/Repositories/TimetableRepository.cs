@@ -14,6 +14,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
     private const int SuggestionCount = 5;
     private const int MaxLegs = 5;
     private const int GtfsBusRouteType = 3;
+    private const int GtfsRailReplacementBusRouteType = 714;
 
     // Nobody waits longer than this at one station while changing trains.
     private static readonly TimeSpan MaxChangeWait = TimeSpan.FromHours(2);
@@ -94,7 +95,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
                           {
                               trip.Id,
                               trip.TrainNumber,
-                              IsBus = route.Type == GtfsBusRouteType,
+                              IsBus = route.Type == GtfsBusRouteType || route.Type == GtfsRailReplacementBusRouteType,
                               platform.StationId,
                               stopTime.StopSequence,
                               stopTime.ArrivalTime,
@@ -148,7 +149,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         int legsLeft,
         Filters filters,
         HashSet<(int TripId, int StopSequence, int LegsLeft)> expanded,
-        List<LegResult> legs,
+        List<PendingLeg> legs,
         List<JourneyResult> journeys)
     {
         if (!day.Trips.TryGetValue(boarding.TripId, out var trip)) return;
@@ -172,19 +173,18 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
                 call.StationId != from.Id;
             if (!reachesDestination && !canChange) continue;
 
-            legs.Add(new LegResult(
-                day.Names[boarding.StationId],
-                day.Names[call.StationId],
-                call.TrainNumber,
-                At(date, boarding.Departure),
-                At(date, call.Arrival),
-                trip.Skip(boardIndex).Take(index - boardIndex + 1).Select(stop => day.Names[stop.StationId]).ToArray(),
-                call.IsBus));
+            legs.Add(new PendingLeg(
+                trip,
+                boardIndex,
+                index,
+                boarding,
+                call));
 
             if (reachesDestination &&
                 (filters.ArriveAfter is not { } arriveAfter || call.Arrival >= arriveAfter))
             {
-                journeys.Add(new JourneyResult(date, legs.Count - 1, [.. legs]));
+                journeys.Add(new JourneyResult(date, legs.Count - 1,
+                    legs.Select(leg => Materialize(day, date, leg)).ToList()));
             }
 
             if (canChange && day.Departures.TryGetValue(call.StationId, out var nextDepartures))
@@ -201,6 +201,16 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
             legs.RemoveAt(legs.Count - 1);
         }
     }
+
+    private static LegResult Materialize(Day day, DateOnly date, PendingLeg leg) => new(
+        day.Names[leg.Boarding.StationId],
+        day.Names[leg.Alighting.StationId],
+        leg.Alighting.TrainNumber,
+        At(date, leg.Boarding.Departure),
+        At(date, leg.Alighting.Arrival),
+        leg.Trip.Skip(leg.BoardIndex).Take(leg.Index - leg.BoardIndex + 1)
+            .Select(stop => day.Names[stop.StationId]).ToArray(),
+        leg.Alighting.IsBus);
 
     private static DateTime At(DateOnly date, TimeSpan time) => date.ToDateTime(TimeOnly.MinValue).Add(time);
 
@@ -239,6 +249,13 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
                 folded.Append(char.ToLowerInvariant(character));
         return folded.ToString();
     }
+
+    private readonly record struct PendingLeg(
+        List<Call> Trip,
+        int BoardIndex,
+        int Index,
+        Call Boarding,
+        Call Alighting);
 
     private sealed record Call(
         int TripId,

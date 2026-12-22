@@ -43,7 +43,7 @@ internal static class JourneyCardBuilder
                 weight = "Bolder",
                 wrap = true
             });
-            foreach (var station in leg.Stops)
+            foreach (var station in leg.StationNames)
                 body.Add(new { type = "TextBlock", text = station, wrap = true, spacing = "Small" });
         }
 
