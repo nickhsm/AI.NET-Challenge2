@@ -1,3 +1,4 @@
+using TicketService.API.StationPhotos;
 using TicketService.Contracts.Timetable;
 using TicketService.Domain.Entities;
 using TicketService.Infrastructure.Models;
@@ -8,10 +9,12 @@ public static class TimetableMapper
 {
     public static StationDto ToStationDto(this Station station) => new(station.NameNl);
 
-    public static JourneyDto ToJourneyDto(this JourneyResult journey) => new(
+    public static JourneyDto ToJourneyDto(this JourneyResult journey, StationPhotoCatalog photos) => new(
         journey.Date,
         journey.Changes,
-        journey.Legs.Select(leg => leg.ToLegDto()).ToList());
+        journey.Legs.Select(leg => leg.ToLegDto()).ToList(),
+        photos.Find(journey.DepartureStationId),
+        photos.Find(journey.ArrivalStationId));
 
     public static LegDto ToLegDto(this LegResult leg) => new(
         leg.From,

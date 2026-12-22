@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using TicketService.API.StationPhotos;
 using TicketService.Infrastructure.DbContexts;
 using TicketService.Infrastructure.Repositories;
 using TicketService.Infrastructure.Seeder;
@@ -9,6 +10,7 @@ builder.Services.AddControllers();
 builder.Services.AddSwaggerGen();
 builder.Services.AddDbContext<TicketServiceDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("Default")));
+builder.Services.AddSingleton<StationPhotoCatalog>();
 builder.Services.AddScoped<GtfsSeeder>();
 builder.Services.AddScoped<ITimetableRepository, TimetableRepository>();
 builder.Services.AddScoped<IAccountRepository, AccountRepository>();

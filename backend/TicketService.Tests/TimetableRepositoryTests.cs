@@ -1,4 +1,8 @@
 using System.Globalization;
+using Microsoft.AspNetCore.Mvc;
+using TicketService.API.Controllers;
+using TicketService.API.StationPhotos;
+using TicketService.Contracts.Timetable;
 using TicketService.Domain.Entities;
 using TicketService.Infrastructure.DbContexts;
 using TicketService.Infrastructure.Exceptions;
@@ -9,6 +13,36 @@ namespace TicketService.Tests;
 public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<TestDatabase>
 {
     private static readonly DateOnly Monday = new(2026, 12, 21);
+
+    [Fact]
+    public async Task Journeys_UsesTheReviewedPhotoStatusOfEachEndpoint()
+    {
+        await SeedAsync();
+        var db = database.Context;
+        (await db.Stations.FindAsync(1))!.GtfsStopId = "gs:nmbssncb:S8811007";
+        (await db.Stations.FindAsync(2))!.GtfsStopId = "gs:nmbssncb:S8832409";
+        (await db.Stations.FindAsync(4))!.GtfsStopId = "gs:nmbssncb:S8811825";
+        await db.SaveChangesAsync();
+        var controller = new TimetableController(Repository(), new StationPhotoCatalog());
+
+        var result = await controller.Journeys("Lommel", "Brussel-Noord", Monday, limit: 1);
+        var journey = Assert.Single(Assert.IsType<JourneysDto>(Assert.IsType<OkObjectResult>(result.Result).Value).Journeys);
+        Assert.Equal(2, journey.Legs.Count);
+        var photo = Assert.IsType<StationPhotoDto>(journey.DeparturePhoto);
+        Assert.Equal("https://nhticketservicebot.blob.core.windows.net/images/S8811007.jpg", photo.ImageUrl);
+        var credit = Assert.IsType<StationPhotoCreditDto>(photo.Credit);
+        Assert.Equal("Trougnouf (Benoit Brummer)", credit.Author);
+        Assert.Equal("https://commons.wikimedia.org/wiki/File:Schaerbeek_station_(DSCF0592).jpg", credit.SourceUrl);
+        Assert.Equal("https://creativecommons.org/licenses/by/4.0", credit.LicenseUrl);
+        Assert.Equal("none", credit.Changes);
+        var placeholder = Assert.IsType<StationPhotoDto>(journey.ArrivalPhoto);
+        Assert.Equal("https://nhticketservicebot.blob.core.windows.net/images/belgian-station-placeholder.png", placeholder.ImageUrl);
+        Assert.Null(placeholder.Credit);
+
+        result = await controller.Journeys("Lommel", "Gent-Sint-Pieters", Monday);
+        var outside = Assert.Single(Assert.IsType<JourneysDto>(Assert.IsType<OkObjectResult>(result.Result).Value).Journeys);
+        Assert.Null(outside.ArrivalPhoto);
+    }
 
     [Fact]
     public async Task FindJourneys_ReturnsOnlyDirectJourneysWhenTheyExist()

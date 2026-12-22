@@ -178,7 +178,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
             if (reachesDestination &&
                 (filters.ArriveAfter is not { } arriveAfter || call.Arrival >= arriveAfter))
             {
-                journeys.Add(new JourneyResult(date, legs.Count - 1, [.. legs]));
+                journeys.Add(new JourneyResult(date, legs.Count - 1, [.. legs], from.GtfsStopId, to.GtfsStopId));
             }
 
             if (canChange && day.Departures.TryGetValue(call.StationId, out var nextDepartures))
