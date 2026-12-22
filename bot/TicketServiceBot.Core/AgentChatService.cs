@@ -55,7 +55,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
             if (reply.Purchase is { } purchase)
                 return await RunAccountActionAsync(session, new PendingAction(TicketPurchase.ToolName,
-                    JsonSerializer.SerializeToElement(purchase, JsonSerializerOptions.Web)));
+                    purchase.ToRequest(Guid.CreateVersion7())));
 
             return reply.CardJourneys is { } journeys
                 ? JourneyCardBuilder.Build(journeys, IsAdaptiveCard(reply.Text) ? "" : reply.Text)

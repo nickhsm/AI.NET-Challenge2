@@ -15,14 +15,20 @@ public class TicketsController(ITicketRepository tickets) : ControllerBase
     [RequireAccount]
     public async Task<ActionResult<TicketDto>> Purchase(PurchaseTicketRequestDto request, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.From) || string.IsNullOrWhiteSpace(request.To) || request.Date is not { } date)
+        if (string.IsNullOrWhiteSpace(request.From) || string.IsNullOrWhiteSpace(request.To) ||
+            request.Date is not { } date || request.OperationId is not { } operationId ||
+            !TimetableController.TryParseTime(request.DepartAfter, out var departAfter) ||
+            !TimetableController.TryParseTime(request.DepartBefore, out var departBefore) ||
+            !TimetableController.TryParseTime(request.ArriveAfter, out var arriveAfter) ||
+            !TimetableController.TryParseTime(request.ArriveBefore, out var arriveBefore))
             return Problem(statusCode: StatusCodes.Status400BadRequest, title: "invalid-ticket",
-                detail: "The origin, destination and travel date are required.");
+                detail: "The origin, destination, travel date, operation ID and time filters are required and must be valid.");
 
         var account = (Account)HttpContext.Items[AccountFilter.AccountItemKey]!;
         try
         {
-            var ticket = await tickets.PurchaseAsync(account.Id, request.From.Trim(), request.To.Trim(), date, cancellationToken);
+            var ticket = await tickets.PurchaseAsync(account.Id, request.From.Trim(), request.To.Trim(), date, operationId,
+                departAfter, departBefore, arriveAfter, arriveBefore, cancellationToken);
             if (ticket is null)
                 return Problem(statusCode: StatusCodes.Status422UnprocessableEntity, title: "no-journey",
                     detail: "The timetable has no complete journey between these stations on that date.");

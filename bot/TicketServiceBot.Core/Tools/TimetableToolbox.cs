@@ -38,7 +38,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
 
             var purchase = !preview && turn.Purchases.Count == 1 ? turn.Purchases.Keys.Single() : null;
             if (purchase is not null)
-                return turn.NoDepartures.ContainsKey(purchase)
+                return turn.HasFailedDepartureCheck(purchase)
                     ? ("Geen reizen na die tijd. Wil je vroeger vertrekken? Zeg dan ‘Koop het dagticket voor vroeger’.", null, null)
                     : (text, null, purchase);
 
@@ -116,7 +116,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             {
                 var purchase = !string.IsNullOrWhiteSpace(from) && !string.IsNullOrWhiteSpace(to) &&
                     DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
-                    ? new TicketPurchase(from, to, day) : null;
+                    ? new TicketPurchase(from, to, day,
+                        Clean(departAfter), Clean(departBefore), Clean(arriveAfter), Clean(arriveBefore)) : null;
                 if (journeys.Count > 0)
                 {
                     var searchId = Guid.NewGuid().ToString("N");
@@ -133,7 +134,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                     turn.Searches[searchId] = (journeys, purchase);
                     return summary;
                 }
-                if (purchase is not null && !string.IsNullOrWhiteSpace(departAfter))
+                if (purchase is not null && purchase.DepartAfter is not null)
                     turn.NoDepartures.TryAdd(purchase, 0);
             }
         }
@@ -209,7 +210,13 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         public bool SelectionAttempted { get; set; }
         public bool AsCard { get; set; }
         public int SearchCount;
+
+        public bool HasFailedDepartureCheck(TicketPurchase purchase) =>
+            NoDepartures.ContainsKey(purchase) ||
+            (!purchase.HasTimeWindow && NoDepartures.Keys.Any(failed => failed.SameRouteAndDate(purchase)));
     }
+
+    private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static string Day(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 

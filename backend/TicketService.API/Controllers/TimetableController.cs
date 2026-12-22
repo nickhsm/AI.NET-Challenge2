@@ -63,7 +63,7 @@ public class TimetableController(ITimetableRepository timetable) : ControllerBas
     }
 
     // GTFS keeps late-night times on their service date, so 24:30 means 00:30 the next morning.
-    private static bool TryParseTime(string? value, out TimeSpan? time)
+    internal static bool TryParseTime(string? value, out TimeSpan? time)
     {
         time = null;
         if (string.IsNullOrWhiteSpace(value)) return true;

@@ -17,6 +17,7 @@ namespace TicketService.Infrastructure.Migrations
                 {
                     Id = table.Column<Guid>(type: "uuid", nullable: false),
                     AccountId = table.Column<Guid>(type: "uuid", nullable: false),
+                    OperationId = table.Column<Guid>(type: "uuid", nullable: false),
                     From = table.Column<string>(type: "text", nullable: false),
                     To = table.Column<string>(type: "text", nullable: false),
                     Date = table.Column<DateOnly>(type: "date", nullable: false)
@@ -33,9 +34,10 @@ namespace TicketService.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateIndex(
-                name: "IX_Tickets_AccountId",
+                name: "IX_Tickets_AccountId_OperationId",
                 table: "Tickets",
-                column: "AccountId");
+                columns: new[] { "AccountId", "OperationId" },
+                unique: true);
         }
 
         /// <inheritdoc />

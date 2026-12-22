@@ -25,9 +25,14 @@ public class TicketsApiTests(TestDatabase database) : IClassFixture<TestDatabase
         var otherAccount = await LoginAsync(client, "other@example.com");
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", buyer.ToString());
 
+        var operationId = Guid.NewGuid();
         using var response = await client.PostAsJsonAsync("/api/tickets", new
         {
-            from = "lommel", to = "antwerpen-centraal", date = TravelDate, accountId = otherAccount
+            from = "lommel",
+            to = "antwerpen-centraal",
+            date = TravelDate,
+            accountId = otherAccount,
+            operationId
         });
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -51,6 +56,7 @@ public class TicketsApiTests(TestDatabase database) : IClassFixture<TestDatabase
         var storedTicket = await db.Tickets.SingleAsync();
         Assert.Equal(id, storedTicket.Id);
         Assert.Equal(buyer, storedTicket.AccountId);
+        Assert.Equal(operationId, storedTicket.OperationId);
         Assert.Equal("Lommel", storedTicket.From);
         Assert.Equal("Antwerpen-Centraal", storedTicket.To);
         Assert.Equal(TravelDate, storedTicket.Date);
@@ -70,7 +76,10 @@ public class TicketsApiTests(TestDatabase database) : IClassFixture<TestDatabase
 
         using var response = await client.PostAsJsonAsync("/api/tickets", new
         {
-            from = "Lommel", to = "Antwerpen-Centraal", date = TravelDate
+            from = "Lommel",
+            to = "Antwerpen-Centraal",
+            date = TravelDate,
+            operationId = Guid.NewGuid()
         });
 
         await AssertRejectedAsync(response, HttpStatusCode.Unauthorized, title);
@@ -92,7 +101,7 @@ public class TicketsApiTests(TestDatabase database) : IClassFixture<TestDatabase
         var buyer = await LoginAsync(client, "buyer@example.com");
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", buyer.ToString());
 
-        using var response = await client.PostAsJsonAsync("/api/tickets", new { from = "Lommel", to, date });
+        using var response = await client.PostAsJsonAsync("/api/tickets", new { from = "Lommel", to, date, operationId = Guid.NewGuid() });
 
         await AssertRejectedAsync(response, status, title);
     }
@@ -108,10 +117,119 @@ public class TicketsApiTests(TestDatabase database) : IClassFixture<TestDatabase
 
         using var response = await client.PostAsJsonAsync("/api/tickets", new
         {
-            from = "Lommel", to = "Antwerpen-Centraal", date = TravelDate
+            from = "Lommel",
+            to = "Antwerpen-Centraal",
+            date = TravelDate,
+            operationId = Guid.NewGuid()
         });
 
         await AssertRejectedAsync(response, HttpStatusCode.UnprocessableEntity, "timetable-empty");
+    }
+
+    [Fact]
+    public async Task Purchase_RechecksTheRequestedDepartureTimeInTheTransaction()
+    {
+        await SeedAsync();
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        var buyer = await LoginAsync(client, "buyer@example.com");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", buyer.ToString());
+
+        using var tooLate = await client.PostAsJsonAsync("/api/tickets", new
+        {
+            from = "Lommel",
+            to = "Antwerpen-Centraal",
+            date = TravelDate,
+            departAfter = "08:30",
+            operationId = Guid.NewGuid()
+        });
+        await AssertRejectedAsync(tooLate, HttpStatusCode.UnprocessableEntity, "no-journey");
+
+        using var onTime = await client.PostAsJsonAsync("/api/tickets", new
+        {
+            from = "Lommel",
+            to = "Antwerpen-Centraal",
+            date = TravelDate,
+            departAfter = "08:00",
+            departBefore = "08:00",
+            operationId = Guid.NewGuid()
+        });
+        Assert.Equal(HttpStatusCode.Created, onTime.StatusCode);
+    }
+
+    [Fact]
+    public async Task Purchase_AcceptsTheRequestedDepartureWindowAndRejectsMalformedTimes()
+    {
+        await SeedAsync();
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        var buyer = await LoginAsync(client, "buyer@example.com");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", buyer.ToString());
+
+        using var invalid = await client.PostAsJsonAsync("/api/tickets", new
+        {
+            from = "Lommel",
+            to = "Antwerpen-Centraal",
+            date = TravelDate,
+            departAfter = "25:61",
+            operationId = Guid.NewGuid()
+        });
+        await AssertRejectedAsync(invalid, HttpStatusCode.BadRequest, "invalid-ticket");
+    }
+
+    [Fact]
+    public async Task Purchase_RetryWithTheSameOperationIdReturnsTheExistingTicket()
+    {
+        await SeedAsync();
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        var buyer = await LoginAsync(client, "buyer@example.com");
+        var otherAccount = await LoginAsync(client, "other@example.com");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", buyer.ToString());
+        var operationId = Guid.NewGuid();
+        var request = new
+        {
+            from = "Lommel",
+            to = "Antwerpen-Centraal",
+            date = TravelDate,
+            operationId
+        };
+
+        using var first = await client.PostAsJsonAsync("/api/tickets", request);
+        using var retry = await client.PostAsJsonAsync("/api/tickets", request);
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, retry.StatusCode);
+        var firstId = (await first.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        var retryId = (await retry.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        Assert.Equal(firstId, retryId);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", otherAccount.ToString());
+        using var otherBuyer = await client.PostAsJsonAsync("/api/tickets", request);
+        Assert.Equal(HttpStatusCode.Created, otherBuyer.StatusCode);
+        var otherId = (await otherBuyer.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        Assert.NotEqual(firstId, otherId);
+
+        await using var db = database.NewContext();
+        Assert.Equal(2, await db.Tickets.CountAsync());
+    }
+
+    [Fact]
+    public async Task Purchase_RequiresAnOperationId()
+    {
+        await SeedAsync();
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        var buyer = await LoginAsync(client, "buyer@example.com");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", buyer.ToString());
+
+        using var response = await client.PostAsJsonAsync("/api/tickets", new
+        {
+            from = "Lommel",
+            to = "Antwerpen-Centraal",
+            date = TravelDate
+        });
+
+        await AssertRejectedAsync(response, HttpStatusCode.BadRequest, "invalid-ticket");
     }
 
     private async Task AssertRejectedAsync(HttpResponseMessage response, HttpStatusCode status, string title)

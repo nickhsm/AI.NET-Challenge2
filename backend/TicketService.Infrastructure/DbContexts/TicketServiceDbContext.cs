@@ -91,6 +91,7 @@ public class TicketServiceDbContext(DbContextOptions<TicketServiceDbContext> opt
             e.ToTable("Tickets");
             // Station names are snapshots: the timetable reseed replaces its station rows.
             e.HasOne<Account>().WithMany().HasForeignKey(ticket => ticket.AccountId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(ticket => new { ticket.AccountId, ticket.OperationId }).IsUnique();
         });
     }
 }
