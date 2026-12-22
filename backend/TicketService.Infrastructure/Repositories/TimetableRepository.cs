@@ -210,7 +210,9 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         At(date, leg.Alighting.Arrival),
         leg.Trip.Skip(leg.BoardIndex).Take(leg.Index - leg.BoardIndex + 1)
             .Select(stop => day.Names[stop.StationId]).ToArray(),
-        leg.Alighting.IsBus);
+        leg.Alighting.IsBus,
+        leg.Trip.Skip(leg.BoardIndex + 1).Take(leg.Index - leg.BoardIndex - 1)
+            .Select(stop => At(date, stop.Arrival)).ToArray());
 
     private static DateTime At(DateOnly date, TimeSpan time) => date.ToDateTime(TimeOnly.MinValue).Add(time);
 

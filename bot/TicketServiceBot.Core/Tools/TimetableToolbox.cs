@@ -18,7 +18,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     private readonly AsyncLocal<JourneyTurn?> _turn = new();
 
     internal async Task<(string Text, JourneyDetails[]? CardJourneys)> RunJourneyTurnAsync(
-        bool cardRequested, bool textOnly, Func<Task<string>> run)
+        bool plainTextRequested, Func<Task<string>> run)
     {
         var previous = _turn.Value;
         var turn = new JourneyTurn();
@@ -26,14 +26,13 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         try
         {
             var text = await run();
-            if (textOnly)
+            if (plainTextRequested)
                 return (text, null);
-
             if (turn.SelectionAttempted)
                 return (text, turn.Selected is { } selected ? [selected] : null);
 
             // shortcut: skip automatic cards for ambiguous multi-search turns; use showJourney to select explicitly.
-            if ((cardRequested || turn.AsCard) && turn.SearchCount == 1 &&
+            if (!turn.PlainTextRequested && turn.SearchCount == 1 &&
                 turn.Searches.Values.SingleOrDefault() is { } results)
             {
                 var journeys = new JourneyDetails[results.Count];
@@ -78,15 +77,15 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         string? arriveAfter = null,
         string? arriveBefore = null,
         int limit = 10,
-        bool asCard = false,
+        bool? asCard = null,
         CancellationToken cancellationToken = default)
     {
         var turn = _turn.Value;
         if (turn is not null)
         {
             Interlocked.Increment(ref turn.SearchCount);
-            if (asCard)
-                turn.AsCard = true;
+            if (asCard == false)
+                turn.PlainTextRequested = true;
         }
 
         var query = $"api/journeys?from={Uri.EscapeDataString(from)}&to={Uri.EscapeDataString(to)}&date={Uri.EscapeDataString(date)}&limit={limit}";
@@ -108,9 +107,14 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 var summaries = (JsonArray)journeys.DeepClone();
                 foreach (var journey in summaries.OfType<JsonObject>())
                 {
+                    journey.Remove("departurePhoto");
+                    journey.Remove("arrivalPhoto");
                     if (journey["legs"] is JsonArray legs)
                         foreach (var leg in legs.OfType<JsonObject>())
+                        {
                             leg.Remove("stationNames");
+                            leg.Remove("intermediateArrivalTimes");
+                        }
                 }
                 result["journeys"] = summaries;
                 result["searchId"] = searchId;
@@ -168,7 +172,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         public ConcurrentDictionary<string, JsonArray> Searches { get; } = new();
         public JourneyDetails? Selected { get; set; }
         public bool SelectionAttempted { get; set; }
-        public bool AsCard { get; set; }
+        public bool PlainTextRequested { get; set; }
         public int SearchCount;
     }
 

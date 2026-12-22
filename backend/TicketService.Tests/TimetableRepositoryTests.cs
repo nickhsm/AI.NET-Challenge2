@@ -78,13 +78,14 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
         var json = JsonSerializer.SerializeToElement(ok.Value, JsonSerializerOptions.Web);
         var journey = Assert.Single(json.GetProperty("journeys").EnumerateArray());
         Assert.Collection(journey.GetProperty("legs").EnumerateArray(),
-            leg => AssertLeg(leg, false, ["Lommel", "Antwerpen-Centraal", "Mol"]),
-            leg => AssertLeg(leg, true, ["Mol", "Brussel-Noord", "Gent-Sint-Pieters"]));
+            leg => AssertLeg(leg, false, ["Lommel", "Antwerpen-Centraal", "Mol"], Monday.ToDateTime(new TimeOnly(8, 10))),
+            leg => AssertLeg(leg, true, ["Mol", "Brussel-Noord", "Gent-Sint-Pieters"], Monday.ToDateTime(new TimeOnly(9, 0))));
 
-        static void AssertLeg(JsonElement leg, bool isBus, string[] stationNames)
+        static void AssertLeg(JsonElement leg, bool isBus, string[] stationNames, DateTime intermediateArrival)
         {
             Assert.Equal(stationNames, leg.GetProperty("stationNames").EnumerateArray().Select(station => station.GetString()));
             Assert.Equal(isBus, leg.GetProperty("isBus").GetBoolean());
+            Assert.Equal(intermediateArrival, Assert.Single(leg.GetProperty("intermediateArrivalTimes").EnumerateArray()).GetDateTime());
         }
     }
 

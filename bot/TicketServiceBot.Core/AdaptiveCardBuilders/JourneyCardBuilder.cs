@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace TicketServiceBot.Core.AdaptiveCardBuilders;
 
@@ -24,6 +25,7 @@ internal static class JourneyCardBuilder
     {
         var first = journey.Legs[0];
         var last = journey.Legs[^1];
+        var date = first.Departure.Date;
         var body = new List<object>
         {
             new { type = "TextBlock", text = $"{first.From} → {last.To}", size = "Large", weight = "Bolder", wrap = true }
@@ -32,23 +34,77 @@ internal static class JourneyCardBuilder
         for (var index = 0; index < journey.Legs.Length; index++)
         {
             var leg = journey.Legs[index];
-            if (index > 0)
-                body.Add(new { type = "TextBlock", text = $"Overstap: {leg.From}", wrap = true, separator = true });
-
             var mode = leg.IsBus ? "Vervangbus" : $"Trein {leg.TrainNumber}";
-            body.Add(new
+            var departure = index == 0 ? $"● {leg.From}" : $"● Overstap: {leg.From}";
+            body.Add(TimelineRow(leg.Departure, date, departure, mode, emphasis: true, separator: index > 0));
+            if (index == 0)
+                AddEndpointPhoto(body, journey.DeparturePhoto, $"Vertrek: {first.From}");
+
+            var times = leg.IntermediateArrivalTimes;
+            for (var stop = 1; stop < leg.StationNames.Length - 1; stop++)
             {
-                type = "TextBlock",
-                text = $"{mode} · {Time(leg.Departure)} → {Time(leg.Arrival)}",
-                weight = "Bolder",
-                wrap = true
-            });
-            foreach (var station in leg.StationNames)
-                body.Add(new { type = "TextBlock", text = station, wrap = true, spacing = "Small" });
+                var time = times?.Length == leg.StationNames.Length - 2 ? times[stop - 1] : (DateTime?)null;
+                body.Add(TimelineRow(time, date, $"○ {leg.StationNames[stop]}"));
+            }
+
+            var isFinal = index == journey.Legs.Length - 1;
+            body.Add(TimelineRow(leg.Arrival, date, $"{(isFinal ? "●" : "○")} {leg.To}", emphasis: isFinal));
         }
 
+        AddEndpointPhoto(body, journey.ArrivalPhoto, $"Aankomst: {last.To}");
         return body;
     }
+
+    private static object TimelineRow(DateTime? time, DateTime date, string station, string? service = null,
+        bool emphasis = false, bool separator = false)
+    {
+        var weight = emphasis ? "bolder" : "default";
+        var label = time is { } value
+            ? value.ToString(value.Date == date ? "HH:mm" : "dd/MM HH:mm", CultureInfo.InvariantCulture)
+            : "";
+        var stationItems = new List<object> { new { type = "TextBlock", text = station, weight, wrap = true } };
+        if (service is not null)
+            stationItems.Add(new { type = "TextBlock", text = service, spacing = "none", isSubtle = true, wrap = true });
+
+        return new
+        {
+            type = "ColumnSet", spacing = "small", separator,
+            columns = new object[]
+            {
+                new { type = "Column", width = 2, items = new[] { new { type = "TextBlock", text = label, weight, wrap = true } } },
+                new { type = "Column", width = 7, items = stationItems }
+            }
+        };
+    }
+
+    private static void AddEndpointPhoto(List<object> body, JourneyPhoto? photo, string endpoint)
+    {
+        if (photo is null || HttpsUrl(photo.ImageUrl) is not { } url)
+            return;
+
+        var altText = photo.Credit is null ? $"Treinafbeelding · {endpoint}" : $"Stationsfoto · {endpoint}";
+        body.Add(new { type = "Image", url, altText, size = "large" });
+        if (photo.Credit is not { } credit)
+            return;
+
+        var source = CreditLink(credit.Title, credit.SourceUrl);
+        var author = EscapeMarkdown(string.IsNullOrWhiteSpace(credit.PreferredAttribution)
+            ? credit.Author : credit.PreferredAttribution);
+        var license = CreditLink(credit.License, credit.LicenseUrl);
+        var edits = credit.Changes == "none" ? "" : $" · Bewerking: {EscapeMarkdown(credit.Changes)}";
+        body.Add(new { type = "TextBlock", text = $"Foto ({EscapeMarkdown(endpoint)}): {source} · {author} · {license}{edits}", wrap = true });
+    }
+
+    private static string CreditLink(string text, string? url) => HttpsUrl(url) is { } https
+        ? $"[{EscapeMarkdown(text)}]({https.Replace("(", "%28").Replace(")", "%29")})"
+        : EscapeMarkdown(text);
+
+    private static string EscapeMarkdown(string text) =>
+        Regex.Replace(text.ReplaceLineEndings(" "), @"[\\`*_{}\[\]<>]", @"\$0");
+
+    private static string? HttpsUrl(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && uri.UserInfo.Length == 0
+            ? uri.AbsoluteUri : null;
 
     private static List<object> Departures(JourneyDetails[] journeys)
     {

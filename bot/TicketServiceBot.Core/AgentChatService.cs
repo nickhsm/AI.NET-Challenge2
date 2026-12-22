@@ -43,8 +43,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return LoginPrompt;
 
             using var _ = guard.UseSession(session);
-            var (cardRequested, textOnly) = RequestsTimetableCard(input);
-            var reply = await timetable.RunJourneyTurnAsync(cardRequested, textOnly, async () =>
+            var reply = await timetable.RunJourneyTurnAsync(RequestsPlainText(input), async () =>
                 (await agent.RunAsync(input, session.AgentSession)).Text);
             if (session.AwaitingEmail)
                 return LoginPrompt;
@@ -171,20 +170,9 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         return lazy.Value;
     }
 
-    // shortcut: match explicit Dutch and English wording; use the model's asCard for other phrasings.
-    private static (bool CardRequested, bool TextOnly) RequestsTimetableCard(string input)
-    {
-        const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-        if (Regex.IsMatch(input, @"\b(?:plain[ -]?text|text[ -]?only|gewone\s+tekst|als\s+tekst|in\s+tekst|alleen\s+tekst)\b", options)
-            || Regex.IsMatch(input, @"\b(?:niet|geen|not|no|zonder|without)\s+(?:(?:in|als|as|using|een|an?)\s+)*adaptive[ -]cards?\b", options))
-            return (false, true);
-
-        return (Regex.IsMatch(input,
-                    @"\b(?:tussenstops|(?:waar|welke stations)\s+[^.!?]*\b(?:stopt|stoppen|halt houdt)|(?:where|which stations)\s+[^.!?]*\bstops?)\b", options)
-                || Regex.IsMatch(input,
-                    @"\b(?:in|als|as|using|met|with|into|toon|show|maak|make|create|geef|give)\s+(?:(?:een|de|an?|the)\s+)?adaptive[ -]cards?\b", options),
-                false);
-    }
+    private static bool RequestsPlainText(string input) => Regex.IsMatch(input,
+        @"\b(?:(?:plain[ -]?text|text[ -]?only|gewone\s+tekst|als\s+tekst|in\s+tekst)|(?:niet|geen|not|no|zonder|without)\s+(?:(?:in|als|as|using|een|an?)\s+)*adaptive[ -]cards?|(?:alleen|enkel|only)\s+(?:gewone\s+|plain\s+)?(?:tekst|text)|(?:tekst|text)\s+only)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // GatewayBot can interpret a JSON object in Reply as a card; model text must not take that path.
     private static string PlainText(string text) => IsAdaptiveCard(text) ? $"Tekst: {text}" : text;
