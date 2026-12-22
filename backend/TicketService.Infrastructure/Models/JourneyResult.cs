@@ -5,4 +5,9 @@ public record LegResult(string From, string To, string TrainNumber, DateTime Dep
     int BoardingStopSequence, int AlightingStopSequence);
 
 // Date is the service date; a leg may arrive on the next calendar day.
-public record JourneyResult(DateOnly Date, int Changes, IReadOnlyList<LegResult> Legs);
+public record JourneyResult(
+    DateOnly Date,
+    int Changes,
+    IReadOnlyList<LegResult> Legs,
+    string DepartureStationId,
+    string ArrivalStationId);
