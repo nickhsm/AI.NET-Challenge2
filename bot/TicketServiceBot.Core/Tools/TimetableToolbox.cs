@@ -18,7 +18,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     private readonly AsyncLocal<JourneyTurn?> _turn = new();
 
     internal async Task<(string Text, JourneyDetails[]? CardJourneys, TicketPurchase? Purchase)> RunJourneyTurnAsync(
-        Func<Task<string>> run, bool cardRequested, bool purchaseAllowed)
+        Func<Task<string>> run, bool cardRequested, bool textOnly, bool purchaseAllowed)
     {
         var previous = _turn.Value;
         var turn = new JourneyTurn(purchaseAllowed);
@@ -34,7 +34,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 text = "Er is geen ticket gekocht.";
 
             if (turn.SelectionAttempted)
-                return (text, turn.Selected is { } selected ? [selected] : null, null);
+                return (text, textOnly || turn.Selected is not { } selected ? null : [selected], null);
 
             TicketPurchase? purchase = null;
             long purchaseOrder = 0;
@@ -47,7 +47,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                     : (text, null, purchase);
 
             // shortcut: skip automatic cards for ambiguous multi-search turns; use showJourney to select explicitly.
-            if ((cardRequested || turn.AsCard) && turn.SearchCount == 1 &&
+            if (!textOnly && (cardRequested || turn.AsCard) && turn.SearchCount == 1 &&
                 turn.Searches.Values.SingleOrDefault().Journeys is { } results)
             {
                 var journeys = new JourneyDetails[results.Count];
