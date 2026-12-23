@@ -59,9 +59,13 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return await RunAccountActionAsync(session, new PendingAction(TicketPurchase.ToolName,
                     purchase.ToRequest(Guid.CreateVersion7())));
 
-            return reply.CardJourneys is { } journeys
-                ? JourneyCardBuilder.Build(journeys, IsAdaptiveCard(reply.Text) ? "" : reply.Text)
-                : PlainText(reply.Text);
+            if (reply.CardJourneys is not { } journeys)
+                return PlainText(reply.Text);
+
+            var companion = IsAdaptiveCard(reply.Text) ? "" : reply.Text;
+            return textOnly
+                ? PlainText(JourneyCardBuilder.PlainText(journeys[0], companion))
+                : JourneyCardBuilder.Build(journeys, companion);
         }
         finally
         {

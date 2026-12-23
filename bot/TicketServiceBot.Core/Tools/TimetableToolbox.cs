@@ -21,7 +21,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         Func<Task<string>> run, bool cardRequested, bool textOnly, bool purchaseAllowed, TimeWindow? agreedWindow = null)
     {
         var previous = _turn.Value;
-        var turn = new JourneyTurn(purchaseAllowed, agreedWindow);
+        var turn = new JourneyTurn(purchaseAllowed, agreedWindow) { TextOnly = textOnly };
         _turn.Value = turn;
         try
         {
@@ -34,7 +34,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 text = "Er is geen ticket gekocht.";
 
             if (turn.SelectionAttempted)
-                return (text, textOnly || turn.Selected is not { } selected ? null : [selected], null);
+                return (text, turn.Selected is { } selected ? [selected] : null, null);
 
             var purchase = !preview && turn.Purchases.Count == 1 ? turn.Purchases.Keys.Single() : null;
             if (purchase is not null)
@@ -42,8 +42,11 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                     ? ("Geen reizen na die tijd. Wil je vroeger vertrekken? Zeg dan ‘Koop het dagticket voor vroeger’.", null, null)
                     : (text, null, purchase);
 
+            if (textOnly)
+                return (text, null, null);
+
             // shortcut: skip automatic cards for ambiguous multi-search turns; use showJourney to select explicitly.
-            if (!textOnly && (cardRequested || turn.AsCard) && turn.SearchCount == 1 &&
+            if ((cardRequested || turn.AsCard) && turn.SearchCount == 1 &&
                 turn.Searches.Values.SingleOrDefault().Journeys is { } results)
             {
                 var journeys = new JourneyDetails[results.Count];
@@ -160,7 +163,9 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             return "This journey has no valid station details. Explain that the route cannot be displayed.";
 
         turn.Selected = selected;
-        return "The bot will show the selected journey as a card.";
+        return turn.TextOnly
+            ? "The bot will show the selected journey as plain text."
+            : "The bot will show the selected journey as a card.";
     }
 
     private static JourneyDetails? ReadJourney(JsonNode? node)
@@ -208,6 +213,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         public JourneyDetails? Selected { get; set; }
         public bool SelectionAttempted { get; set; }
         public bool AsCard { get; set; }
+        public bool TextOnly { get; init; }
         public int SearchCount;
 
         public bool HasFailedDepartureCheck(TicketPurchase purchase) =>
