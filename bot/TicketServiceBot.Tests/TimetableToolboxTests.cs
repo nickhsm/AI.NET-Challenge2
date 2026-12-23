@@ -6,10 +6,10 @@ namespace TicketServiceBot.Tests;
 public class TimetableToolboxTests
 {
     [Theory]
-    [InlineData("2026-12-14T08:00:00Z", "2026-12-14", "09:00", "2026-12-21")] // Monday counts into next week
-    [InlineData("2026-12-16T08:00:00Z", "2026-12-16", "09:00", "2026-12-21")]
-    [InlineData("2026-12-20T08:00:00Z", "2026-12-20", "09:00", "2026-12-21")]
-    [InlineData("2026-12-14T23:30:00Z", "2026-12-15", "00:30", "2026-12-21")] // Brussels is an hour ahead of UTC
+    [InlineData("2026-12-14T08:00:00Z", "2026-12-14", "09:00:00", "2026-12-21")] // Monday counts into next week
+    [InlineData("2026-12-16T08:00:59Z", "2026-12-16", "09:00:59", "2026-12-21")]
+    [InlineData("2026-12-20T08:00:00Z", "2026-12-20", "09:00:00", "2026-12-21")]
+    [InlineData("2026-12-14T23:30:00Z", "2026-12-15", "00:30:00", "2026-12-21")] // Brussels is an hour ahead of UTC
     public void CurrentDateTime_ReturnsTodayTheTimeAndTheNextMonday(string utc, string today, string time, string nextMonday)
     {
         var toolbox = Toolbox(new StubHandler(_ => Ok("{}")), DateTimeOffset.Parse(utc));
@@ -106,14 +106,28 @@ public class TimetableToolboxTests
         });
         var toolbox = Toolbox(handler);
 
+        await toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-14", departAfter: "13:04:59");
         await toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-14", departAfter: "23:00");
         await toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", departAfter: "23:00");
         await toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-15", departAfter: "08:00");
 
         Assert.Collection(queries,
+            earliest => Assert.EndsWith("&date=2026-12-14&limit=10&departAfter=13:04:59&departBefore=24:00", earliest),
             today => Assert.EndsWith("&date=2026-12-14&limit=10&departAfter=23:00&departBefore=24:00", today),
             defaulted => Assert.EndsWith("&date=2026-12-14&limit=10&departAfter=23:00&departBefore=24:00", defaulted),
             future => Assert.EndsWith("&date=2026-12-15&limit=10&departAfter=08:00", future));
+    }
+
+    [Fact]
+    public async Task FindJourneys_KeepsAnExplicitAfterMidnightSearchOpen()
+    {
+        var handler = new StubHandler(_ => Ok("""{"total":0,"journeys":[]}"""));
+
+        await Toolbox(handler).FindJourneys(
+            "Lommel", "Antwerpen-Centraal", "2026-12-14", departAfter: "24:30");
+
+        Assert.EndsWith("&date=2026-12-14&limit=10&departAfter=24:30",
+            Uri.UnescapeDataString(handler.LastRequest!.PathAndQuery));
     }
 
     [Fact]

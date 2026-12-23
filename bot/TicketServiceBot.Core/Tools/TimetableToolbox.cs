@@ -16,7 +16,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         var daysUntilMonday = ((int)DayOfWeek.Monday - (int)today.DayOfWeek + 7) % 7;
         var nextMonday = today.AddDays(daysUntilMonday == 0 ? 7 : daysUntilMonday);
 
-        return $"{Day(today)} ({today.ToString("dddd", Dutch)}), het is nu {now:HH:mm}. " +
+        return $"{Day(today)} ({today.ToString("dddd", Dutch)}), het is nu {now:HH:mm:ss}. " +
                $"Volgende maandag: {Day(nextMonday)}. " +
                $"Morgen: {Day(today.AddDays(1))}. Overmorgen: {Day(today.AddDays(2))}.";
     }
@@ -47,7 +47,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         }
 
         // A service date keeps after-midnight trips, so a search for today stops before 24:00.
-        if (string.IsNullOrWhiteSpace(departBefore) &&
+        if (!IsAfterMidnight(departAfter) &&
+            string.IsNullOrWhiteSpace(departBefore) &&
             DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) &&
             day == today)
             departBefore = "24:00";
@@ -85,6 +86,15 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         {
             return false;
         }
+    }
+
+    private static bool IsAfterMidnight(string? time)
+    {
+        if (string.IsNullOrWhiteSpace(time)) return false;
+        var parts = time.Split(':');
+        return parts.Length is 2 or 3 &&
+            int.TryParse(parts[0], out var hours) &&
+            hours >= 24;
     }
 
     private static string Day(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
