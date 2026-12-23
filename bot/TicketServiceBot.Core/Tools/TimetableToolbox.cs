@@ -36,9 +36,13 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             if (turn.SelectionAttempted)
                 return (text, turn.Selected is { } selected ? [selected] : null, null);
 
-            var purchase = !preview && turn.Purchases.Count == 1 ? turn.Purchases.Keys.Single() : null;
+            TicketPurchase? purchase = null;
+            long purchaseOrder = 0;
+            if (!preview && turn.Purchases.Count == 1)
+                (purchase, purchaseOrder) = turn.Purchases.Single();
+
             if (purchase is not null)
-                return turn.HasFailedDepartureCheck(purchase)
+                return turn.HasFailedDepartureCheck(purchase, purchaseOrder)
                     ? ("Geen reizen na die tijd. Wil je vroeger vertrekken? Zeg dan ‘Koop het dagticket voor vroeger’.", null, null)
                     : (text, null, purchase);
 
@@ -118,6 +122,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                     DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
                     ? new TicketPurchase(from, to, day,
                         Clean(departAfter), Clean(departBefore), Clean(arriveAfter), Clean(arriveBefore)) : null;
+                var order = turn.NextSearchOrder();
                 if (journeys.Count > 0)
                 {
                     var searchId = Guid.NewGuid().ToString("N");
@@ -131,11 +136,11 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                     result["journeys"] = summaries;
                     result["searchId"] = searchId;
                     var summary = result.ToJsonString();
-                    turn.Searches[searchId] = (journeys, purchase);
+                    turn.Searches[searchId] = (journeys, purchase, order);
                     return summary;
                 }
-                if (purchase is not null && purchase.DepartAfter is not null)
-                    turn.NoDepartures.TryAdd(purchase, 0);
+                if (purchase is { HasTimeWindow: true })
+                    turn.NoDepartures.TryAdd(purchase, order);
             }
         }
         catch (JsonException)
@@ -195,25 +200,31 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             search.Purchase is not { } purchase)
             return "No matching journey search in this turn. No ticket was bought.";
 
-        turn.Purchases.TryAdd(purchase, 0);
+        turn.Purchases.TryAdd(purchase, search.Order);
         return "Purchase requested, not yet executed. Do not say that the ticket was bought.";
     }
 
     private sealed class JourneyTurn(bool purchaseAllowed)
     {
+        private long _searchOrder;
+
         public bool PurchaseAllowed { get; } = purchaseAllowed;
         public bool PurchaseDenied { get; set; }
-        public ConcurrentDictionary<string, (JsonArray Journeys, TicketPurchase? Purchase)> Searches { get; } = new();
-        public ConcurrentDictionary<TicketPurchase, byte> Purchases { get; } = new();
-        public ConcurrentDictionary<TicketPurchase, byte> NoDepartures { get; } = new();
+        public ConcurrentDictionary<string, (JsonArray Journeys, TicketPurchase? Purchase, long Order)> Searches { get; } = new();
+        public ConcurrentDictionary<TicketPurchase, long> Purchases { get; } = new();
+        public ConcurrentDictionary<TicketPurchase, long> NoDepartures { get; } = new();
         public JourneyDetails? Selected { get; set; }
         public bool SelectionAttempted { get; set; }
         public bool AsCard { get; set; }
         public int SearchCount;
 
-        public bool HasFailedDepartureCheck(TicketPurchase purchase) =>
+        public long NextSearchOrder() => Interlocked.Increment(ref _searchOrder);
+
+        public bool HasFailedDepartureCheck(TicketPurchase purchase, long purchaseOrder) =>
             NoDepartures.ContainsKey(purchase) ||
-            (!purchase.HasTimeWindow && NoDepartures.Keys.Any(failed => failed.SameRouteAndDate(purchase)));
+            (!purchase.HasTimeWindow && NoDepartures.Keys.Any(failed => failed.SameRouteAndDate(purchase))) ||
+            NoDepartures.Any(failed => failed.Value < purchaseOrder &&
+                failed.Key.SameRouteAndDate(purchase) && !purchase.IsWithin(failed.Key));
     }
 
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

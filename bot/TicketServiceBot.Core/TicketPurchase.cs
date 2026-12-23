@@ -32,6 +32,32 @@ internal sealed record TicketPurchase(
         StringComparer.OrdinalIgnoreCase.Equals(From, other.From) &&
         StringComparer.OrdinalIgnoreCase.Equals(To, other.To);
 
+    // True when every journey matching this purchase also falls inside the requested window.
+    public bool IsWithin(TicketPurchase window) =>
+        LowerBoundSatisfied(DepartAfter, window.DepartAfter) &&
+        UpperBoundSatisfied(DepartBefore, window.DepartBefore) &&
+        LowerBoundSatisfied(ArriveAfter, window.ArriveAfter) &&
+        UpperBoundSatisfied(ArriveBefore, window.ArriveBefore);
+
+    private static bool LowerBoundSatisfied(string? actual, string? required) =>
+        required is null || (TryParseMinutes(actual, out var a) && TryParseMinutes(required, out var r) && a >= r);
+
+    private static bool UpperBoundSatisfied(string? actual, string? required) =>
+        required is null || (TryParseMinutes(actual, out var a) && TryParseMinutes(required, out var r) && a <= r);
+
+    private static bool TryParseMinutes(string? value, out int minutes)
+    {
+        minutes = 0;
+        var parts = value?.Split(':');
+        if (parts is not { Length: 2 } ||
+            !int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var hours) ||
+            !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var mins) ||
+            hours is < 0 or > 46 || mins is < 0 or > 59)
+            return false;
+        minutes = hours * 60 + mins;
+        return true;
+    }
+
     public JsonElement ToRequest(Guid operationId) => JsonSerializer.SerializeToElement(new
     {
         from = From,
