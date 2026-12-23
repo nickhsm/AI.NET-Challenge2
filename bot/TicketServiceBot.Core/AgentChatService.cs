@@ -48,9 +48,13 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             if (session.AwaitingEmail)
                 return LoginPrompt;
 
-            return reply.CardJourneys is { } journeys
-                ? JourneyCardBuilder.Build(journeys, IsAdaptiveCard(reply.Text) ? "" : reply.Text)
-                : PlainText(reply.Text);
+            if (reply.CardJourneys is not { } journeys)
+                return PlainText(reply.Text);
+
+            var companion = IsAdaptiveCard(reply.Text) ? "" : reply.Text;
+            return reply.TextOnly
+                ? PlainText(JourneyCardBuilder.PlainText(journeys[0], companion))
+                : JourneyCardBuilder.Build(journeys, companion);
         }
         finally
         {

@@ -21,6 +21,28 @@ internal static class JourneyCardBuilder
         });
     }
 
+    public static string PlainText(JourneyDetails journey, string companionText)
+    {
+        var first = journey.Legs[0];
+        var last = journey.Legs[^1];
+        var lines = new List<string> { $"{first.From} → {last.To}" };
+
+        for (var index = 0; index < journey.Legs.Length; index++)
+        {
+            var leg = journey.Legs[index];
+            if (index > 0)
+                lines.Add($"Overstap: {leg.From}");
+
+            var mode = leg.IsBus ? "Vervangbus" : $"Trein {leg.TrainNumber}";
+            lines.Add($"{mode} · {Time(leg.Departure)} → {Time(leg.Arrival)}");
+            lines.AddRange(leg.StationNames);
+        }
+
+        if (!string.IsNullOrWhiteSpace(companionText))
+            lines.Add(companionText);
+        return string.Join("\n", lines);
+    }
+
     private static List<object> Route(JourneyDetails journey)
     {
         var first = journey.Legs[0];

@@ -17,19 +17,20 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     };
     private readonly AsyncLocal<JourneyTurn?> _turn = new();
 
-    internal async Task<(string Text, JourneyDetails[]? CardJourneys)> RunJourneyTurnAsync(
+    internal async Task<(string Text, JourneyDetails[]? CardJourneys, bool TextOnly)> RunJourneyTurnAsync(
         bool plainTextRequested, Func<Task<string>> run)
     {
         var previous = _turn.Value;
-        var turn = new JourneyTurn();
+        var turn = new JourneyTurn { TextOnly = plainTextRequested };
         _turn.Value = turn;
         try
         {
             var text = await run();
-            if (plainTextRequested || turn.PlainTextRequested)
-                return (text, null);
+            var textOnly = turn.TextOnly || turn.PlainTextRequested;
             if (turn.SelectionAttempted)
-                return (text, turn.Selected is { } selected ? [selected] : null);
+                return (text, turn.Selected is { } selected ? [selected] : null, textOnly);
+            if (textOnly)
+                return (text, null, true);
 
             // shortcut: skip automatic cards for ambiguous multi-search turns; use showJourney to select explicitly.
             if (turn.SearchCount == 1 &&
@@ -39,13 +40,13 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 for (var index = 0; index < results.Count; index++)
                 {
                     if (ReadJourney(results[index]) is not { } journey)
-                        return (text, null);
+                        return (text, null, false);
                     journeys[index] = journey;
                 }
-                return (text, journeys);
+                return (text, journeys, false);
             }
 
-            return (text, null);
+            return (text, null, textOnly);
         }
         finally
         {
@@ -146,7 +147,9 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             return "This journey has no valid station details. Explain that the route cannot be displayed.";
 
         turn.Selected = selected;
-        return "The bot will show the selected journey as a card.";
+        return turn.TextOnly || turn.PlainTextRequested
+            ? "The bot will show the selected journey as plain text."
+            : "The bot will show the selected journey as a card.";
     }
 
     private static JourneyDetails? ReadJourney(JsonNode? node)
@@ -173,6 +176,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         public JourneyDetails? Selected { get; set; }
         public bool SelectionAttempted { get; set; }
         public bool PlainTextRequested { get; set; }
+        public bool TextOnly { get; init; }
         public int SearchCount;
     }
 
