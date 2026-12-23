@@ -174,6 +174,28 @@ public class ChatCardContractTests
         Assert.Single(lines, line => line == DepartureAnswer);
     }
 
+    [Theory]
+    [InlineData("Toon de tweede reis van Lommel naar Oostende in gewone tekst.")]
+    [InlineData("Toon de tweede reis van Lommel naar Oostende niet in adaptive cards.")]
+    public async Task SelectedJourney_PlainTextRequestStaysText(string message)
+    {
+        using var model = new ScriptedModel(cardOnlyReply: "Deze reis gaat via Antwerpen-Centraal.");
+        await using var app = await StartAsync(model, Journeys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Equal("Deze reis gaat via Antwerpen-Centraal.", await PostAsync(client, message));
+    }
+
+    [Fact]
+    public async Task TextOnlyRequest_IgnoresModelCardFlag()
+    {
+        using var model = new ScriptedModel(selectJourney: false, asCard: true);
+        await using var app = await StartAsync(model, Journeys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Equal(DepartureAnswer, await PostAsync(client, "Toon de gegevens in gewone tekst."));
+    }
+
     [Fact]
     public async Task OldSearchCannotShowACardInAnotherTurnOrSession_AndModelJsonIsOnlyText()
     {
