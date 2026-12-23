@@ -178,7 +178,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         foreach (var boarding in boardings)
         {
             if (filters.DepartAfter is { } departAfter && boarding.Departure < departAfter) continue;
-            if (filters.DepartBefore is { } departBefore && boarding.Departure > departBefore) continue;
+            if (filters.DepartBefore is { } departBefore && boarding.Departure >= departBefore) continue;
 
             Explore(day, boarding, from, to, date, legs, filters, [], [], journeys);
         }

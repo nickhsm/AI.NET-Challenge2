@@ -35,16 +35,22 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         int limit = 10,
         CancellationToken cancellationToken = default)
     {
+        var now = TimeZoneInfo.ConvertTime(time.GetUtcNow(), Belgium);
+        var today = DateOnly.FromDateTime(now.DateTime);
         if (string.IsNullOrWhiteSpace(date))
         {
-            var now = TimeZoneInfo.ConvertTime(time.GetUtcNow(), Belgium);
-            var today = DateOnly.FromDateTime(now.DateTime);
             if (string.IsNullOrWhiteSpace(departAfter) && string.IsNullOrWhiteSpace(departBefore) &&
                 string.IsNullOrWhiteSpace(arriveAfter) && string.IsNullOrWhiteSpace(arriveBefore))
-                return FindNextJourney(from, to, today, now.ToString("HH:mm", CultureInfo.InvariantCulture), cancellationToken);
+                return FindNextJourney(from, to, today, now.ToString("HH:mm:ss", CultureInfo.InvariantCulture), cancellationToken);
 
             date = Day(today);
         }
+
+        // A service date keeps after-midnight trips, so a search for today stops before 24:00.
+        if (string.IsNullOrWhiteSpace(departBefore) &&
+            DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) &&
+            day == today)
+            departBefore = "24:00";
 
         var query = $"api/journeys?from={Uri.EscapeDataString(from)}&to={Uri.EscapeDataString(to)}&date={Uri.EscapeDataString(date)}&limit={limit}";
         if (!string.IsNullOrWhiteSpace(departAfter)) query += $"&departAfter={Uri.EscapeDataString(departAfter)}";
@@ -58,11 +64,11 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     private async Task<string> FindNextJourney(string from, string to, DateOnly today, string now, CancellationToken cancellationToken)
     {
         // GTFS can put tomorrow's departures on today's service date; compare one calendar day at a time.
-        var result = await FindJourneys(from, to, Day(today), departAfter: now, departBefore: "23:59",
+        var result = await FindJourneys(from, to, Day(today), departAfter: now, departBefore: "24:00",
             limit: 1, cancellationToken: cancellationToken);
         if (!HasNoDepartures(result)) return result;
 
-        return await FindJourneys(from, to, Day(today.AddDays(1)), departAfter: "00:00", departBefore: "23:59",
+        return await FindJourneys(from, to, Day(today.AddDays(1)), departAfter: "00:00", departBefore: "24:00",
             limit: 1, cancellationToken: cancellationToken);
     }
 
