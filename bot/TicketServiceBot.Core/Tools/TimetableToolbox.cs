@@ -48,6 +48,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
 
         // A service date keeps after-midnight trips, so a search for today stops before 24:00.
         if (!IsAfterMidnight(departAfter) &&
+            !IsAfterMidnight(arriveAfter) &&
+            !IsAfterMidnight(arriveBefore) &&
             string.IsNullOrWhiteSpace(departBefore) &&
             DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) &&
             day == today)
