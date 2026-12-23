@@ -175,15 +175,31 @@ public class ChatCardContractTests
     }
 
     [Theory]
-    [InlineData("Toon de tweede reis van Lommel naar Oostende in gewone tekst.")]
-    [InlineData("Toon de tweede reis van Lommel naar Oostende niet in adaptive cards.")]
-    public async Task SelectedJourney_PlainTextRequestStaysText(string message)
+    [InlineData("Toon de tweede reis van Lommel naar Oostende in gewone tekst.", "")]
+    [InlineData("Toon de tweede reis van Lommel naar Oostende niet in adaptive cards.", "")]
+    [InlineData("Toon de tweede reis van Lommel naar Oostende in gewone tekst.", "Deze reis gaat via Antwerpen-Centraal.")]
+    public async Task SelectedJourney_PlainTextRequestShowsRouteAsText(string message, string modelReply)
     {
-        using var model = new ScriptedModel(cardOnlyReply: "Deze reis gaat via Antwerpen-Centraal.");
+        using var model = new ScriptedModel(cardOnlyReply: modelReply);
         await using var app = await StartAsync(model, Journeys);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
-        Assert.Equal("Deze reis gaat via Antwerpen-Centraal.", await PostAsync(client, message));
+        var expected = string.Join("\n", new[]
+        {
+            "Lommel → Oostende",
+            "Trein 2 · 21/12 09:00 → 21/12 10:00",
+            "Lommel",
+            "Mol",
+            "Antwerpen-Centraal",
+            "Overstap: Antwerpen-Centraal",
+            "Vervangbus · 21/12 10:10 → 21/12 13:00",
+            "Antwerpen-Centraal",
+            "Brugge",
+            "Oostende"
+        });
+        if (modelReply.Length > 0)
+            expected += "\n" + modelReply;
+        Assert.Equal(expected, await PostAsync(client, message));
     }
 
     [Fact]

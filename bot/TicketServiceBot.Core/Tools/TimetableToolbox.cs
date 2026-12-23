@@ -21,16 +21,17 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         bool cardRequested, bool textOnly, Func<Task<string>> run)
     {
         var previous = _turn.Value;
-        var turn = new JourneyTurn();
+        var turn = new JourneyTurn { TextOnly = textOnly };
         _turn.Value = turn;
         try
         {
             var text = await run();
-            if (textOnly)
-                return (text, null);
 
             if (turn.SelectionAttempted)
                 return (text, turn.Selected is { } selected ? [selected] : null);
+
+            if (textOnly)
+                return (text, null);
 
             // shortcut: skip automatic cards for ambiguous multi-search turns; use showJourney to select explicitly.
             if ((cardRequested || turn.AsCard) && turn.SearchCount == 1 &&
@@ -142,7 +143,9 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             return "This journey has no valid station details. Explain that the route cannot be displayed.";
 
         turn.Selected = selected;
-        return "The bot will show the selected journey as a card.";
+        return turn.TextOnly
+            ? "The bot will show the selected journey as plain text."
+            : "The bot will show the selected journey as a card.";
     }
 
     private static JourneyDetails? ReadJourney(JsonNode? node)
@@ -169,6 +172,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         public JourneyDetails? Selected { get; set; }
         public bool SelectionAttempted { get; set; }
         public bool AsCard { get; set; }
+        public bool TextOnly { get; init; }
         public int SearchCount;
     }
 
