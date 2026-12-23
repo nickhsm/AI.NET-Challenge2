@@ -120,6 +120,16 @@ public class ChatCardContractTests
         Assert.Equal(DepartureAnswer, await PostAsync(client, message));
     }
 
+    [Fact]
+    public async Task SelectedJourney_ModelTextOnlyRequestKeepsPlainText()
+    {
+        using var model = new ScriptedModel(asCard: false, cardOnlyReply: DepartureAnswer);
+        await using var app = await StartAsync(model, Journeys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Equal(DepartureAnswer, await PostAsync(client, "Toon de tweede reis van Lommel naar Oostende."));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

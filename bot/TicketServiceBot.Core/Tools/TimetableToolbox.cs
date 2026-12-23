@@ -26,13 +26,13 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         try
         {
             var text = await run();
-            if (plainTextRequested)
+            if (plainTextRequested || turn.PlainTextRequested)
                 return (text, null);
             if (turn.SelectionAttempted)
                 return (text, turn.Selected is { } selected ? [selected] : null);
 
             // shortcut: skip automatic cards for ambiguous multi-search turns; use showJourney to select explicitly.
-            if (!turn.PlainTextRequested && turn.SearchCount == 1 &&
+            if (turn.SearchCount == 1 &&
                 turn.Searches.Values.SingleOrDefault() is { } results)
             {
                 var journeys = new JourneyDetails[results.Count];
