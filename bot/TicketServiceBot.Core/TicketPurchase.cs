@@ -25,38 +25,17 @@ internal sealed record TicketPurchase(
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
-    public bool HasTimeWindow => DepartAfter is not null || DepartBefore is not null ||
-        ArriveAfter is not null || ArriveBefore is not null;
+    private TimeWindow Window => new(DepartAfter, DepartBefore, ArriveAfter, ArriveBefore);
+
+    public bool HasTimeWindow => Window.HasTimeWindow;
 
     public bool SameRouteAndDate(TicketPurchase other) => Date == other.Date &&
         StringComparer.OrdinalIgnoreCase.Equals(From, other.From) &&
         StringComparer.OrdinalIgnoreCase.Equals(To, other.To);
 
     // True when every journey matching this purchase also falls inside the requested window.
-    public bool IsWithin(TicketPurchase window) =>
-        LowerBoundSatisfied(DepartAfter, window.DepartAfter) &&
-        UpperBoundSatisfied(DepartBefore, window.DepartBefore) &&
-        LowerBoundSatisfied(ArriveAfter, window.ArriveAfter) &&
-        UpperBoundSatisfied(ArriveBefore, window.ArriveBefore);
-
-    private static bool LowerBoundSatisfied(string? actual, string? required) =>
-        required is null || (TryParseMinutes(actual, out var a) && TryParseMinutes(required, out var r) && a >= r);
-
-    private static bool UpperBoundSatisfied(string? actual, string? required) =>
-        required is null || (TryParseMinutes(actual, out var a) && TryParseMinutes(required, out var r) && a <= r);
-
-    private static bool TryParseMinutes(string? value, out int minutes)
-    {
-        minutes = 0;
-        var parts = value?.Split(':');
-        if (parts is not { Length: 2 } ||
-            !int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var hours) ||
-            !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var mins) ||
-            hours is < 0 or > 46 || mins is < 0 or > 59)
-            return false;
-        minutes = hours * 60 + mins;
-        return true;
-    }
+    public bool IsWithin(TicketPurchase window) => Window.IsWithin(window.Window);
+    public bool IsWithin(TimeWindow window) => Window.IsWithin(window);
 
     public JsonElement ToRequest(Guid operationId) => JsonSerializer.SerializeToElement(new
     {

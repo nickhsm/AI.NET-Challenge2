@@ -18,10 +18,10 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     private readonly AsyncLocal<JourneyTurn?> _turn = new();
 
     internal async Task<(string Text, JourneyDetails[]? CardJourneys, TicketPurchase? Purchase)> RunJourneyTurnAsync(
-        Func<Task<string>> run, bool cardRequested, bool textOnly, bool purchaseAllowed)
+        Func<Task<string>> run, bool cardRequested, bool textOnly, bool purchaseAllowed, TimeWindow? agreedWindow = null)
     {
         var previous = _turn.Value;
-        var turn = new JourneyTurn(purchaseAllowed);
+        var turn = new JourneyTurn(purchaseAllowed, agreedWindow);
         _turn.Value = turn;
         try
         {
@@ -36,13 +36,9 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             if (turn.SelectionAttempted)
                 return (text, textOnly || turn.Selected is not { } selected ? null : [selected], null);
 
-            TicketPurchase? purchase = null;
-            long purchaseOrder = 0;
-            if (!preview && turn.Purchases.Count == 1)
-                (purchase, purchaseOrder) = turn.Purchases.Single();
-
+            var purchase = !preview && turn.Purchases.Count == 1 ? turn.Purchases.Keys.Single() : null;
             if (purchase is not null)
-                return turn.HasFailedDepartureCheck(purchase, purchaseOrder)
+                return turn.HasFailedDepartureCheck(purchase)
                     ? ("Geen reizen na die tijd. Wil je vroeger vertrekken? Zeg dan ‘Koop het dagticket voor vroeger’.", null, null)
                     : (text, null, purchase);
 
@@ -102,8 +98,6 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             if (asCard)
                 turn.AsCard = true;
         }
-        var order = turn?.NextSearchOrder() ?? 0;
-
         var query = $"api/journeys?from={Uri.EscapeDataString(from)}&to={Uri.EscapeDataString(to)}&date={Uri.EscapeDataString(date)}&limit={limit}";
         if (!string.IsNullOrWhiteSpace(departAfter)) query += $"&departAfter={Uri.EscapeDataString(departAfter)}";
         if (!string.IsNullOrWhiteSpace(departBefore)) query += $"&departBefore={Uri.EscapeDataString(departBefore)}";
@@ -136,11 +130,11 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                     result["journeys"] = summaries;
                     result["searchId"] = searchId;
                     var summary = result.ToJsonString();
-                    turn.Searches[searchId] = (journeys, purchase, order);
+                    turn.Searches[searchId] = (journeys, purchase);
                     return summary;
                 }
                 if (purchase is { HasTimeWindow: true })
-                    turn.NoDepartures.TryAdd(purchase, order);
+                    turn.NoDepartures.TryAdd(purchase, 0);
             }
         }
         catch (JsonException)
@@ -200,31 +194,28 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             search.Purchase is not { } purchase)
             return "No matching journey search in this turn. No ticket was bought.";
 
-        turn.Purchases.TryAdd(purchase, search.Order);
+        turn.Purchases.TryAdd(purchase, 0);
         return "Purchase requested, not yet executed. Do not say that the ticket was bought.";
     }
 
-    private sealed class JourneyTurn(bool purchaseAllowed)
+    private sealed class JourneyTurn(bool purchaseAllowed, TimeWindow? agreedWindow)
     {
-        private long _searchOrder;
-
         public bool PurchaseAllowed { get; } = purchaseAllowed;
         public bool PurchaseDenied { get; set; }
-        public ConcurrentDictionary<string, (JsonArray Journeys, TicketPurchase? Purchase, long Order)> Searches { get; } = new();
-        public ConcurrentDictionary<TicketPurchase, long> Purchases { get; } = new();
-        public ConcurrentDictionary<TicketPurchase, long> NoDepartures { get; } = new();
+        public ConcurrentDictionary<string, (JsonArray Journeys, TicketPurchase? Purchase)> Searches { get; } = new();
+        public ConcurrentDictionary<TicketPurchase, byte> Purchases { get; } = new();
+        public ConcurrentDictionary<TicketPurchase, byte> NoDepartures { get; } = new();
         public JourneyDetails? Selected { get; set; }
         public bool SelectionAttempted { get; set; }
         public bool AsCard { get; set; }
         public int SearchCount;
 
-        public long NextSearchOrder() => Interlocked.Increment(ref _searchOrder);
-
-        public bool HasFailedDepartureCheck(TicketPurchase purchase, long purchaseOrder) =>
+        public bool HasFailedDepartureCheck(TicketPurchase purchase) =>
             NoDepartures.ContainsKey(purchase) ||
             (!purchase.HasTimeWindow && NoDepartures.Keys.Any(failed => failed.SameRouteAndDate(purchase))) ||
-            NoDepartures.Any(failed => failed.Value < purchaseOrder &&
-                failed.Key.SameRouteAndDate(purchase) && !purchase.IsWithin(failed.Key));
+            (agreedWindow is not null
+                ? !purchase.IsWithin(agreedWindow)
+                : NoDepartures.Keys.Any(failed => failed.SameRouteAndDate(purchase) && !purchase.IsWithin(failed)));
     }
 
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

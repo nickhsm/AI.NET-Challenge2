@@ -401,6 +401,23 @@ public class ChatCardContractTests
         Assert.Equal("08:00", body.RootElement.GetProperty("departAfter").GetString());
     }
 
+    [Fact]
+    public async Task Purchase_AfterBroaderSearchStartedBeforeRequestedWindow_RequiresFreshConsent()
+    {
+        using var model = new ScriptedModel(
+            firstSearchFilter: ("departAfter", "08:00"),
+            retrySearchFilter: ("departAfter", "23:00"),
+            buyFromFirstSearchAfterRetry: true);
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases, emptyQuery: "departAfter=23:00");
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        Assert.Equal("Geen reizen na die tijd. Wil je vroeger vertrekken? Zeg dan ‘Koop het dagticket voor vroeger’.",
+            await PostAsync(client, "Koop een dagticket na 23:00."));
+        Assert.Empty(purchases);
+    }
+
     [Theory]
     [InlineData("departAfter", "23:00", "departAfter", "08:00")]
     [InlineData("departBefore", "07:00", null, null)]
@@ -521,7 +538,8 @@ public class ChatCardContractTests
         bool selectJourney = true, bool? asCard = null, bool searchTwice = false, bool strayBuy = false,
         bool invalidShowAfterValid = false, bool unrelatedEmptySearch = false,
         (string Name, string Value)? firstSearchFilter = null,
-        (string Name, string Value)? retrySearchFilter = null) : IChatClient
+        (string Name, string Value)? retrySearchFilter = null,
+        bool buyFromFirstSearchAfterRetry = false) : IChatClient
     {
         private string? _searchId;
 
@@ -554,10 +572,19 @@ public class ChatCardContractTests
             {
                 if (last.Role == ChatRole.User && buying)
                     return Search("window", filter: firstSearchFilter);
-                if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "window" })
+                if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "window" } windowResult)
+                {
+                    if (buyFromFirstSearchAfterRetry)
+                    {
+                        using var results = JsonDocument.Parse(windowResult.Result!.ToString()!);
+                        _searchId = results.RootElement.GetProperty("searchId").GetString();
+                    }
                     return Search("retry", filter: retrySearchFilter);
+                }
                 if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "retry" } retried)
                 {
+                    if (buyFromFirstSearchAfterRetry)
+                        return Respond(Buy("retry-buy", _searchId));
                     using var results = JsonDocument.Parse(retried.Result!.ToString()!);
                     return Respond(Buy("retry-buy", results.RootElement.GetProperty("searchId").GetString()));
                 }
