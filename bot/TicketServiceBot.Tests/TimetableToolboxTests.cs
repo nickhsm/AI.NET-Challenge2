@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using TicketServiceBot.Core.Tools;
 
 namespace TicketServiceBot.Tests;
@@ -69,6 +70,31 @@ public class TimetableToolboxTests
         Assert.Contains("unreachable", body);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Purchase_AfterFailedWindowAndBroaderSearch_BlocksInEitherCompletionOrder(bool broadCompletesFirst)
+    {
+        var handler = new GatedJourneyHandler(holdNarrow: broadCompletesFirst);
+        var toolbox = Toolbox(handler);
+
+        var result = await toolbox.RunJourneyTurnAsync(async () =>
+        {
+            var narrow = toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-21", departAfter: "23:00");
+            var broad = toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-21", departAfter: "08:00");
+            if (!broadCompletesFirst)
+                handler.ReleaseNarrow();
+            var broadBody = await broad;
+            handler.ReleaseNarrow();
+            await narrow;
+            using var document = JsonDocument.Parse(broadBody);
+            return toolbox.RequestTicketPurchase(document.RootElement.GetProperty("searchId").GetString()!);
+        }, cardRequested: false, textOnly: false, purchaseAllowed: true);
+
+        Assert.Null(result.Purchase);
+        Assert.StartsWith("Geen reizen na die tijd.", result.Text);
+    }
+
     private static TimetableToolbox Toolbox(HttpMessageHandler handler, DateTimeOffset? now = null) => new(
         new HttpClient(handler) { BaseAddress = new Uri("http://timetable") },
         new FixedTimeProvider(now ?? DateTimeOffset.Parse("2026-12-14T08:00:00Z")));
@@ -88,6 +114,25 @@ public class TimetableToolboxTests
         {
             LastRequest = request.RequestUri;
             return Task.FromResult(respond(request));
+        }
+    }
+
+    private sealed class GatedJourneyHandler(bool holdNarrow) : HttpMessageHandler
+    {
+        private readonly TaskCompletionSource _narrowGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void ReleaseNarrow() => _narrowGate.TrySetResult();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (Uri.UnescapeDataString(request.RequestUri!.Query).Contains("departAfter=23:00"))
+            {
+                if (holdNarrow)
+                    await _narrowGate.Task;
+                return Ok("""{"total":0,"journeys":[]}""");
+            }
+
+            return Ok("""{"total":1,"journeys":[{}]}""");
         }
     }
 }

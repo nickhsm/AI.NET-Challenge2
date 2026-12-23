@@ -102,6 +102,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             if (asCard)
                 turn.AsCard = true;
         }
+        var order = turn?.NextSearchOrder() ?? 0;
 
         var query = $"api/journeys?from={Uri.EscapeDataString(from)}&to={Uri.EscapeDataString(to)}&date={Uri.EscapeDataString(date)}&limit={limit}";
         if (!string.IsNullOrWhiteSpace(departAfter)) query += $"&departAfter={Uri.EscapeDataString(departAfter)}";
@@ -122,7 +123,6 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                     DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
                     ? new TicketPurchase(from, to, day,
                         Clean(departAfter), Clean(departBefore), Clean(arriveAfter), Clean(arriveBefore)) : null;
-                var order = turn.NextSearchOrder();
                 if (journeys.Count > 0)
                 {
                     var searchId = Guid.NewGuid().ToString("N");
