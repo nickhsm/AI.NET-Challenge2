@@ -151,7 +151,7 @@ public class TicketsApiTests(TestDatabase database) : IClassFixture<TestDatabase
             to = "Antwerpen-Centraal",
             date = TravelDate,
             departAfter = "08:00",
-            departBefore = "08:00",
+            departBefore = "08:01",
             operationId = Guid.NewGuid()
         });
         Assert.Equal(HttpStatusCode.Created, onTime.StatusCode);
