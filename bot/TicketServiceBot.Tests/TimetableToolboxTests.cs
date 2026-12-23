@@ -51,8 +51,8 @@ public class TimetableToolboxTests
 
         Assert.Equal(tomorrow, result);
         Assert.Collection(queries,
-            today => Assert.EndsWith("&date=2026-12-14&limit=1&departAfter=09:00&departBefore=23:59", today),
-            nextDay => Assert.EndsWith("&date=2026-12-15&limit=1&departAfter=00:00&departBefore=23:59", nextDay));
+            today => Assert.EndsWith("&date=2026-12-14&limit=1&departAfter=09:00:00&departBefore=24:00", today),
+            nextDay => Assert.EndsWith("&date=2026-12-15&limit=1&departAfter=00:00&departBefore=24:00", nextDay));
     }
 
     [Fact]
@@ -74,8 +74,8 @@ public class TimetableToolboxTests
     }
 
     [Theory]
-    [InlineData("2026-12-20T23:30:00Z", "00:30")]
-    [InlineData("2026-12-21T17:02:00+08:00", "10:02")]
+    [InlineData("2026-12-20T23:30:00Z", "00:30:00")]
+    [InlineData("2026-12-21T17:02:59+08:00", "10:02:59")]
     public async Task FindJourneys_WithoutDateOrTimeReturnsTodaysDepartureWithoutCheckingTomorrow(string now, string expectedTime)
     {
         var requests = 0;
@@ -83,7 +83,7 @@ public class TimetableToolboxTests
         var handler = new StubHandler(request =>
         {
             requests++;
-            Assert.EndsWith($"&date=2026-12-21&limit=1&departAfter={expectedTime}&departBefore=23:59",
+            Assert.EndsWith($"&date=2026-12-21&limit=1&departAfter={expectedTime}&departBefore=24:00",
                 Uri.UnescapeDataString(request.RequestUri!.Query));
             return Ok(departure);
         });
@@ -93,6 +93,27 @@ public class TimetableToolboxTests
 
         Assert.Equal(departure, result);
         Assert.Equal(1, requests);
+    }
+
+    [Fact]
+    public async Task FindJourneys_KeepsATodaysOnlySearchWithinToday()
+    {
+        var queries = new List<string>();
+        var handler = new StubHandler(request =>
+        {
+            queries.Add(Uri.UnescapeDataString(request.RequestUri!.Query));
+            return Ok("""{"total":0,"journeys":[]}""");
+        });
+        var toolbox = Toolbox(handler);
+
+        await toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-14", departAfter: "23:00");
+        await toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", departAfter: "23:00");
+        await toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-15", departAfter: "08:00");
+
+        Assert.Collection(queries,
+            today => Assert.EndsWith("&date=2026-12-14&limit=10&departAfter=23:00&departBefore=24:00", today),
+            defaulted => Assert.EndsWith("&date=2026-12-14&limit=10&departAfter=23:00&departBefore=24:00", defaulted),
+            future => Assert.EndsWith("&date=2026-12-15&limit=10&departAfter=08:00", future));
     }
 
     [Fact]
