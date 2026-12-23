@@ -131,6 +131,25 @@ public class TimetableToolboxTests
     }
 
     [Fact]
+    public async Task FindJourneys_KeepsExplicitAfterMidnightArrivalSearchesOpen()
+    {
+        var queries = new List<string>();
+        var handler = new StubHandler(request =>
+        {
+            queries.Add(Uri.UnescapeDataString(request.RequestUri!.Query));
+            return Ok("""{"total":0,"journeys":[]}""");
+        });
+        var toolbox = Toolbox(handler);
+
+        await toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-14", arriveAfter: "24:30");
+        await toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-14", arriveBefore: "24:45");
+
+        Assert.Collection(queries,
+            after => Assert.EndsWith("&date=2026-12-14&limit=10&arriveAfter=24:30", after),
+            before => Assert.EndsWith("&date=2026-12-14&limit=10&arriveBefore=24:45", before));
+    }
+
+    [Fact]
     public async Task FindJourneys_WithoutDateOrTimeDoesNotRetryAnUnknownTimetable()
     {
         var requests = 0;
