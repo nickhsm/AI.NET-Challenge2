@@ -18,7 +18,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     private readonly AsyncLocal<JourneyTurn?> _turn = new();
 
     internal async Task<(string Text, JourneyDetails[]? CardJourneys)> RunJourneyTurnAsync(
-        bool cardRequested, Func<Task<string>> run)
+        bool cardRequested, bool textOnly, Func<Task<string>> run)
     {
         var previous = _turn.Value;
         var turn = new JourneyTurn();
@@ -26,6 +26,9 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         try
         {
             var text = await run();
+            if (textOnly)
+                return (text, null);
+
             if (turn.SelectionAttempted)
                 return (text, turn.Selected is { } selected ? [selected] : null);
 
