@@ -169,6 +169,50 @@ public class TimetableToolboxTests
     }
 
     [Fact]
+    public async Task FindJourneys_WithoutDateOrTimeChecksTomorrowWhenCoverageStartsTomorrow()
+    {
+        var queries = new List<string>();
+        const string departure = """{"total":1,"journeys":[{"date":"2026-12-15"}]}""";
+        var handler = new StubHandler(request =>
+        {
+            queries.Add(Uri.UnescapeDataString(request.RequestUri!.Query));
+            return queries.Count == 1
+                ? new HttpResponseMessage(HttpStatusCode.UnprocessableEntity)
+                {
+                    Content = new StringContent("""{"title":"outside-coverage","firstDate":"2026-12-15","lastDate":"2026-12-31"}""")
+                }
+                : Ok(departure);
+        });
+
+        var result = await Toolbox(handler).FindJourneys("Lommel", "Antwerpen-Centraal");
+
+        Assert.Contains("outside-coverage", result);
+        Assert.Contains(departure, result);
+        Assert.Collection(queries,
+            today => Assert.EndsWith("&date=2026-12-14&limit=1&departAfter=09:00:00&departBefore=24:00", today),
+            nextDay => Assert.EndsWith("&date=2026-12-15&limit=1&departAfter=00:00&departBefore=24:00", nextDay));
+    }
+
+    [Fact]
+    public async Task FindJourneys_WithoutDateOrTimeDoesNotRetryAGenericHttpFailure()
+    {
+        var requests = 0;
+        var handler = new StubHandler(_ =>
+        {
+            requests++;
+            return new HttpResponseMessage(HttpStatusCode.InternalServerError)
+            {
+                Content = new StringContent("""{"title":"boom"}""")
+            };
+        });
+
+        var result = await Toolbox(handler).FindJourneys("Lommel", "Antwerpen-Centraal");
+
+        Assert.Contains("HTTP 500", result);
+        Assert.Equal(1, requests);
+    }
+
+    [Fact]
     public async Task SearchStations_EscapesTheQuery()
     {
         var handler = new StubHandler(_ => Ok("[]"));
