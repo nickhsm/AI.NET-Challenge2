@@ -385,6 +385,36 @@ public class ChatCardContractTests
     }
 
     [Fact]
+    public async Task Purchase_WithArrivalTime_CannotUseDepartureOnlySearch()
+    {
+        using var model = new ScriptedModel();
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        var reply = await PostAsync(client, "Koop een dagticket om 08:00 aan te komen.");
+
+        Assert.Empty(purchases);
+        Assert.StartsWith("Geen reizen na die tijd.", reply);
+    }
+
+    [Fact]
+    public async Task Purchase_WithAmbiguousExactTime_AsksForClarificationWithoutBuying()
+    {
+        using var model = new ScriptedModel();
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        var reply = await PostAsync(client, "Koop een dagticket om 08:00.");
+
+        Assert.Equal(TimeWindow.AmbiguousDirectionPrompt, reply);
+        Assert.Empty(purchases);
+    }
+
+    [Fact]
     public async Task Purchase_WithNoMatchingDeparturesOffersAlternativesWithoutBuying()
     {
         using var model = new ScriptedModel();

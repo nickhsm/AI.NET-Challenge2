@@ -9,8 +9,10 @@ internal sealed record TimeWindow(
     string? ArriveAfter = null,
     string? ArriveBefore = null)
 {
+    public const string AmbiguousDirectionPrompt = "Er is geen ticket gekocht. Bedoel je een vertrektijd of een aankomsttijd? Zeg bijvoorbeeld ‘Koop een dagticket na 08:00’ of ‘Koop een dagticket om 08:00 aan te komen’.";
+
     private static readonly Regex RequestedTime = new(
-        @"\b(?:(?<arrive>aankomst|aankomen|arrive|arrival)\s+)?(?<bound>na|after|vanaf|voor|before|tot|om|at)\s+(?<time>\d{1,2}:\d{2})\b",
+        @"\b(?:(?<arrive>aankomst|aankomen|arrival|arrive)\s+|(?<depart>vertrekken|vertrek|departure|depart)\s+)?(?<bound>na|after|vanaf|voor|before|tot|om|at)\s+(?<time>\d{1,2}:\d{2})\b(?:\s+uur)?(?:\s+(?<arriveAfter>aan\s+te\s+komen|aankomen)|(?:\s+(?<departAfter>(?:te\s+)?(?:vertrekken|vertrek|depart))))?",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public bool HasTimeWindow => DepartAfter is not null || DepartBefore is not null ||
@@ -24,15 +26,23 @@ internal sealed record TimeWindow(
         UpperBoundSatisfied(ArriveBefore, window.ArriveBefore);
 
     // shortcut: recognizes explicit Dutch/English time bounds; unparsed phrasings use the stricter no-window rule.
-    public static TimeWindow? ParseRequested(string input)
+    public static (TimeWindow? Window, bool Ambiguous) ParseRequested(string input)
     {
         string? departAfter = null, departBefore = null, arriveAfter = null, arriveBefore = null;
+        var ambiguous = false;
         foreach (Match match in RequestedTime.Matches(input))
         {
             if (Normalize(match.Groups["time"].Value) is not { } time)
                 continue;
-            var arrive = match.Groups["arrive"].Success;
-            switch (match.Groups["bound"].Value.ToLowerInvariant())
+            var arrive = match.Groups["arrive"].Success || match.Groups["arriveAfter"].Success;
+            var depart = match.Groups["depart"].Success || match.Groups["departAfter"].Success;
+            var bound = match.Groups["bound"].Value.ToLowerInvariant();
+            if ((arrive && depart) || (!arrive && !depart && bound is "om" or "at"))
+            {
+                ambiguous = true;
+                continue;
+            }
+            switch (bound)
             {
                 case "na" or "after" or "vanaf":
                     if (arrive) arriveAfter = time;
@@ -58,7 +68,7 @@ internal sealed record TimeWindow(
         }
 
         var window = new TimeWindow(departAfter, departBefore, arriveAfter, arriveBefore);
-        return window.HasTimeWindow ? window : null;
+        return (window.HasTimeWindow ? window : null, ambiguous);
     }
 
     private static string? Normalize(string value) =>

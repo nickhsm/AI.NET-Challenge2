@@ -48,10 +48,14 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return (await agent.RunAsync(input, session.AgentSession)).Text;
             }
 
+            var purchaseRequested = TicketPurchase.IsExplicitRequest(input);
+            var (agreedWindow, ambiguousTime) = TimeWindow.ParseRequested(input);
+            if (purchaseRequested && ambiguousTime)
+                return TimeWindow.AmbiguousDirectionPrompt;
+
             var (cardRequested, textOnly) = RequestsTimetableCard(input);
             var reply = await timetable.RunJourneyTurnAsync(
-                RunAgentAsync, cardRequested, textOnly, TicketPurchase.IsExplicitRequest(input),
-                TimeWindow.ParseRequested(input));
+                RunAgentAsync, cardRequested, textOnly, purchaseRequested, agreedWindow);
             if (session.AwaitingEmail)
                 return LoginPrompt;
 
