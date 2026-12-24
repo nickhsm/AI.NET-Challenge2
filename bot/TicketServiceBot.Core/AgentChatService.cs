@@ -180,7 +180,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
     {
         const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
         if (Regex.IsMatch(input, @"\b(?:plain[ -]?text|text[ -]?only|gewone\s+tekst|als\s+tekst|in\s+tekst|alleen\s+tekst)\b", options)
-            || Regex.IsMatch(input, @"\b(?:niet|geen|not|no|zonder|without)\s+(?:(?:in|als|as|using|een|an?)\s+)*adaptive[ -]cards?\b", options))
+            || Regex.IsMatch(input, @"\b(?:niet|geen|not|no|zonder|without)\s+(?:(?:in|als|as|using|een|an?)\s+)*(?:adaptive[ -]cards?|kaart(?:en)?|cards?)\b", options))
             return (false, true);
 
         return (Regex.IsMatch(input,
