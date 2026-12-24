@@ -69,10 +69,36 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         // GTFS can put tomorrow's departures on today's service date; compare one calendar day at a time.
         var result = await FindJourneys(from, to, Day(today), departAfter: now, departBefore: "24:00",
             limit: 1, cancellationToken: cancellationToken);
-        if (!HasNoDepartures(result)) return result;
+        var todayEmpty = HasNoDepartures(result);
+        if (!todayEmpty && !CoverageStartsOn(result, today.AddDays(1))) return result;
 
-        return await FindJourneys(from, to, Day(today.AddDays(1)), departAfter: "00:00", departBefore: "24:00",
+        var tomorrow = await FindJourneys(from, to, Day(today.AddDays(1)), departAfter: "00:00", departBefore: "24:00",
             limit: 1, cancellationToken: cancellationToken);
+        return todayEmpty ? tomorrow : $"{result}\n{tomorrow}";
+    }
+
+    private static bool CoverageStartsOn(string result, DateOnly date)
+    {
+        const string prefix = "HTTP 422: ";
+        if (!result.StartsWith(prefix, StringComparison.Ordinal)) return false;
+
+        try
+        {
+            using var json = JsonDocument.Parse(result[prefix.Length..]);
+            var root = json.RootElement;
+            return root.ValueKind == JsonValueKind.Object &&
+                root.TryGetProperty("title", out var title) &&
+                title.ValueKind == JsonValueKind.String && title.GetString() == "outside-coverage" &&
+                root.TryGetProperty("firstDate", out var firstDate) &&
+                firstDate.ValueKind == JsonValueKind.String &&
+                DateOnly.TryParseExact(firstDate.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var day) &&
+                day == date;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static bool HasNoDepartures(string result)
