@@ -33,8 +33,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 return (text, null, true);
 
             // shortcut: skip automatic cards for ambiguous multi-search turns; use showJourney to select explicitly.
-            if (turn.SearchCount == 1 &&
-                turn.Searches.Values.SingleOrDefault() is { } results)
+            if (turn.Searches.Count == 1 &&
+                turn.Searches.Values.Single() is { } results)
             {
                 var journeys = new JourneyDetails[results.Count];
                 for (var index = 0; index < results.Count; index++)
@@ -82,12 +82,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         CancellationToken cancellationToken = default)
     {
         var turn = _turn.Value;
-        if (turn is not null)
-        {
-            Interlocked.Increment(ref turn.SearchCount);
-            if (asCard == false)
-                turn.PlainTextRequested = true;
-        }
+        if (turn is not null && asCard == false)
+            turn.PlainTextRequested = true;
 
         var query = $"api/journeys?from={Uri.EscapeDataString(from)}&to={Uri.EscapeDataString(to)}&date={Uri.EscapeDataString(date)}&limit={limit}";
         if (!string.IsNullOrWhiteSpace(departAfter)) query += $"&departAfter={Uri.EscapeDataString(departAfter)}";
@@ -177,7 +173,6 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         public bool SelectionAttempted { get; set; }
         public bool PlainTextRequested { get; set; }
         public bool TextOnly { get; init; }
-        public int SearchCount;
     }
 
     private static string Day(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);

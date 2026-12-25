@@ -107,6 +107,23 @@ public class ChatCardContractTests
         Assert.Equal(DepartureAnswer, await PostAsync(client, CardRequest));
     }
 
+    [Fact]
+    public async Task OneSuccessfulSearchAndOneEmptySearch_ShowTheSuccessfulDeparturesCard()
+    {
+        using var model = new ScriptedModel(selectJourney: false, searchTwice: true);
+        await using var app = await StartAsync(model, Journeys, """{"total":0,"journeys":[]}""");
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Equal(new[]
+        {
+            "Vertrektijden",
+            "1. Lommel → Oostende · 21/12 08:00 → 21/12 12:00 · Overstappen: 0",
+            "2. Lommel → Oostende · 21/12 09:00 → 21/12 13:00 · Overstappen: 1",
+            "Kies een reisnummer om het traject te zien.",
+            DepartureAnswer
+        }, ReadCardLines(await PostAsync(client, CardRequest)));
+    }
+
     [Theory]
     [InlineData("Toon in gewone tekst zonder adaptive cards.", false)]
     [InlineData("Toon de gegevens niet in adaptive cards.", false)]
@@ -403,14 +420,14 @@ public class ChatCardContractTests
         Assert.Equal("Ik kan het traject niet tonen.", await PostAsync(client, "Toon de tweede reis van Lommel naar Oostende."));
     }
 
-    private static async Task<WebApplication> StartAsync(ScriptedModel model, string journeys)
+    private static async Task<WebApplication> StartAsync(ScriptedModel model, string journeys, string? secondJourneys = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddControllers().AddApplicationPart(typeof(ChatController).Assembly);
         builder.Services.AddTicketServiceChatbot();
         builder.Services.AddSingleton<IChatClient>(model);
-        builder.Services.AddSingleton(new HttpClient(new TimetableBackend(journeys))
+        builder.Services.AddSingleton(new HttpClient(new TimetableBackend(journeys, secondJourneys))
         {
             BaseAddress = new Uri("http://timetable")
         });
@@ -428,13 +445,16 @@ public class ChatCardContractTests
         return envelope.RootElement.GetProperty("reply").GetString()!;
     }
 
-    private sealed class TimetableBackend(string journeys) : HttpMessageHandler
+    private sealed class TimetableBackend(string journeys, string? secondJourneys = null) : HttpMessageHandler
     {
+        private int _requests;
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Assert.Equal("/api/journeys", request.RequestUri!.AbsolutePath);
             Assert.Null(request.Headers.Authorization);
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(journeys) });
+            var body = _requests++ == 0 || secondJourneys is null ? journeys : secondJourneys;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
         }
     }
 
