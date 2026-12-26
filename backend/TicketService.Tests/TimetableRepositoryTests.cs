@@ -119,6 +119,23 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
     }
 
     [Fact]
+    public async Task FindJourneys_KeepsAnEarlierConnectionWhenADirectJourneyExists()
+    {
+        await SeedAsync();
+
+        var journeys = await Repository().FindJourneysAsync(
+            "Lommel", "Antwerpen-Centraal", Monday, departAfter: TimeSpan.FromMinutes(7 * 60 + 30));
+
+        Assert.Equal(4, journeys.Count);
+        Assert.Equal(["200", "310"], journeys[0].Legs.Select(leg => leg.TrainNumber));
+        Assert.Equal(1, journeys[0].Changes);
+        Assert.Equal(new DateTime(2026, 12, 21, 7, 30, 0), journeys[0].Legs[0].Departure);
+        Assert.Equal(
+            ["07:30", "08:00", "10:00", "11:00"],
+            journeys.Select(journey => journey.Legs[0].Departure.ToString("HH:mm")));
+    }
+
+    [Fact]
     public async Task FindJourneys_FallsBackToAChangeAndRespectsTheChangeTime()
     {
         await SeedAsync();
@@ -158,6 +175,86 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
 
         Assert.Equal(Monday, journey.Date);
         Assert.Equal(new DateTime(2026, 12, 22, 1, 10, 0), journey.Legs[^1].Arrival);
+    }
+
+    [Fact]
+    public async Task FindJourneys_ReachesThePreviousServiceDatesTrainThatHasNotLeftYet()
+    {
+        await SeedAsync();
+        var db = database.Context;
+        AddTrip(db, 410, "410", ("Lommel", "24:30"), ("Antwerpen-Centraal", "25:30"));
+        await db.SaveChangesAsync();
+
+        var journeys = await Repository().FindJourneysAsync(
+            "Lommel", "Antwerpen-Centraal", new DateOnly(2026, 12, 22), departAfter: TimeSpan.FromMinutes(15));
+
+        var journey = Assert.Single(journeys);
+        Assert.Equal(new DateOnly(2026, 12, 22), journey.Date);
+        Assert.Equal(new DateTime(2026, 12, 22, 0, 30, 0), journey.Legs[0].Departure);
+
+        var afterItLeft = await Repository().FindJourneysAsync(
+            "Lommel", "Antwerpen-Centraal", new DateOnly(2026, 12, 22), departAfter: TimeSpan.FromMinutes(45));
+        Assert.Empty(afterItLeft);
+    }
+
+    [Fact]
+    public async Task FindJourneys_FindsBothOccurrencesOfAServiceActiveOnBothDays()
+    {
+        await SeedAsync();
+        var db = database.Context;
+        db.ServiceDates.Add(new ServiceDate { ServiceId = 1, Date = new DateOnly(2026, 12, 22) });
+        AddTrip(db, 410, "410", ("Lommel", "24:30"), ("Brussel-Noord", "25:30"));
+        await db.SaveChangesAsync();
+
+        var journeys = await Repository().FindJourneysAsync(
+            "Lommel", "Brussel-Noord", new DateOnly(2026, 12, 22), departAfter: TimeSpan.FromMinutes(15));
+
+        Assert.Equal(2, journeys.Count);
+        Assert.Equal(new DateTime(2026, 12, 22, 0, 30, 0), journeys[0].Legs[0].Departure);
+        Assert.Equal(new DateTime(2026, 12, 22, 1, 30, 0), journeys[0].Legs[0].Arrival);
+        Assert.Equal(new DateTime(2026, 12, 23, 0, 30, 0), journeys[1].Legs[0].Departure);
+        Assert.Equal(new DateTime(2026, 12, 23, 1, 30, 0), journeys[1].Legs[0].Arrival);
+    }
+
+    [Fact]
+    public async Task FindJourneys_FindsTheLastServiceDatesTrainAfterMidnight()
+    {
+        await SeedAsync();
+        var db = database.Context;
+        AddTrip(db, 410, "410", ("Lommel", "24:30"), ("Antwerpen-Centraal", "25:30"));
+        await db.SaveChangesAsync();
+
+        var journeys = await Repository().FindJourneysAsync(
+            "Lommel", "Antwerpen-Centraal", new DateOnly(2026, 12, 29), departAfter: TimeSpan.FromMinutes(15));
+
+        var journey = Assert.Single(journeys);
+        Assert.Equal(new DateTime(2026, 12, 29, 0, 30, 0), journey.Legs[0].Departure);
+        Assert.Equal(new DateTime(2026, 12, 29, 1, 30, 0), journey.Legs[^1].Arrival);
+
+        await Assert.ThrowsAsync<OutsideTimetableCoverageException>(() =>
+            Repository().FindJourneysAsync("Lommel", "Antwerpen-Centraal", new DateOnly(2026, 12, 30)));
+    }
+
+    [Fact]
+    public async Task FindJourneys_UsesSecondPrecisionAndExcludesMidnightFromToday()
+    {
+        await SeedAsync();
+        var db = database.Context;
+        AddTrip(db, 410, "410", ("Lommel", "13:04:00"), ("Antwerpen-Centraal", "13:30:00"));
+        AddTrip(db, 420, "420", ("Lommel", "23:59:30"), ("Antwerpen-Centraal", "24:30:00"));
+        AddTrip(db, 430, "430", ("Lommel", "24:00:00"), ("Antwerpen-Centraal", "24:30:00"));
+        await db.SaveChangesAsync();
+
+        var atTheMinute = await Repository().FindJourneysAsync(
+            "Lommel", "Antwerpen-Centraal", Monday,
+            departAfter: new TimeSpan(13, 4, 0), departBefore: TimeSpan.FromHours(24));
+        Assert.Equal(["410", "420"], atTheMinute.Select(journey => journey.Legs[0].TrainNumber));
+
+        var afterItLeft = await Repository().FindJourneysAsync(
+            "Lommel", "Antwerpen-Centraal", Monday,
+            departAfter: new TimeSpan(13, 4, 59), departBefore: TimeSpan.FromHours(24));
+        var journey = Assert.Single(afterItLeft);
+        Assert.Equal("420", journey.Legs[0].TrainNumber);
     }
 
     [Fact]
@@ -326,7 +423,7 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
         return new TimeSpan(
             int.Parse(parts[0], CultureInfo.InvariantCulture),
             int.Parse(parts[1], CultureInfo.InvariantCulture),
-            0);
+            parts.Length == 3 ? int.Parse(parts[2], CultureInfo.InvariantCulture) : 0);
     }
 
     private static int PlatformId(string station) => station switch

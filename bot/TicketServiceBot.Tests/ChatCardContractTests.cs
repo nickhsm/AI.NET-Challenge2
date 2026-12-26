@@ -30,6 +30,7 @@ public class ChatCardContractTests
 
     [Theory]
     [InlineData(CardRequest)]
+    [InlineData("Toon in een adaptive card, niet in gewone tekst.")]
     [InlineData("Waar stopt de trein?")]
     [InlineData("Toon waar de trein stopt.")]
     public async Task SingleJourney_ExplicitRequestShowsVerticalRouteWithoutShowJourney(string message)
@@ -324,6 +325,7 @@ public class ChatCardContractTests
     [Theory]
     [InlineData("Toon de tweede reis van Lommel naar Oostende in gewone tekst.", "")]
     [InlineData("Toon de tweede reis van Lommel naar Oostende niet in adaptive cards.", "")]
+    [InlineData("Toon de tweede reis van Lommel naar Oostende zonder kaart.", "")]
     [InlineData("Toon de tweede reis van Lommel naar Oostende in gewone tekst.", "Deze reis gaat via Antwerpen-Centraal.")]
     public async Task SelectedJourney_PlainTextRequestShowsRouteAsText(string message, string modelReply)
     {

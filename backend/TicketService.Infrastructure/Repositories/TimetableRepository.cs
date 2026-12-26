@@ -51,27 +51,57 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         var first = await db.ServiceDates.MinAsync(serviceDate => (DateOnly?)serviceDate.Date, cancellationToken);
         var last = await db.ServiceDates.MaxAsync(serviceDate => (DateOnly?)serviceDate.Date, cancellationToken);
         if (first is null || last is null) throw new TimetableEmptyException();
-        if (date < first || date > last) throw new OutsideTimetableCoverageException(date, first.Value, last.Value);
+
+        // The last service date's trips may run past midnight into the next calendar day.
+        var afterLastServiceDate = date == last.Value.AddDays(1)
+            ? await LoadDayAsync(date, stations, cancellationToken)
+            : null;
+        if ((date < first || date > last) &&
+            (afterLastServiceDate is null || afterLastServiceDate.Departures.Count == 0))
+            throw new OutsideTimetableCoverageException(date, first.Value, last.Value);
 
         var fromStation = byName.TryGetValue(from, out var foundFrom) ? foundFrom : throw Suggest(from, stations);
         var toStation = byName.TryGetValue(to, out var foundTo) ? foundTo : throw Suggest(to, stations);
         if (fromStation.Id == toStation.Id) return [];
 
-        var day = await LoadDayAsync(date, stations, cancellationToken);
+        var day = afterLastServiceDate ?? await LoadDayAsync(date, stations, cancellationToken);
         var filters = new Filters(departAfter, departBefore, arriveAfter, arriveBefore);
 
-        // Only widen the search when nothing shallower matches.
+        // Only widen the search when nothing shallower matches, except when a departure time is
+        // given: then keep connections that leave before the earliest journey found so far.
+        var journeys = new List<JourneyResult>();
+        DateTime? earliestDeparture = null;
         for (var legs = 1; legs <= MaxLegs; legs++)
         {
-            var journeys = FindWithLegs(day, fromStation, toStation, date, legs, filters);
-            if (journeys.Count > 0)
-                return journeys
-                    .OrderBy(journey => journey.Legs[0].Departure)
-                    .ThenBy(journey => journey.Legs[^1].Arrival)
-                    .ToList();
+            var legFilters = filters;
+            if (earliestDeparture is { } cutoff)
+            {
+                var limit = cutoff - date.ToDateTime(TimeOnly.MinValue);
+                legFilters = filters with
+                {
+                    DepartBefore = filters.DepartBefore is { } before && before < limit ? before : limit
+                };
+            }
+
+            var found = FindWithLegs(day, fromStation, toStation, date, legs, legFilters)
+                .Where(journey => journey.Changes == legs - 1)
+                .ToList();
+            if (journeys.Count == 0)
+            {
+                if (found.Count == 0) continue;
+                journeys.AddRange(found);
+                if (departAfter is null) break;
+                earliestDeparture = found.Min(journey => journey.Legs[0].Departure);
+                continue;
+            }
+
+            journeys.AddRange(found.Where(journey => journey.Legs[0].Departure < earliestDeparture));
         }
 
-        return [];
+        return journeys
+            .OrderBy(journey => journey.Legs[0].Departure)
+            .ThenBy(journey => journey.Legs[^1].Arrival)
+            .ToList();
     }
 
     private static UnknownStationException Suggest(string name, List<Station> stations) =>
@@ -85,15 +115,31 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
 
     private async Task<Day> LoadDayAsync(DateOnly date, List<Station> stations, CancellationToken cancellationToken)
     {
-        var services = db.ServiceDates.Where(serviceDate => serviceDate.Date == date).Select(serviceDate => serviceDate.ServiceId);
+        // The feed keeps late-night trips on their service date, so yesterday's 25:22 is today's 01:22 train.
+        var serviceDates = await db.ServiceDates
+            .Where(serviceDate => serviceDate.Date == date || serviceDate.Date == date.AddDays(-1))
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+        var serviceIds = serviceDates.Select(serviceDate => serviceDate.ServiceId).Distinct().ToList();
+        var occurrences = serviceDates
+            .GroupBy(serviceDate => serviceDate.ServiceId)
+            .ToDictionary(
+                group => group.Key,
+                group => group
+                    .Select(serviceDate => (
+                        ServiceDate: serviceDate.Date,
+                        Offset: serviceDate.Date == date ? TimeSpan.Zero : TimeSpan.FromHours(-24)))
+                    .ToList());
+
         var rows = await (from stopTime in db.StopTimes
                           join trip in db.Trips on stopTime.TripId equals trip.Id
                           join route in db.Routes on trip.RouteId equals route.Id
                           join platform in db.Platforms on stopTime.PlatformId equals platform.Id
-                          where services.Contains(trip.ServiceId)
+                          where serviceIds.Contains(trip.ServiceId)
                           select new
                           {
                               trip.Id,
+                              trip.ServiceId,
                               trip.TrainNumber,
                               IsBus = route.Type == GtfsBusRouteType || route.Type == GtfsRailReplacementBusRouteType,
                               platform.StationId,
@@ -105,20 +151,25 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
                           }).AsNoTracking().ToListAsync(cancellationToken);
 
         var calls = rows
-            .Select(row => new Call(
-                row.Id,
-                row.TrainNumber,
-                row.IsBus,
-                row.StationId,
-                row.StopSequence,
-                row.ArrivalTime,
-                row.DepartureTime,
-                row.PickupType == 0,
-                row.DropOffType == 0))
+            .SelectMany(row => occurrences[row.ServiceId].Select(occurrence =>
+            {
+                var offset = occurrence.Offset;
+                return new Call(
+                    new TripOccurrence(row.Id, occurrence.ServiceDate),
+                    row.TrainNumber,
+                    row.IsBus,
+                    row.StationId,
+                    row.StopSequence,
+                    row.ArrivalTime + offset,
+                    row.DepartureTime + offset,
+                    row.PickupType == 0,
+                    row.DropOffType == 0);
+            }))
+            .Where(call => call.Arrival >= TimeSpan.Zero || call.Departure >= TimeSpan.Zero)
             .ToList();
 
         return new Day(
-            calls.GroupBy(call => call.TripId).ToDictionary(group => group.Key, group => group.OrderBy(call => call.StopSequence).ToList()),
+            calls.GroupBy(call => call.Trip).ToDictionary(group => group.Key, group => group.OrderBy(call => call.StopSequence).ToList()),
             calls.Where(call => call.Pickup).GroupBy(call => call.StationId).ToDictionary(group => group.Key, group => group.OrderBy(call => call.Departure).ToList()),
             stations.ToDictionary(station => station.Id, station => station.NameNl),
             stations.ToDictionary(station => station.Id, station => station.MinChangeTime));
@@ -132,7 +183,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         foreach (var boarding in boardings)
         {
             if (filters.DepartAfter is { } departAfter && boarding.Departure < departAfter) continue;
-            if (filters.DepartBefore is { } departBefore && boarding.Departure > departBefore) continue;
+            if (filters.DepartBefore is { } departBefore && boarding.Departure >= departBefore) continue;
 
             Explore(day, boarding, from, to, date, legs, filters, [], [], journeys);
         }
@@ -148,17 +199,17 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         DateOnly date,
         int legsLeft,
         Filters filters,
-        HashSet<(int TripId, int StopSequence, int LegsLeft)> expanded,
+        HashSet<(TripOccurrence Trip, int StopSequence, int LegsLeft)> expanded,
         List<PendingLeg> legs,
         List<JourneyResult> journeys)
     {
-        if (!day.Trips.TryGetValue(boarding.TripId, out var trip)) return;
+        if (!day.Trips.TryGetValue(boarding.Trip, out var trip)) return;
         var boardIndex = trip.FindIndex(call => call.StopSequence == boarding.StopSequence);
         if (boardIndex < 0) return;
 
         // Riding the same train again in the same search only repeats its onward options.
         // shortcut: a journey that rejoins this train by different earlier legs is not reported, add suffix replay if that matters.
-        if (!expanded.Add((boarding.TripId, boarding.StopSequence, legsLeft))) return;
+        if (!expanded.Add((boarding.Trip, boarding.StopSequence, legsLeft))) return;
 
         for (var index = boardIndex + 1; index < trip.Count; index++)
         {
@@ -252,6 +303,8 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         return folded.ToString();
     }
 
+    private readonly record struct TripOccurrence(int TripId, DateOnly ServiceDate);
+
     private readonly record struct PendingLeg(
         List<Call> Trip,
         int BoardIndex,
@@ -260,7 +313,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         Call Alighting);
 
     private sealed record Call(
-        int TripId,
+        TripOccurrence Trip,
         string TrainNumber,
         bool IsBus,
         int StationId,
@@ -271,7 +324,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         bool DropOff);
 
     private sealed record Day(
-        Dictionary<int, List<Call>> Trips,
+        Dictionary<TripOccurrence, List<Call>> Trips,
         Dictionary<int, List<Call>> Departures,
         Dictionary<int, string> Names,
         Dictionary<int, TimeSpan> ChangeTimes);

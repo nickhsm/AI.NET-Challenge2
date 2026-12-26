@@ -174,9 +174,17 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         return lazy.Value;
     }
 
-    private static bool RequestsPlainText(string input) => Regex.IsMatch(input,
-        @"\b(?:(?:plain[ -]?text|text[ -]?only|gewone\s+tekst|als\s+tekst|in\s+tekst)|(?:niet|geen|not|no|zonder|without)\s+(?:(?:in|als|as|using|een|an?)\s+)*adaptive[ -]cards?|(?:alleen|enkel|only)\s+(?:gewone\s+|plain\s+)?(?:tekst|text)|(?:tekst|text)\s+only)\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // shortcut: match explicit Dutch and English wording; use the model's asCard for other phrasings.
+    private static bool RequestsPlainText(string input)
+    {
+        const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        const string negation = @"\b(?:niet|geen|not|no|zonder|without)\s+(?:(?:in|als|as|using|een|an?)\s+)*";
+        const string plainText = @"\b(?:plain[ -]?text|text[ -]?only|gewone\s+tekst|als\s+tekst|in\s+tekst|(?:alleen|enkel|only)\s+(?:gewone\s+|plain\s+)?(?:tekst|text)|(?:tekst|text)\s+only)\b";
+        var negatedPlainText = $@"{negation}{plainText}";
+
+        return Regex.IsMatch(input, $@"{negation}(?:adaptive[ -]cards?|kaart(?:en)?|cards?)\b", options)
+            || Regex.IsMatch(Regex.Replace(input, negatedPlainText, "", options), plainText, options);
+    }
 
     // GatewayBot can interpret a JSON object in Reply as a card; model text must not take that path.
     private static string PlainText(string text) => IsAdaptiveCard(text) ? $"Tekst: {text}" : text;
