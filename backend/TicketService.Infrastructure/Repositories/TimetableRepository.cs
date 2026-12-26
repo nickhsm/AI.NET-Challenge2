@@ -235,7 +235,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
                 (filters.ArriveAfter is not { } arriveAfter || call.Arrival >= arriveAfter))
             {
                 journeys.Add(new JourneyResult(date, legs.Count - 1,
-                    legs.Select(leg => Materialize(day, date, leg)).ToList()));
+                    legs.Select(leg => Materialize(day, date, leg)).ToList(), from.GtfsStopId, to.GtfsStopId));
             }
 
             if (canChange && day.Departures.TryGetValue(call.StationId, out var nextDepartures))

@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using TicketService.API.Controllers;
+using TicketService.API.StationPhotos;
+using TicketService.Contracts.Timetable;
 using TicketService.Domain.Entities;
 using TicketService.Infrastructure.DbContexts;
 using TicketService.Infrastructure.Exceptions;
@@ -12,6 +14,48 @@ namespace TicketService.Tests;
 public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<TestDatabase>
 {
     private static readonly DateOnly Monday = new(2026, 12, 21);
+
+    [Fact]
+    public async Task Journeys_UsesTheReviewedPhotoStatusOfEachEndpoint()
+    {
+        await SeedAsync();
+        var db = database.Context;
+        (await db.Stations.FindAsync(1))!.GtfsStopId = "gs:nmbssncb:S8832565";
+        (await db.Stations.FindAsync(2))!.GtfsStopId = "gs:nmbssncb:S8832409";
+        (await db.Stations.FindAsync(4))!.GtfsStopId = "gs:nmbssncb:S8812005";
+        var placeholderStation = (await db.Stations.FindAsync(3))!;
+        (placeholderStation.GtfsStopId, placeholderStation.NameNl, placeholderStation.NameFr) =
+            ("gs:nmbssncb:S8821311", "Kontich-Lint", "Kontich-Lint");
+        var foreignStation = (await db.Stations.FindAsync(5))!;
+        (foreignStation.GtfsStopId, foreignStation.NameNl, foreignStation.NameFr) =
+            ("nmbssncb:s-aixlachapelleouest", "Aken West", "Aix-la-Chapelle Ouest");
+        await db.SaveChangesAsync();
+        var controller = new TimetableController(Repository(), new StationPhotoCatalog());
+
+        var result = await controller.Journeys("Lommel", "Brussel-Noord", Monday, limit: 1);
+        var journey = Assert.Single(Assert.IsType<JourneysDto>(Assert.IsType<OkObjectResult>(result.Result).Value).Journeys);
+        Assert.Equal(2, journey.Legs.Count);
+        Assert.Equal(new StationPhotoDto(
+            "https://nhticketservicebot.blob.core.windows.net/images/S8832565.jpg",
+            new("Lommel - Station Lommel.jpg", "Sonuwe", null,
+                "https://commons.wikimedia.org/wiki/File:Lommel_-_Station_Lommel.jpg",
+                "CC BY-SA 3.0", "https://creativecommons.org/licenses/by-sa/3.0", "none")), journey.DeparturePhoto);
+        Assert.Equal(new StationPhotoDto(
+            "https://nhticketservicebot.blob.core.windows.net/images/S8812005.jpg",
+            new("Brussels North station (DSCF7427).jpg", "Trougnouf (Benoit Brummer)", null,
+                "https://commons.wikimedia.org/wiki/File:Brussels_North_station_(DSCF7427).jpg",
+                "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0", "none")), journey.ArrivalPhoto);
+
+        result = await controller.Journeys("Lommel", "Kontich-Lint", Monday, limit: 1);
+        var eligible = Assert.Single(Assert.IsType<JourneysDto>(Assert.IsType<OkObjectResult>(result.Result).Value).Journeys);
+        var placeholder = Assert.IsType<StationPhotoDto>(eligible.ArrivalPhoto);
+        Assert.Equal("https://nhticketservicebot.blob.core.windows.net/images/belgian-station-placeholder.png", placeholder.ImageUrl);
+        Assert.Null(placeholder.Credit);
+
+        result = await controller.Journeys("Lommel", "Aken West", Monday);
+        var outside = Assert.Single(Assert.IsType<JourneysDto>(Assert.IsType<OkObjectResult>(result.Result).Value).Journeys);
+        Assert.Null(outside.ArrivalPhoto);
+    }
 
     [Fact]
     public async Task Journeys_ReturnsOrderedStationNamesAndTransportForEachLeg()
@@ -27,7 +71,8 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
         db.Trips.Local.Single(trip => trip.Id == 200).RouteId = 2;
         await db.SaveChangesAsync();
 
-        var response = await new TimetableController(Repository()).Journeys("Lommel", "Gent-Sint-Pieters", Monday);
+        var response = await new TimetableController(Repository(), new StationPhotoCatalog())
+            .Journeys("Lommel", "Gent-Sint-Pieters", Monday);
 
         var ok = Assert.IsType<OkObjectResult>(response.Result);
         var json = JsonSerializer.SerializeToElement(ok.Value, JsonSerializerOptions.Web);
