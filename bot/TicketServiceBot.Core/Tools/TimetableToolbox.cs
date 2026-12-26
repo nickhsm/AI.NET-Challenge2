@@ -19,10 +19,11 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
 
     internal async Task<(string Text, JourneyDetails[]? CardJourneys, TicketPurchase? Purchase, bool ShowDepartures)> RunJourneyTurnAsync(
         Func<Task<string>> run, bool cardRequested, bool textOnly, bool purchaseAllowed,
-        TimetableSessionState state, TimeWindow? agreedWindow = null)
+        TimetableSessionState state, TimeWindow? agreedWindow = null, string? request = null)
     {
         var previous = _turn.Value;
-        var turn = new JourneyTurn(purchaseAllowed, agreedWindow) { TextOnly = textOnly, State = state };
+        var turn = new JourneyTurn(purchaseAllowed, agreedWindow)
+            { TextOnly = textOnly, State = state, Request = request };
         _turn.Value = turn;
         try
         {
@@ -31,6 +32,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             var preview = turn.SelectionAttempted || cardRequested;
             if (turn.PurchaseDenied)
                 text = TicketPurchase.OptInPrompt;
+            else if (turn.PurchaseRejected && turn.RejectedPurchasePrompt is { } rejected)
+                text = rejected;
             else if (preview && !turn.Purchases.IsEmpty)
                 text = "Er is geen ticket gekocht.";
 
@@ -336,6 +339,12 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         if (string.IsNullOrEmpty(searchId) || !turn.Searches.TryGetValue(searchId, out var search) ||
             search.Purchase is not { } purchase)
             return "No matching journey search in this turn. No ticket was bought.";
+        if (turn.Request is not null && !purchase.MatchesRequest(turn.Request))
+        {
+            turn.RejectedPurchasePrompt ??= purchase.ConfirmationPrompt;
+            turn.PurchaseRejected = true;
+            return purchase.ConfirmationPrompt;
+        }
 
         turn.Purchases.TryAdd(purchase, 0);
         return "Purchase requested, not yet executed. Do not say that the ticket was bought.";
@@ -412,6 +421,9 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     {
         public bool PurchaseAllowed { get; } = purchaseAllowed;
         public bool PurchaseDenied { get; set; }
+        public bool PurchaseRejected { get; set; }
+        public string? RejectedPurchasePrompt { get; set; }
+        public string? Request { get; init; }
         public ConcurrentDictionary<string, JourneySearch> Searches { get; } = new();
         public TimetableSessionState? State { get; init; }
         public ConcurrentDictionary<TicketPurchase, byte> Purchases { get; } = new();

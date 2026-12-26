@@ -33,6 +33,28 @@ internal sealed record TicketPurchase(
         StringComparer.OrdinalIgnoreCase.Equals(From, other.From) &&
         StringComparer.OrdinalIgnoreCase.Equals(To, other.To);
 
+    public string ConfirmationPrompt
+    {
+        get
+        {
+            var date = Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+            return $"Er is geen ticket gekocht. Bevestig eerst dit concrete traject: {From} → {To} op {date}. " +
+                   $"Zeg bijvoorbeeld ‘Koop een dagticket van {From} naar {To} op {date}’.";
+        }
+    }
+
+    // shortcut: binds explicit Dutch/English route and date wording; unparsed phrasings fall back to the model's search.
+    public bool MatchesRequest(string input)
+    {
+        var route = RoutePattern.Match(input);
+        if (route.Success &&
+            (!StationMatches(route.Groups["from"].Value, From) || !StationMatches(route.Groups["to"].Value, To)))
+            return false;
+
+        var dates = ParseDates(input);
+        return dates.Count == 0 || dates.Contains(Date);
+    }
+
     // True when every journey matching this purchase also falls inside the requested window.
     public bool IsWithin(TicketPurchase window) => Window.IsWithin(window.Window);
     public bool IsWithin(TimeWindow window) => Window.IsWithin(window);
@@ -105,6 +127,73 @@ internal sealed record TicketPurchase(
     }
 
     private const RegexOptions IntentOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+
+    private static readonly Regex RoutePattern = new(
+        @"\b(?:van\s+(?<from>.+?)\s+naar|from\s+(?<from>.+?)\s+to)\s+(?<to>.+?)(?=\s+(?:op|on|voor|for|na|after|vanaf|tot|om|at|tegen|by|rond|around)\b|[,.!?;]|$)",
+        IntentOptions);
+
+    private static readonly Regex DatePattern = new(
+        @"\b(?:(?<day>\d{1,2})\s+(?<month>januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december|january|february|march|may|june|july|august|october)\s+(?<year>\d{4})|(?<isoYear>\d{4})-(?<isoMonth>\d{2})-(?<isoDay>\d{2})|(?<numDay>\d{1,2})[/-](?<numMonth>\d{1,2})[/-](?<numYear>\d{4}))\b",
+        IntentOptions);
+
+    private static readonly Dictionary<string, int> Months = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["januari"] = 1, ["january"] = 1,
+        ["februari"] = 2, ["february"] = 2,
+        ["maart"] = 3, ["march"] = 3,
+        ["april"] = 4,
+        ["mei"] = 5, ["may"] = 5,
+        ["juni"] = 6, ["june"] = 6,
+        ["juli"] = 7, ["july"] = 7,
+        ["augustus"] = 8, ["august"] = 8,
+        ["september"] = 9,
+        ["oktober"] = 10, ["october"] = 10,
+        ["november"] = 11,
+        ["december"] = 12
+    };
+
+    private static bool StationMatches(string stated, string actual)
+    {
+        var expected = NormalizeStation(stated);
+        var actualName = NormalizeStation(actual);
+        return string.Equals(actualName, expected, StringComparison.OrdinalIgnoreCase) ||
+               actualName.StartsWith(expected + " ", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string NormalizeStation(string value) =>
+        Regex.Replace(value.Replace('-', ' '), @"\s+", " ").Trim();
+
+    private static List<DateOnly> ParseDates(string input)
+    {
+        var dates = new List<DateOnly>();
+        foreach (Match match in DatePattern.Matches(input))
+        {
+            int year, month, day;
+            if (match.Groups["day"].Success && Months.TryGetValue(match.Groups["month"].Value, out month))
+            {
+                year = int.Parse(match.Groups["year"].Value, CultureInfo.InvariantCulture);
+                day = int.Parse(match.Groups["day"].Value, CultureInfo.InvariantCulture);
+            }
+            else if (match.Groups["isoYear"].Success)
+            {
+                year = int.Parse(match.Groups["isoYear"].Value, CultureInfo.InvariantCulture);
+                month = int.Parse(match.Groups["isoMonth"].Value, CultureInfo.InvariantCulture);
+                day = int.Parse(match.Groups["isoDay"].Value, CultureInfo.InvariantCulture);
+            }
+            else
+            {
+                year = int.Parse(match.Groups["numYear"].Value, CultureInfo.InvariantCulture);
+                month = int.Parse(match.Groups["numMonth"].Value, CultureInfo.InvariantCulture);
+                day = int.Parse(match.Groups["numDay"].Value, CultureInfo.InvariantCulture);
+            }
+
+            if (year is >= 1 and <= 9999 && month is >= 1 and <= 12 && day >= 1 &&
+                day <= DateTime.DaysInMonth(year, month))
+                dates.Add(new DateOnly(year, month, day));
+        }
+
+        return dates;
+    }
 
     // shortcut: recognize simple imperatives, not general intent; use a structured purchase action if broader phrasing is needed.
     public static bool IsExplicitRequest(string input) =>

@@ -55,7 +55,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
             var (cardRequested, textOnly) = RequestsTimetableCard(input);
             var reply = await timetable.RunJourneyTurnAsync(
-                RunAgentAsync, cardRequested, textOnly, purchaseRequested, session.Timetable, agreedWindow);
+                RunAgentAsync, cardRequested, textOnly, purchaseRequested, session.Timetable, agreedWindow, input);
             if (session.AwaitingEmail)
                 return LoginPrompt;
 
