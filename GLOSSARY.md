@@ -29,7 +29,11 @@ The calendar identity of a **Trip**, saying which dates it runs.
 _Avoid_: schedule, timetable
 
 **ServiceDate**:
-One date on which a **Service** runs.
+One date on which a **Service** runs. Its **Trips** count their times from midnight of that date, so 24:30 already belongs to the next calendar day.
+
+**Now**:
+The current date and time in Belgium, supplied by the bot because the backend never assumes a clock.
+_Avoid_: server time, current time, clock
 
 **Timetable coverage**:
 The first and last date the **Timetable** holds data for. A date outside it is unknown, not empty.
