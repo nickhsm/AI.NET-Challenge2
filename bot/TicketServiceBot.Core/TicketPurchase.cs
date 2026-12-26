@@ -136,13 +136,15 @@ internal sealed record TicketPurchase(
         IntentOptions);
 
     private const string MonthNames = "januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december|january|february|march|may|june|july|august|october";
+    private const string MonthAbbreviations = "jan|feb|mrt|mar|apr|jun|jul|aug|sept|sep|okt|oct|nov|dec";
+    private const string AnyMonth = MonthNames + "|" + MonthAbbreviations;
 
     private static readonly Regex DatePattern = new(
         @"\b(?:(?<day>\d{1,2})\s+(?<month>" + MonthNames + @")\s+(?<year>\d{4})|(?<isoYear>\d{4})-(?<isoMonth>\d{2})-(?<isoDay>\d{2})|(?<numDay>\d{1,2})[/-](?<numMonth>\d{1,2})[/-](?<numYear>\d{4}))\b",
         IntentOptions);
 
     private static readonly Regex UnresolvedDatePattern = new(
-        @"\b(?:\d{1,2}\s+(?:" + MonthNames + @")(?:\s+\d{2,4})?|(?:" + MonthNames + @")(?:\s+\d{2,4})?|" +
+        @"\b(?:\d{1,2}\s+(?:" + AnyMonth + @")(?:\s+\d{2,4})?|(?:" + AnyMonth + @")(?:\s+\d{2,4})?|" +
         @"\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|\d{4}-\d{1,2}(?:-\d{1,2})?|" +
         @"morgen|overmorgen|vandaag|vanavond|vanmiddag|tomorrow|today|tonight|" +
         @"maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b",
