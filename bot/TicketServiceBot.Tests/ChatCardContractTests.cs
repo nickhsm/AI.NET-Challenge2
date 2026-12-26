@@ -22,6 +22,25 @@ public class ChatCardContractTests
         ]}
         """;
 
+    private const string RefreshedJourneys = """
+        {"total":2,"journeys":[
+          {"date":"2026-12-21","changes":1,"legs":[
+            {"from":"Lommel","to":"Antwerpen-Centraal","trainNumber":"2","departure":"2026-12-21T09:00:00","arrival":"2026-12-21T10:00:00","stationNames":["Lommel","Mol","Antwerpen-Centraal"],"isBus":false},
+            {"from":"Antwerpen-Centraal","to":"Oostende","trainNumber":"3","departure":"2026-12-21T10:10:00","arrival":"2026-12-21T13:00:00","stationNames":["Antwerpen-Centraal","Brugge","Oostende"],"isBus":true}]},
+          {"date":"2026-12-21","changes":0,"legs":[
+            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-21T10:00:00","arrival":"2026-12-21T14:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false}]}
+        ]}
+        """;
+
+    private const string UpdatedJourneysWithoutSecond = """
+        {"total":2,"journeys":[
+          {"date":"2026-12-21","changes":0,"legs":[
+            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-21T08:00:00","arrival":"2026-12-21T12:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false}]},
+          {"date":"2026-12-21","changes":0,"legs":[
+            {"from":"Lommel","to":"Oostende","trainNumber":"4","departure":"2026-12-21T09:30:00","arrival":"2026-12-21T13:30:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false}]}
+        ]}
+        """;
+
     private const string ModelCard = "  {\"type\":\"AdaptiveCard\",\"version\":\"1.0\",\"body\":[]}";
     private const string CombinedRequest = "Toon de tweede reis en geef ook de eerste vertrektijd.";
     private const string DepartureAnswer = "De eerste trein vertrekt om 08:00.";
@@ -176,6 +195,53 @@ public class ChatCardContractTests
             .Select(block => block.GetProperty("text").GetString()).ToArray();
         Assert.Contains("Mol", lines);
         Assert.Single(lines, line => line == DepartureAnswer);
+    }
+
+    [Fact]
+    public async Task RefreshingShownDepartures_KeepsNumbersTiedToTheShownCard()
+    {
+        using var model = new ScriptedModel(refreshSelection: true);
+        await using var app = await StartAsync(model, Journeys, refreshedJourneys: RefreshedJourneys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        var shown = await PostAsync(client, CardRequest);
+        Assert.Contains("2. Lommel → Oostende · 21/12 09:00 → 21/12 13:00 · Overstappen: 1",
+            ReadCardLines(shown));
+
+        var reply = await PostAsync(client, CardRequest);
+
+        Assert.Equal(new[]
+        {
+            "Lommel → Oostende",
+            "Trein 2 · 21/12 09:00 → 21/12 10:00",
+            "Lommel",
+            "Mol",
+            "Antwerpen-Centraal",
+            "Overstap: Antwerpen-Centraal",
+            "Vervangbus · 21/12 10:10 → 21/12 13:00",
+            "Antwerpen-Centraal",
+            "Brugge",
+            "Oostende"
+        }, ReadCardLines(reply));
+    }
+
+    [Fact]
+    public async Task RefreshingWhenTheShownDepartureIsGone_ShowsUpdatedDeparturesAndAsksAgain()
+    {
+        using var model = new ScriptedModel(refreshSelection: true);
+        await using var app = await StartAsync(model, Journeys, refreshedJourneys: UpdatedJourneysWithoutSecond);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, CardRequest);
+        var reply = await PostAsync(client, CardRequest);
+
+        Assert.Equal(new[]
+        {
+            "Vertrektijden",
+            "1. Lommel → Oostende · 21/12 08:00 → 21/12 12:00 · Overstappen: 0",
+            "2. Lommel → Oostende · 21/12 09:30 → 21/12 13:30 · Overstappen: 0",
+            "Kies een reisnummer om het traject te zien."
+        }, ReadCardLines(reply));
     }
 
     [Theory]
@@ -519,14 +585,15 @@ public class ChatCardContractTests
     private static async Task<WebApplication> StartAsync(ScriptedModel model, string journeys,
         List<string>? purchases = null, bool noLateDepartures = false,
         (HttpStatusCode Status, string Body)? purchaseResponse = null, bool filteredOnly = false,
-        bool emptyAfter23 = false, string? emptyQuery = null)
+        bool emptyAfter23 = false, string? emptyQuery = null, string? refreshedJourneys = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddControllers().AddApplicationPart(typeof(ChatController).Assembly);
         builder.Services.AddTicketServiceChatbot();
         builder.Services.AddSingleton<IChatClient>(model);
-        builder.Services.AddSingleton(new HttpClient(new TimetableBackend(journeys, purchases, noLateDepartures, purchaseResponse, filteredOnly, emptyAfter23, emptyQuery))
+        builder.Services.AddSingleton(new HttpClient(new TimetableBackend(journeys, purchases, noLateDepartures,
+            purchaseResponse, filteredOnly, emptyAfter23, emptyQuery, refreshedJourneys))
         {
             BaseAddress = new Uri("http://timetable")
         });
@@ -546,8 +613,10 @@ public class ChatCardContractTests
 
     private sealed class TimetableBackend(string journeys, List<string>? purchases, bool noLateDepartures,
         (HttpStatusCode Status, string Body)? purchaseResponse, bool filteredOnly, bool emptyAfter23,
-        string? emptyQuery) : HttpMessageHandler
+        string? emptyQuery, string? refreshedJourneys = null) : HttpMessageHandler
     {
+        private int _requests;
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             const string accountId = "019b3f2a-1111-7000-8000-000000000001";
@@ -560,10 +629,11 @@ public class ChatCardContractTests
                     var filtered = query.Contains("departAfter");
                     if (filteredOnly)
                         Assert.Contains("departAfter=08:00", query);
-                    var body = filtered && noLateDepartures || emptyAfter23 && query.Contains("departAfter=23:00") ||
-                        emptyQuery is not null && query.Contains(emptyQuery)
-                        ? """{"total":0,"journeys":[]}"""
-                        : journeys;
+                    var empty = filtered && noLateDepartures || emptyAfter23 && query.Contains("departAfter=23:00") ||
+                        emptyQuery is not null && query.Contains(emptyQuery);
+                    var useRefreshed = _requests++ > 0 && refreshedJourneys is not null;
+                    var body = empty ? """{"total":0,"journeys":[]}"""
+                        : useRefreshed ? refreshedJourneys! : journeys;
                     return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
                 case "/api/accounts/login" when purchases is not null:
                     return new HttpResponseMessage(HttpStatusCode.OK)
@@ -587,9 +657,10 @@ public class ChatCardContractTests
         bool invalidShowAfterValid = false, bool unrelatedEmptySearch = false,
         (string Name, string Value)? firstSearchFilter = null,
         (string Name, string Value)? retrySearchFilter = null,
-        bool buyFromFirstSearchAfterRetry = false) : IChatClient
+        bool buyFromFirstSearchAfterRetry = false, bool refreshSelection = false) : IChatClient
     {
         private string? _searchId;
+        private int _refreshSearches;
 
         public string? SearchResult { get; private set; }
         public bool SawPurchaseResult { get; private set; }
@@ -645,14 +716,19 @@ public class ChatCardContractTests
                 return Respond(new TextContent("Dagticket ticket-1 gekocht."));
             if (last.Role == ChatRole.User && (input.StartsWith("Toon") || input.StartsWith("Waar stopt") ||
                 input == "Lijst van reizen" || buying))
-                return Search("search", filtered: buying && input.Contains("08:00"));
-            if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "search" or "earlier" or "mixed" or "late" } result)
+            {
+                var callId = refreshSelection && !buying && _refreshSearches++ > 0 ? "refresh" : "search";
+                return Search(callId, "Oostende", filtered: buying && input.Contains("08:00"));
+            }
+            if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "search" or "earlier" or "mixed" or "late" or "refresh" } result)
             {
                 SearchResult = result.Result!.ToString()!;
                 if (result.CallId == "late")
                     return Respond(Buy("late-buy", _searchId));
                 if (searchTwice)
                     return Search("search-again", "Brugge");
+                if (refreshSelection && result.CallId == "search")
+                    return Respond(new TextContent(DepartureAnswer));
                 if (!selectJourney)
                     return Respond(new TextContent(DepartureAnswer));
 
@@ -695,6 +771,9 @@ public class ChatCardContractTests
                     ? DepartureAnswer
                     : cardOnlyReply));
             }
+
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("no longer available") == true)
+                return Respond(new TextContent(cardOnlyReply));
 
             if (shown?.CallId == "show-invalid")
                 return Respond(new TextContent(cardOnlyReply));

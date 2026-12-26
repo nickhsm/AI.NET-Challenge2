@@ -266,7 +266,7 @@ public class TimetableToolboxTests
             await narrow;
             using var document = JsonDocument.Parse(broadBody);
             return toolbox.RequestTicketPurchase(document.RootElement.GetProperty("searchId").GetString()!);
-        }, cardRequested: false, textOnly: false, purchaseAllowed: true);
+        }, cardRequested: false, textOnly: false, purchaseAllowed: true, state: new TimetableSessionState());
 
         Assert.Null(result.Purchase);
         Assert.StartsWith("Geen reizen na die tijd.", result.Text);
@@ -291,7 +291,7 @@ public class TimetableToolboxTests
             await narrow;
             using var document = JsonDocument.Parse(broadBody);
             return toolbox.RequestTicketPurchase(document.RootElement.GetProperty("searchId").GetString()!);
-        }, cardRequested: false, textOnly: false, purchaseAllowed: true);
+        }, cardRequested: false, textOnly: false, purchaseAllowed: true, state: new TimetableSessionState());
 
         Assert.Null(result.Purchase);
         Assert.StartsWith("Geen reizen na die tijd.", result.Text);
