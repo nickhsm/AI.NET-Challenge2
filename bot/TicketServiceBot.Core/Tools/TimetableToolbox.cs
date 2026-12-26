@@ -106,7 +106,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 turn.AsCard = true;
         }
 
-        var searchKey = SearchKey(from, to, date, departAfter, departBefore, arriveAfter, arriveBefore, limit);
+        var searchKey = SearchKey(from, to, date, departAfter, departBefore, arriveAfter, arriveBefore);
         var now = TimeZoneInfo.ConvertTime(time.GetUtcNow(), Belgium);
         var today = DateOnly.FromDateTime(now.DateTime);
         if (string.IsNullOrWhiteSpace(date))
@@ -350,10 +350,9 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         string? departAfter,
         string? departBefore,
         string? arriveAfter,
-        string? arriveBefore,
-        int limit) =>
+        string? arriveBefore) =>
         string.Join('\u001f', from, to, date ?? "", departAfter ?? "", departBefore ?? "",
-            arriveAfter ?? "", arriveBefore ?? "", limit.ToString(CultureInfo.InvariantCulture));
+            arriveAfter ?? "", arriveBefore ?? "");
 
     private static void Remember(TimetableSessionState state, string searchKey, JourneyDetails[] journeys)
     {
