@@ -195,11 +195,14 @@ public class ChatCardContractTests
     }
 
     [Theory]
-    [InlineData(null)]
-    [InlineData(5)]
-    public async Task RefreshingShownDepartures_KeepsNumbersTiedToTheShownCard(int? refreshLimit)
+    [InlineData(null, null, null)]
+    [InlineData(5, null, null)]
+    [InlineData(null, "08:00", "08:00:00")]
+    public async Task RefreshingShownDepartures_KeepsNumbersTiedToTheShownCard(
+        int? refreshLimit, string? firstDepartAfter, string? refreshDepartAfter)
     {
-        using var model = new ScriptedModel(refreshSelection: true, refreshLimit: refreshLimit);
+        using var model = new ScriptedModel(refreshSelection: true, refreshLimit: refreshLimit,
+            firstDepartAfter: firstDepartAfter, refreshDepartAfter: refreshDepartAfter);
         await using var app = await StartAsync(model, Journeys, RefreshedJourneys);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
@@ -224,10 +227,14 @@ public class ChatCardContractTests
         }, ReadCardLines(reply));
     }
 
-    [Fact]
-    public async Task RefreshingWhenTheShownDepartureIsGone_ShowsUpdatedDeparturesAndAsksAgain()
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("08:00", "08:00:00")]
+    public async Task RefreshingWhenTheShownDepartureIsGone_ShowsUpdatedDeparturesAndAsksAgain(
+        string? firstDepartAfter, string? refreshDepartAfter)
     {
-        using var model = new ScriptedModel(refreshSelection: true);
+        using var model = new ScriptedModel(refreshSelection: true,
+            firstDepartAfter: firstDepartAfter, refreshDepartAfter: refreshDepartAfter);
         await using var app = await StartAsync(model, Journeys, UpdatedJourneysWithoutSecond);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
@@ -385,7 +392,8 @@ public class ChatCardContractTests
 
     private sealed class ScriptedModel(string greeting = "Hallo!", string cardOnlyReply = "",
         bool selectJourney = true, bool? asCard = null, bool searchTwice = false,
-        bool invalidShowAfterValid = false, bool refreshSelection = false, int? refreshLimit = null) : IChatClient
+        bool invalidShowAfterValid = false, bool refreshSelection = false, int? refreshLimit = null,
+        string? firstDepartAfter = null, string? refreshDepartAfter = null) : IChatClient
     {
         private string? _searchId;
         private int _refreshSearches;
@@ -459,6 +467,10 @@ public class ChatCardContractTests
             };
             if (asCard is not null)
                 arguments["asCard"] = asCard;
+            if (callId == "search" && firstDepartAfter is not null)
+                arguments["departAfter"] = firstDepartAfter;
+            if (callId == "refresh" && refreshDepartAfter is not null)
+                arguments["departAfter"] = refreshDepartAfter;
             if (callId == "refresh" && refreshLimit is not null)
                 arguments["limit"] = refreshLimit;
             return Respond(new FunctionCallContent(callId, "findJourneys", arguments));

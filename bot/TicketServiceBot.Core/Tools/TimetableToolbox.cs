@@ -351,8 +351,34 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         string? departBefore,
         string? arriveAfter,
         string? arriveBefore) =>
-        string.Join('\u001f', from, to, date ?? "", departAfter ?? "", departBefore ?? "",
-            arriveAfter ?? "", arriveBefore ?? "");
+        string.Join('\u001f', from, to, DateKey(date), TimeKey(departAfter), TimeKey(departBefore),
+            TimeKey(arriveAfter), TimeKey(arriveBefore));
+
+    private static string DateKey(string? date) =>
+        DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
+            ? Day(day)
+            : date ?? "";
+
+    // Mirrors TimetableController.TryParseTime so equivalent bounds share a key while different bounds stay distinct.
+    private static string TimeKey(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return "";
+
+        var parts = value.Split(':');
+        if (parts.Length is 2 or 3 &&
+            int.TryParse(parts[0], out var hours) &&
+            int.TryParse(parts[1], out var minutes) &&
+            hours is >= 0 and <= 46 &&
+            minutes is >= 0 and <= 59)
+        {
+            var seconds = 0;
+            if (parts.Length == 2 || (int.TryParse(parts[2], out seconds) && seconds is >= 0 and <= 59))
+                return new TimeSpan(hours, minutes, seconds).ToString();
+        }
+
+        return value.Trim();
+    }
 
     private static void Remember(TimetableSessionState state, string searchKey, JourneyDetails[] journeys)
     {
