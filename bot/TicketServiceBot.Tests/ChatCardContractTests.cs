@@ -23,6 +23,25 @@ public class ChatCardContractTests
         ]}
         """;
 
+    private const string RefreshedJourneys = """
+        {"total":2,"journeys":[
+          {"date":"2026-12-21","changes":1,"legs":[
+            {"from":"Lommel","to":"Antwerpen-Centraal","trainNumber":"2","departure":"2026-12-21T09:00:00","arrival":"2026-12-21T10:00:00","stationNames":["Lommel","Mol","Antwerpen-Centraal"],"isBus":false},
+            {"from":"Antwerpen-Centraal","to":"Oostende","trainNumber":"3","departure":"2026-12-21T10:10:00","arrival":"2026-12-21T13:00:00","stationNames":["Antwerpen-Centraal","Brugge","Oostende"],"isBus":true}]},
+          {"date":"2026-12-21","changes":0,"legs":[
+            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-21T10:00:00","arrival":"2026-12-21T14:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false}]}
+        ]}
+        """;
+
+    private const string UpdatedJourneysWithoutSecond = """
+        {"total":2,"journeys":[
+          {"date":"2026-12-21","changes":0,"legs":[
+            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-21T08:00:00","arrival":"2026-12-21T12:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false}]},
+          {"date":"2026-12-21","changes":0,"legs":[
+            {"from":"Lommel","to":"Oostende","trainNumber":"4","departure":"2026-12-21T09:30:00","arrival":"2026-12-21T13:30:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false}]}
+        ]}
+        """;
+
     private const string ModelCard = "  {\"type\":\"AdaptiveCard\",\"version\":\"1.0\",\"body\":[]}";
     private const string CombinedRequest = "Toon de tweede reis en geef ook de eerste vertrektijd.";
     private const string DepartureAnswer = "De eerste trein vertrekt om 08:00.";
@@ -323,6 +342,54 @@ public class ChatCardContractTests
     }
 
     [Theory]
+    [InlineData(null)]
+    [InlineData(5)]
+    public async Task RefreshingShownDepartures_KeepsNumbersTiedToTheShownCard(int? refreshLimit)
+    {
+        using var model = new ScriptedModel(refreshSelection: true, refreshLimit: refreshLimit);
+        await using var app = await StartAsync(model, Journeys, RefreshedJourneys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        var shown = await PostAsync(client, CardRequest);
+        Assert.Contains("2. Lommel → Oostende · 21/12 09:00 → 21/12 13:00 · Overstappen: 1",
+            ReadCardLines(shown));
+
+        var reply = await PostAsync(client, CardRequest);
+
+        Assert.Equal(new[]
+        {
+            "Lommel → Oostende",
+            "● Lommel",
+            "Trein 2",
+            "○ Mol",
+            "○ Antwerpen-Centraal",
+            "● Overstap: Antwerpen-Centraal",
+            "Vervangbus",
+            "○ Brugge",
+            "● Oostende"
+        }, ReadCardLines(reply));
+    }
+
+    [Fact]
+    public async Task RefreshingWhenTheShownDepartureIsGone_ShowsUpdatedDeparturesAndAsksAgain()
+    {
+        using var model = new ScriptedModel(refreshSelection: true);
+        await using var app = await StartAsync(model, Journeys, UpdatedJourneysWithoutSecond);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, CardRequest);
+        var reply = await PostAsync(client, CardRequest);
+
+        Assert.Equal(new[]
+        {
+            "Vertrektijden",
+            "1. Lommel → Oostende · 21/12 08:00 → 21/12 12:00 · Overstappen: 0",
+            "2. Lommel → Oostende · 21/12 09:30 → 21/12 13:30 · Overstappen: 0",
+            "Kies een reisnummer om het traject te zien."
+        }, ReadCardLines(reply));
+    }
+
+    [Theory]
     [InlineData("Toon de tweede reis van Lommel naar Oostende in gewone tekst.", "")]
     [InlineData("Toon de tweede reis van Lommel naar Oostende niet in adaptive cards.", "")]
     [InlineData("Toon de tweede reis van Lommel naar Oostende zonder kaart.", "")]
@@ -462,9 +529,10 @@ public class ChatCardContractTests
 
     private sealed class ScriptedModel(string greeting = "Hallo!", string cardOnlyReply = "",
         bool selectJourney = true, bool? asCard = null, bool searchTwice = false,
-        bool invalidShowAfterValid = false) : IChatClient
+        bool invalidShowAfterValid = false, bool refreshSelection = false, int? refreshLimit = null) : IChatClient
     {
         private string? _searchId;
+        private int _refreshSearches;
 
         public string? SearchResult { get; private set; }
 
@@ -474,13 +542,18 @@ public class ChatCardContractTests
             var last = messages.Last();
             if (last.Role == ChatRole.User && (last.Text.StartsWith("Toon") || last.Text.StartsWith("Waar stopt") ||
                 last.Text == "Lijst van reizen"))
-                return Search("search", "Oostende");
+            {
+                var callId = refreshSelection && _refreshSearches++ > 0 ? "refresh" : "search";
+                return Search(callId, "Oostende");
+            }
 
-            if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "search" } result)
+            if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "search" or "refresh" } result)
             {
                 SearchResult = result.Result!.ToString()!;
                 if (searchTwice)
                     return Search("search-again", "Brugge");
+                if (refreshSelection && result.CallId == "search")
+                    return Respond(new TextContent(DepartureAnswer));
                 if (!selectJourney)
                     return Respond(new TextContent(DepartureAnswer));
 
@@ -509,6 +582,9 @@ public class ChatCardContractTests
                     : cardOnlyReply));
             }
 
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("no longer available") == true)
+                return Respond(new TextContent(cardOnlyReply));
+
             if (shown?.CallId == "show-invalid")
                 return Respond(new TextContent(cardOnlyReply));
 
@@ -527,6 +603,8 @@ public class ChatCardContractTests
             };
             if (asCard is not null)
                 arguments["asCard"] = asCard;
+            if (callId == "refresh" && refreshLimit is not null)
+                arguments["limit"] = refreshLimit;
             return Respond(new FunctionCallContent(callId, "findJourneys", arguments));
         }
 

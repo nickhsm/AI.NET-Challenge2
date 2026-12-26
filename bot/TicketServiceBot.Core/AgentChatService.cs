@@ -43,7 +43,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return LoginPrompt;
 
             using var _ = guard.UseSession(session);
-            var reply = await timetable.RunJourneyTurnAsync(RequestsPlainText(input), async () =>
+            var reply = await timetable.RunJourneyTurnAsync(RequestsPlainText(input), session.Timetable, async () =>
                 (await agent.RunAsync(input, session.AgentSession)).Text);
             if (session.AwaitingEmail)
                 return LoginPrompt;
@@ -52,8 +52,12 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return PlainText(reply.Text);
 
             var companion = IsAdaptiveCard(reply.Text) ? "" : reply.Text;
-            return reply.TextOnly
-                ? PlainText(JourneyCardBuilder.PlainText(journeys[0], companion))
+            if (reply.TextOnly)
+                return PlainText(reply.ShowDepartures
+                    ? JourneyCardBuilder.PlainTextDepartures(journeys, companion)
+                    : JourneyCardBuilder.PlainText(journeys[0], companion));
+            return reply.ShowDepartures
+                ? JourneyCardBuilder.BuildDepartures(journeys, companion)
                 : JourneyCardBuilder.Build(journeys, companion);
         }
         finally

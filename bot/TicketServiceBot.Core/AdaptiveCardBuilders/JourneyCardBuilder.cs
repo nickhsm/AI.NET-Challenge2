@@ -9,6 +9,14 @@ internal static class JourneyCardBuilder
     public static string Build(JourneyDetails[] journeys, string companionText)
     {
         var body = journeys.Length == 1 ? Route(journeys[0]) : Departures(journeys);
+        return Serialize(body, companionText);
+    }
+
+    public static string BuildDepartures(JourneyDetails[] journeys, string companionText) =>
+        Serialize(Departures(journeys), companionText);
+
+    private static string Serialize(List<object> body, string companionText)
+    {
         if (!string.IsNullOrWhiteSpace(companionText))
             body.Add(new { type = "TextBlock", text = companionText, wrap = true, separator = true });
 
@@ -38,6 +46,17 @@ internal static class JourneyCardBuilder
             lines.AddRange(leg.StationNames);
         }
 
+        if (!string.IsNullOrWhiteSpace(companionText))
+            lines.Add(companionText);
+        return string.Join("\n", lines);
+    }
+
+    public static string PlainTextDepartures(JourneyDetails[] journeys, string companionText)
+    {
+        var lines = new List<string> { "Vertrektijden" };
+        for (var index = 0; index < journeys.Length; index++)
+            lines.Add(DepartureLine(journeys[index], index + 1));
+        lines.Add("Kies een reisnummer om het traject te zien.");
         if (!string.IsNullOrWhiteSpace(companionText))
             lines.Add(companionText);
         return string.Join("\n", lines);
@@ -135,15 +154,17 @@ internal static class JourneyCardBuilder
             new { type = "TextBlock", text = "Vertrektijden", size = "Large", weight = "Bolder", wrap = true }
         };
         for (var index = 0; index < journeys.Length; index++)
-        {
-            var legs = journeys[index].Legs;
-            var first = legs[0];
-            var last = legs[^1];
-            var text = $"{index + 1}. {first.From} → {last.To} · {Time(first.Departure)} → {Time(last.Arrival)} · Overstappen: {legs.Length - 1}";
-            body.Add(new { type = "TextBlock", text, wrap = true });
-        }
+            body.Add(new { type = "TextBlock", text = DepartureLine(journeys[index], index + 1), wrap = true });
         body.Add(new { type = "TextBlock", text = "Kies een reisnummer om het traject te zien.", wrap = true });
         return body;
+    }
+
+    private static string DepartureLine(JourneyDetails journey, int number)
+    {
+        var legs = journey.Legs;
+        var first = legs[0];
+        var last = legs[^1];
+        return $"{number}. {first.From} → {last.To} · {Time(first.Departure)} → {Time(last.Arrival)} · Overstappen: {legs.Length - 1}";
     }
 
     private static string Time(DateTime value) => value.ToString("dd/MM HH:mm", CultureInfo.InvariantCulture);
