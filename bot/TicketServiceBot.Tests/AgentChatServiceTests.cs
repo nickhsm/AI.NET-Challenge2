@@ -441,7 +441,7 @@ public class AgentChatServiceTests
             onRun: async message =>
             {
                 if (message == "buy ticket")
-                    await guard.CallAsync("buyTicket", BuyTicketArgs);
+                    await guard.CallAsync("testAccountAction", BuyTicketArgs);
             },
             reply: text => text.Contains("HTTP 500") ? "Er ging iets mis bij de actie." : "agent reply");
         var service = Service(agent, backend, guard);
@@ -501,9 +501,9 @@ public class AgentChatServiceTests
         var agent = new FakeAgent(onRun: async message =>
         {
             if (message == "buy ticket")
-                await guard.CallAsync("buyTicket", BuyTicketArgs);
+                await guard.CallAsync("testAccountAction", BuyTicketArgs);
             if (message == "other")
-                await guard.CallAsync("buyTicket", otherArguments);
+                await guard.CallAsync("testAccountAction", otherArguments);
         });
         var service = Service(agent, backend, guard);
 
@@ -540,12 +540,12 @@ public class AgentChatServiceTests
         var agent = new FakeAgent(onRun: async message =>
         {
             if (message == "buy ticket")
-                await guard.CallAsync("buyTicket", BuyTicketArgs);
+                await guard.CallAsync("testAccountAction", BuyTicketArgs);
             else if (message.Contains("Vat het resultaat"))
             {
                 try
                 {
-                    await guard.CallAsync("buyTicket", BuyTicketArgs);
+                    await guard.CallAsync("testAccountAction", BuyTicketArgs);
                 }
                 catch (Exception exception)
                 {
@@ -578,7 +578,7 @@ public class AgentChatServiceTests
             onRun: async message =>
             {
                 if (message == "buy ticket")
-                    await guard.CallAsync("buyTicket", BuyTicketArgs);
+                    await guard.CallAsync("testAccountAction", BuyTicketArgs);
             },
             fail: text => text.Contains("Vat het resultaat")
                 ? timeout ? new TaskCanceledException("timeout") : new HttpRequestException("openai down")
@@ -588,7 +588,7 @@ public class AgentChatServiceTests
         await service.GetChatResponseAsync("session-1", "buy ticket");
         var replay = await service.GetChatResponseAsync("session-1", "$login user@example.com");
 
-        Assert.Contains("buyTicket", replay);
+        Assert.Contains("testAccountAction", replay);
         Assert.Contains("""{"ticket":"ok"}""", replay);
     }
 
@@ -603,7 +603,7 @@ public class AgentChatServiceTests
             onRun: async message =>
             {
                 if (message == "buy ticket")
-                    await guard.CallAsync("buyTicket", BuyTicketArgs);
+                    await guard.CallAsync("testAccountAction", BuyTicketArgs);
             },
             fail: text => text.Contains("Vat het resultaat")
                 ? new HttpRequestException("openai down")
@@ -613,7 +613,7 @@ public class AgentChatServiceTests
         await service.GetChatResponseAsync("session-1", "buy ticket");
         var replay = await service.GetChatResponseAsync("session-1", "$login user@example.com");
 
-        Assert.Contains("buyTicket", replay);
+        Assert.Contains("testAccountAction", replay);
         Assert.Contains("mislukt", replay);
         Assert.DoesNotContain("al uitgevoerd", replay);
         Assert.Contains("HTTP 400", replay);
@@ -641,9 +641,9 @@ public class AgentChatServiceTests
         var agent = new FakeAgent(onRun: async message =>
         {
             if (message == "buy ticket")
-                await guard.CallAsync("buyTicket", BuyTicketArgs);
+                await guard.CallAsync("testAccountAction", BuyTicketArgs);
             if (message == "other")
-                await guard.CallAsync("buyTicket", otherArguments);
+                await guard.CallAsync("testAccountAction", otherArguments);
         });
         var service = Service(agent, backend, guard);
 
@@ -700,7 +700,7 @@ public class AgentChatServiceTests
     private static AccountGuard Guard(StubBackend backend)
     {
         var guard = new AccountGuard(new HttpClient(backend) { BaseAddress = new Uri("http://tickets") });
-        guard.RegisterAccountTool("buyTicket", arguments => new HttpRequestMessage(HttpMethod.Post, "api/tickets")
+        guard.RegisterAccountTool("testAccountAction", arguments => new HttpRequestMessage(HttpMethod.Post, "api/tickets")
         {
             Content = new StringContent(arguments.GetRawText(), System.Text.Encoding.UTF8, "application/json")
         });
@@ -711,7 +711,7 @@ public class AgentChatServiceTests
         new(onRun: async message =>
         {
             if (message == "buy ticket")
-                await guard.CallAsync("buyTicket", BuyTicketArgs);
+                await guard.CallAsync("testAccountAction", BuyTicketArgs);
         });
 
     private static HttpResponseMessage LoginOk() =>

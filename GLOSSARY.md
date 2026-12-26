@@ -62,3 +62,8 @@ _Avoid_: user, profile, login
 **Account-bound action**:
 An action that belongs to an **Account**, such as buying, viewing or changing tickets.
 _Avoid_: authenticated action, protected action
+
+## Tickets
+
+**Ticket**:
+An **Account**'s entitlement to travel from one **Station** to another on a specified date, without being tied to a particular **Journey**.

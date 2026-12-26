@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using TicketServiceBot.Core.Tools;
 
 namespace TicketServiceBot.Tests;
@@ -246,6 +247,56 @@ public class TimetableToolboxTests
         Assert.Contains("unreachable", body);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Purchase_AfterFailedWindowAndBroaderSearch_BlocksInEitherCompletionOrder(bool broadCompletesFirst)
+    {
+        var handler = new GatedJourneyHandler(holdNarrow: broadCompletesFirst);
+        var toolbox = Toolbox(handler);
+
+        var result = await toolbox.RunJourneyTurnAsync(async () =>
+        {
+            var narrow = toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-21", departAfter: "23:00");
+            var broad = toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-21", departAfter: "08:00");
+            if (!broadCompletesFirst)
+                handler.ReleaseNarrow();
+            var broadBody = await broad;
+            handler.ReleaseNarrow();
+            await narrow;
+            using var document = JsonDocument.Parse(broadBody);
+            return toolbox.RequestTicketPurchase(document.RootElement.GetProperty("searchId").GetString()!);
+        }, cardRequested: false, textOnly: false, purchaseAllowed: true, state: new TimetableSessionState());
+
+        Assert.Null(result.Purchase);
+        Assert.StartsWith("Geen reizen na die tijd.", result.Text);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Purchase_AfterBroaderSearchStartedFirst_BlocksWhenRequestedWindowFails(bool broadCompletesFirst)
+    {
+        var handler = new GatedJourneyHandler(holdNarrow: broadCompletesFirst, holdBroad: !broadCompletesFirst);
+        var toolbox = Toolbox(handler);
+
+        var result = await toolbox.RunJourneyTurnAsync(async () =>
+        {
+            var broad = toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-21", departAfter: "08:00");
+            var narrow = toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-21", departAfter: "23:00");
+            if (!broadCompletesFirst)
+                handler.ReleaseBroad();
+            var broadBody = await broad;
+            handler.ReleaseNarrow();
+            await narrow;
+            using var document = JsonDocument.Parse(broadBody);
+            return toolbox.RequestTicketPurchase(document.RootElement.GetProperty("searchId").GetString()!);
+        }, cardRequested: false, textOnly: false, purchaseAllowed: true, state: new TimetableSessionState());
+
+        Assert.Null(result.Purchase);
+        Assert.StartsWith("Geen reizen na die tijd.", result.Text);
+    }
+
     private static TimetableToolbox Toolbox(HttpMessageHandler handler, DateTimeOffset? now = null) => new(
         new HttpClient(handler) { BaseAddress = new Uri("http://timetable") },
         new FixedTimeProvider(now ?? DateTimeOffset.Parse("2026-12-14T08:00:00Z")));
@@ -265,6 +316,25 @@ public class TimetableToolboxTests
         {
             LastRequest = request.RequestUri;
             return Task.FromResult(respond(request));
+        }
+    }
+
+    private sealed class GatedJourneyHandler(bool holdNarrow, bool holdBroad = false) : HttpMessageHandler
+    {
+        private readonly TaskCompletionSource _narrowGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _broadGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void ReleaseNarrow() => _narrowGate.TrySetResult();
+        public void ReleaseBroad() => _broadGate.TrySetResult();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var narrow = Uri.UnescapeDataString(request.RequestUri!.Query).Contains("departAfter=23:00");
+            if (narrow && holdNarrow)
+                await _narrowGate.Task;
+            if (!narrow && holdBroad)
+                await _broadGate.Task;
+            return narrow ? Ok("""{"total":0,"journeys":[]}""") : Ok("""{"total":1,"journeys":[{}]}""");
         }
     }
 }

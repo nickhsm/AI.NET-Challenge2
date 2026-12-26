@@ -45,9 +45,7 @@ public sealed class AccountGuard(HttpClient http)
         }
 
         session.PendingAction = null;
-        return response.IsSuccessStatusCode
-            ? new ToolResult(true, body)
-            : new ToolResult(false, $"HTTP {(int)response.StatusCode}: {body}");
+        return new ToolResult(response.IsSuccessStatusCode, body, response.StatusCode);
     }
 
     private static void SavePending(ChatSession session, string toolName, JsonElement arguments)
@@ -70,7 +68,10 @@ public sealed class AccountGuard(HttpClient http)
         }
     }
 
-    public sealed record ToolResult(bool IsSuccess, string Body);
+    public sealed record ToolResult(bool IsSuccess, string Payload, HttpStatusCode? StatusCode = null)
+    {
+        public string Body => !IsSuccess && StatusCode is { } status ? $"HTTP {(int)status}: {Payload}" : Payload;
+    }
 
     private sealed record ProblemResponse(string? Title);
 

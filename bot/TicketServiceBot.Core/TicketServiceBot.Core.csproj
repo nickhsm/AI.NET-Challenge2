@@ -10,4 +10,8 @@
         <PackageReference Include="Microsoft.Agents.AI.OpenAI" Version="1.28.0"/>
     </ItemGroup>
 
+    <ItemGroup>
+        <InternalsVisibleTo Include="TicketServiceBot.Tests"/>
+    </ItemGroup>
+
 </Project>

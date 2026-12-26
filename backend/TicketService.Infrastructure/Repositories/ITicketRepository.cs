@@ -1,0 +1,18 @@
+using TicketService.Domain.Entities;
+
+namespace TicketService.Infrastructure.Repositories;
+
+public interface ITicketRepository
+{
+    Task<Ticket?> PurchaseAsync(
+        Guid accountId,
+        string from,
+        string to,
+        DateOnly date,
+        Guid operationId,
+        TimeSpan? departAfter,
+        TimeSpan? departBefore,
+        TimeSpan? arriveAfter,
+        TimeSpan? arriveBefore,
+        CancellationToken cancellationToken);
+}
