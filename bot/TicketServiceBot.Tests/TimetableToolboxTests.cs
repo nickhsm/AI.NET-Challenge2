@@ -52,8 +52,8 @@ public class TimetableToolboxTests
 
         Assert.Equal(tomorrow, result);
         Assert.Collection(queries,
-            today => Assert.EndsWith("&date=2026-12-14&limit=1&departAfter=09:00:00&departBefore=24:00", today),
-            nextDay => Assert.EndsWith("&date=2026-12-15&limit=1&departAfter=00:00&departBefore=24:00", nextDay));
+            today => Assert.EndsWith("&date=2026-12-14&limit=1&departAfter=09:00:00&departBefore=23:59:59", today),
+            nextDay => Assert.EndsWith("&date=2026-12-15&limit=1&departAfter=00:00&departBefore=23:59:59", nextDay));
     }
 
     [Fact]
@@ -84,7 +84,7 @@ public class TimetableToolboxTests
         var handler = new StubHandler(request =>
         {
             requests++;
-            Assert.EndsWith($"&date=2026-12-21&limit=1&departAfter={expectedTime}&departBefore=24:00",
+            Assert.EndsWith($"&date=2026-12-21&limit=1&departAfter={expectedTime}&departBefore=23:59:59",
                 Uri.UnescapeDataString(request.RequestUri!.Query));
             return Ok(departure);
         });
@@ -113,9 +113,9 @@ public class TimetableToolboxTests
         await toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-15", departAfter: "08:00");
 
         Assert.Collection(queries,
-            earliest => Assert.EndsWith("&date=2026-12-14&limit=10&departAfter=13:04:59&departBefore=24:00", earliest),
-            today => Assert.EndsWith("&date=2026-12-14&limit=10&departAfter=23:00&departBefore=24:00", today),
-            defaulted => Assert.EndsWith("&date=2026-12-14&limit=10&departAfter=23:00&departBefore=24:00", defaulted),
+            earliest => Assert.EndsWith("&date=2026-12-14&limit=10&departAfter=13:04:59&departBefore=23:59:59", earliest),
+            today => Assert.EndsWith("&date=2026-12-14&limit=10&departAfter=23:00&departBefore=23:59:59", today),
+            defaulted => Assert.EndsWith("&date=2026-12-14&limit=10&departAfter=23:00&departBefore=23:59:59", defaulted),
             future => Assert.EndsWith("&date=2026-12-15&limit=10&departAfter=08:00", future));
     }
 
@@ -190,8 +190,8 @@ public class TimetableToolboxTests
         Assert.Contains("outside-coverage", result);
         Assert.Contains(departure, result);
         Assert.Collection(queries,
-            today => Assert.EndsWith("&date=2026-12-14&limit=1&departAfter=09:00:00&departBefore=24:00", today),
-            nextDay => Assert.EndsWith("&date=2026-12-15&limit=1&departAfter=00:00&departBefore=24:00", nextDay));
+            today => Assert.EndsWith("&date=2026-12-14&limit=1&departAfter=09:00:00&departBefore=23:59:59", today),
+            nextDay => Assert.EndsWith("&date=2026-12-15&limit=1&departAfter=00:00&departBefore=23:59:59", nextDay));
     }
 
     [Fact]

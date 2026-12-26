@@ -401,6 +401,23 @@ public class ChatCardContractTests
         Assert.True(Guid.TryParse(purchase.RootElement.GetProperty("operationId").GetString(), out _));
     }
 
+    [Fact]
+    public async Task Purchase_WithExactDepartureTime_SendsBothBoundsAndBuys()
+    {
+        using var model = new ScriptedModel(exactDeparture: true);
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases, exactQuery: true);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        var reply = await PostAsync(client, "Koop een dagticket van Lommel naar Oostende op 21 december 2026 om 08:00 te vertrekken.");
+
+        Assert.Equal("Dagticket ticket-1 gekocht: Lommel → Oostende op 21/12/2026.", reply);
+        using var purchase = JsonDocument.Parse(Assert.Single(purchases));
+        Assert.Equal("08:00", purchase.RootElement.GetProperty("departAfter").GetString());
+        Assert.Equal("08:00", purchase.RootElement.GetProperty("departBefore").GetString());
+    }
+
     [Theory]
     [InlineData(true, "Koop een dagticket van Lommel naar Antwerpen op 21 december 2026.", "Oostende", "2026-12-21")]
     [InlineData(false, "Koop een dagticket van Lommel naar Antwerpen op 21 december 2026.", "Oostende", "2026-12-21")]
@@ -637,7 +654,8 @@ public class ChatCardContractTests
     private static async Task<WebApplication> StartAsync(ScriptedModel model, string journeys,
         List<string>? purchases = null, bool noLateDepartures = false,
         (HttpStatusCode Status, string Body)? purchaseResponse = null, bool filteredOnly = false,
-        bool emptyAfter23 = false, string? emptyQuery = null, string? refreshedJourneys = null)
+        bool emptyAfter23 = false, string? emptyQuery = null, string? refreshedJourneys = null,
+        bool exactQuery = false)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -645,7 +663,7 @@ public class ChatCardContractTests
         builder.Services.AddTicketServiceChatbot();
         builder.Services.AddSingleton<IChatClient>(model);
         builder.Services.AddSingleton(new HttpClient(new TimetableBackend(journeys, purchases, noLateDepartures,
-            purchaseResponse, filteredOnly, emptyAfter23, emptyQuery, refreshedJourneys))
+            purchaseResponse, filteredOnly, emptyAfter23, emptyQuery, refreshedJourneys, exactQuery))
         {
             BaseAddress = new Uri("http://timetable")
         });
@@ -665,7 +683,7 @@ public class ChatCardContractTests
 
     private sealed class TimetableBackend(string journeys, List<string>? purchases, bool noLateDepartures,
         (HttpStatusCode Status, string Body)? purchaseResponse, bool filteredOnly, bool emptyAfter23,
-        string? emptyQuery, string? refreshedJourneys = null) : HttpMessageHandler
+        string? emptyQuery, string? refreshedJourneys = null, bool exactQuery = false) : HttpMessageHandler
     {
         private int _requests;
 
@@ -681,6 +699,8 @@ public class ChatCardContractTests
                     var filtered = query.Contains("departAfter");
                     if (filteredOnly)
                         Assert.Contains("departAfter=08:00", query);
+                    if (exactQuery)
+                        Assert.Contains("departAfter=08:00&departBefore=08:00", query);
                     var empty = filtered && noLateDepartures || emptyAfter23 && query.Contains("departAfter=23:00") ||
                         emptyQuery is not null && query.Contains(emptyQuery);
                     var useRefreshed = _requests++ > 0 && refreshedJourneys is not null;
@@ -709,7 +729,7 @@ public class ChatCardContractTests
         bool invalidShowAfterValid = false, bool unrelatedEmptySearch = false,
         (string Name, string Value)? firstSearchFilter = null,
         (string Name, string Value)? retrySearchFilter = null,
-        bool buyFromFirstSearchAfterRetry = false, bool refreshSelection = false,
+        bool buyFromFirstSearchAfterRetry = false, bool refreshSelection = false, bool exactDeparture = false,
         string searchTo = "Oostende", string searchDate = "2026-12-21") : IChatClient
     {
         private string? _searchId;
@@ -850,6 +870,8 @@ public class ChatCardContractTests
             };
             if (filtered)
                 arguments["departAfter"] = "08:00";
+            if (exactDeparture)
+                arguments["departBefore"] = "08:00";
             if (departAfter is not null)
                 arguments["departAfter"] = departAfter;
             if (filter is { } extra)

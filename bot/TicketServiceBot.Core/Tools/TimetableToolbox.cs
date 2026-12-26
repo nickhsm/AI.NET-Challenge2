@@ -134,14 +134,14 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             date = Day(today);
         }
 
-        // A service date keeps after-midnight trips, so a search for today stops before 24:00.
+        // A service date keeps after-midnight trips, so a search for today stops at 23:59:59.
         if (!IsAfterMidnight(departAfter) &&
             !IsAfterMidnight(arriveAfter) &&
             !IsAfterMidnight(arriveBefore) &&
             string.IsNullOrWhiteSpace(departBefore) &&
             DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) &&
             day == today)
-            departBefore = "24:00";
+            departBefore = "23:59:59";
 
         return await FetchJourneys(from, to, searchKey, date, departAfter, departBefore, arriveAfter, arriveBefore,
             limit, cancellationToken);
@@ -210,12 +210,12 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     private async Task<string> FindNextJourney(string from, string to, string searchKey, DateOnly today, string now, CancellationToken cancellationToken)
     {
         // GTFS can put tomorrow's departures on today's service date; compare one calendar day at a time.
-        var result = await FetchJourneys(from, to, searchKey, Day(today), departAfter: now, departBefore: "24:00",
+        var result = await FetchJourneys(from, to, searchKey, Day(today), departAfter: now, departBefore: "23:59:59",
             limit: 1, cancellationToken: cancellationToken);
         var todayEmpty = HasNoDepartures(result);
         if (!todayEmpty && !CoverageStartsOn(result, today.AddDays(1))) return result;
 
-        var tomorrow = await FetchJourneys(from, to, searchKey, Day(today.AddDays(1)), departAfter: "00:00", departBefore: "24:00",
+        var tomorrow = await FetchJourneys(from, to, searchKey, Day(today.AddDays(1)), departAfter: "00:00", departBefore: "23:59:59",
             limit: 1, cancellationToken: cancellationToken);
         return todayEmpty ? tomorrow : $"{result}\n{tomorrow}";
     }

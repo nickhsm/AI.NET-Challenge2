@@ -158,6 +158,40 @@ public class TicketsApiTests(TestDatabase database) : IClassFixture<TestDatabase
     }
 
     [Fact]
+    public async Task Purchase_AcceptsAnExactDepartureTimeAgainstTheRealTimetable()
+    {
+        await database.ResetAsync();
+        var db = database.Context;
+        TimetableRepositoryTests.SeedNetwork(db);
+        TimetableRepositoryTests.AddTrip(db, 100, "100", ("Lommel", "07:59:59"), ("Antwerpen-Centraal", "09:00:00"));
+        TimetableRepositoryTests.AddTrip(db, 110, "110", ("Lommel", "08:00:00"), ("Antwerpen-Centraal", "09:00:00"));
+        TimetableRepositoryTests.AddTrip(db, 120, "120", ("Lommel", "08:00:01"), ("Antwerpen-Centraal", "09:00:00"));
+        await db.SaveChangesAsync();
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        var buyer = await LoginAsync(client, "buyer@example.com");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", buyer.ToString());
+
+        using var journeys = await client.GetAsync(
+            $"/api/journeys?from=Lommel&to=Antwerpen-Centraal&date={TravelDate:yyyy-MM-dd}&departAfter=08:00&departBefore=08:00");
+        Assert.Equal(HttpStatusCode.OK, journeys.StatusCode);
+        var result = await journeys.Content.ReadFromJsonAsync<JsonElement>();
+        var journey = Assert.Single(result.GetProperty("journeys").EnumerateArray());
+        Assert.Equal("110", journey.GetProperty("legs")[0].GetProperty("trainNumber").GetString());
+
+        using var purchase = await client.PostAsJsonAsync("/api/tickets", new
+        {
+            from = "Lommel",
+            to = "Antwerpen-Centraal",
+            date = TravelDate,
+            departAfter = "08:00",
+            departBefore = "08:00",
+            operationId = Guid.NewGuid()
+        });
+        Assert.Equal(HttpStatusCode.Created, purchase.StatusCode);
+    }
+
+    [Fact]
     public async Task Purchase_AcceptsTheRequestedDepartureWindowAndRejectsMalformedTimes()
     {
         await SeedAsync();
