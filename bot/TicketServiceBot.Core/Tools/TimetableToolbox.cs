@@ -17,37 +17,52 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     };
     private readonly AsyncLocal<JourneyTurn?> _turn = new();
 
-    internal async Task<(string Text, JourneyDetails[]? CardJourneys)> RunJourneyTurnAsync(
-        bool cardRequested, bool textOnly, Func<Task<string>> run)
+    internal async Task<(string Text, JourneyDetails[]? CardJourneys, bool ShowDepartures, bool TextOnly)> RunJourneyTurnAsync(
+        bool plainTextRequested, TimetableSessionState state, Func<Task<string>> run)
     {
         var previous = _turn.Value;
-        var turn = new JourneyTurn { TextOnly = textOnly };
+        var turn = new JourneyTurn { TextOnly = plainTextRequested, State = state };
         _turn.Value = turn;
         try
         {
             var text = await run();
-
+            var textOnly = turn.TextOnly || turn.PlainTextRequested;
             if (turn.SelectionAttempted)
-                return (text, turn.Selected is { } selected ? [selected] : null);
-
-            if (textOnly)
-                return (text, null);
-
-            // shortcut: skip automatic cards for ambiguous multi-search turns; use showJourney to select explicitly.
-            if ((cardRequested || turn.AsCard) && turn.SearchCount == 1 &&
-                turn.Searches.Values.SingleOrDefault() is { } results)
             {
-                var journeys = new JourneyDetails[results.Count];
-                for (var index = 0; index < results.Count; index++)
+                if (turn.Selected is { } selected)
                 {
-                    if (ReadJourney(results[index]) is not { } journey)
-                        return (text, null);
-                    journeys[index] = journey;
+                    Clear(state);
+                    return (text, [selected], false, textOnly);
                 }
-                return (text, journeys);
+
+                if (turn.UpdatedDepartures is { } updated)
+                {
+                    Remember(state, turn.UpdatedSearchKey!, updated);
+                    return (text, updated, true, textOnly);
+                }
+
+                return (text, null, false, textOnly);
             }
 
-            return (text, null);
+            if (textOnly)
+                return (text, null, false, true);
+
+            // shortcut: skip automatic cards for ambiguous multi-search turns; use showJourney to select explicitly.
+            if (turn.Searches.Count == 1 &&
+                turn.Searches.Values.Single() is { } search)
+            {
+                if (ReadJourneys(search.Journeys) is not { } journeys)
+                    return (text, null, false, false);
+
+                if (journeys.Length > 1)
+                    Remember(state, search.Key, journeys);
+                else
+                    Clear(state);
+
+                return (text, journeys, false, false);
+            }
+
+            return (text, null, false, textOnly);
         }
         finally
         {
@@ -80,16 +95,12 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         string? arriveAfter = null,
         string? arriveBefore = null,
         int limit = 10,
-        bool asCard = false,
+        bool? asCard = null,
         CancellationToken cancellationToken = default)
     {
         var turn = _turn.Value;
-        if (turn is not null)
-        {
-            Interlocked.Increment(ref turn.SearchCount);
-            if (asCard)
-                turn.AsCard = true;
-        }
+        if (turn is not null && asCard == false)
+            turn.PlainTextRequested = true;
 
         var now = TimeZoneInfo.ConvertTime(time.GetUtcNow(), Belgium);
         var today = DateOnly.FromDateTime(now.DateTime);
@@ -102,14 +113,14 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             date = Day(today);
         }
 
-        // A service date keeps after-midnight trips, so a search for today stops before 24:00.
+        // A service date keeps after-midnight trips, so a search for today stops at 23:59:59.
         if (!IsAfterMidnight(departAfter) &&
             !IsAfterMidnight(arriveAfter) &&
             !IsAfterMidnight(arriveBefore) &&
             string.IsNullOrWhiteSpace(departBefore) &&
             DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) &&
             day == today)
-            departBefore = "24:00";
+            departBefore = "23:59:59";
 
         return await FetchJourneys(from, to, date, departAfter, departBefore, arriveAfter, arriveBefore,
             limit, cancellationToken);
@@ -126,6 +137,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         int limit = 10,
         CancellationToken cancellationToken = default)
     {
+        var searchKey = SearchKey(from, to, date, departAfter, departBefore, arriveAfter, arriveBefore);
         var query = $"api/journeys?from={Uri.EscapeDataString(from)}&to={Uri.EscapeDataString(to)}&date={Uri.EscapeDataString(date)}&limit={limit}";
         if (!string.IsNullOrWhiteSpace(departAfter)) query += $"&departAfter={Uri.EscapeDataString(departAfter)}";
         if (!string.IsNullOrWhiteSpace(departBefore)) query += $"&departBefore={Uri.EscapeDataString(departBefore)}";
@@ -146,14 +158,19 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 var summaries = (JsonArray)journeys.DeepClone();
                 foreach (var journey in summaries.OfType<JsonObject>())
                 {
+                    journey.Remove("departurePhoto");
+                    journey.Remove("arrivalPhoto");
                     if (journey["legs"] is JsonArray legs)
                         foreach (var leg in legs.OfType<JsonObject>())
+                        {
                             leg.Remove("stationNames");
+                            leg.Remove("intermediateArrivalTimes");
+                        }
                 }
                 result["journeys"] = summaries;
                 result["searchId"] = searchId;
                 var summary = result.ToJsonString();
-                turn.Searches[searchId] = journeys;
+                turn.Searches[searchId] = new JourneySearch(searchKey, journeys);
                 return summary;
             }
         }
@@ -168,12 +185,12 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     private async Task<string> FindNextJourney(string from, string to, DateOnly today, string now, CancellationToken cancellationToken)
     {
         // GTFS can put tomorrow's departures on today's service date; compare one calendar day at a time.
-        var result = await FetchJourneys(from, to, Day(today), departAfter: now, departBefore: "24:00",
+        var result = await FetchJourneys(from, to, Day(today), departAfter: now, departBefore: "23:59:59",
             limit: 1, cancellationToken: cancellationToken);
         var todayEmpty = HasNoDepartures(result);
         if (!todayEmpty && !CoverageStartsOn(result, today.AddDays(1))) return result;
 
-        var tomorrow = await FetchJourneys(from, to, Day(today.AddDays(1)), departAfter: "00:00", departBefore: "24:00",
+        var tomorrow = await FetchJourneys(from, to, Day(today.AddDays(1)), departAfter: "00:00", departBefore: "23:59:59",
             limit: 1, cancellationToken: cancellationToken);
         return todayEmpty ? tomorrow : $"{result}\n{tomorrow}";
     }
@@ -184,16 +201,37 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             return "A journey can only be shown during a chat turn.";
 
         turn.SelectionAttempted = true;
-        if (string.IsNullOrEmpty(searchId) || !turn.Searches.TryGetValue(searchId, out var journeys) ||
-            number < 1 || number > journeys.Count)
+        if (string.IsNullOrEmpty(searchId) || !turn.Searches.TryGetValue(searchId, out var search) || number < 1)
             return "Choose a valid journey number from a findJourneys result in this turn.";
 
-        var selected = ReadJourney(journeys[number - 1]);
+        JourneyDetails? selected;
+        if (turn.State is { Journeys: { } shown } && turn.State.SearchKey == search.Key)
+        {
+            if (number > shown.Length)
+                return "Choose a valid journey number from a findJourneys result in this turn.";
+
+            selected = FindMatchingJourney(search.Journeys, shown[number - 1]);
+            if (selected is null)
+            {
+                if (ReadJourneys(search.Journeys) is not { } updated)
+                    return "This journey has no valid station details. Explain that the route cannot be displayed.";
+                turn.UpdatedDepartures = updated;
+                turn.UpdatedSearchKey = search.Key;
+                return "That journey is no longer available. The bot will show the updated departures; ask the traveller to choose again.";
+            }
+        }
+        else
+        {
+            if (number > search.Journeys.Count)
+                return "Choose a valid journey number from a findJourneys result in this turn.";
+            selected = ReadJourney(search.Journeys[number - 1]);
+        }
+
         if (selected is null)
             return "This journey has no valid station details. Explain that the route cannot be displayed.";
 
         turn.Selected = selected;
-        return turn.TextOnly
+        return turn.TextOnly || turn.PlainTextRequested
             ? "The bot will show the selected journey as plain text."
             : "The bot will show the selected journey as a card.";
     }
@@ -264,14 +302,108 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         return null;
     }
 
+    private static JourneyDetails[]? ReadJourneys(JsonArray journeys)
+    {
+        var result = new JourneyDetails[journeys.Count];
+        for (var index = 0; index < journeys.Count; index++)
+        {
+            if (ReadJourney(journeys[index]) is not { } journey)
+                return null;
+            result[index] = journey;
+        }
+
+        return result;
+    }
+
+    private static JourneyDetails? FindMatchingJourney(JsonArray journeys, JourneyDetails original)
+    {
+        foreach (var node in journeys)
+        {
+            if (ReadJourney(node) is { } candidate && SameJourney(candidate, original))
+                return candidate;
+        }
+
+        return null;
+    }
+
+    private static bool SameJourney(JourneyDetails left, JourneyDetails right)
+    {
+        if (left.Legs.Length != right.Legs.Length)
+            return false;
+
+        for (var index = 0; index < left.Legs.Length; index++)
+        {
+            var first = left.Legs[index];
+            var second = right.Legs[index];
+            if (first.From != second.From || first.To != second.To ||
+                first.TrainNumber != second.TrainNumber || first.IsBus != second.IsBus)
+                return false;
+        }
+
+        return true;
+    }
+
+    private static string SearchKey(
+        string from,
+        string to,
+        string? date,
+        string? departAfter,
+        string? departBefore,
+        string? arriveAfter,
+        string? arriveBefore) =>
+        string.Join('\u001f', from, to, DateKey(date), TimeKey(departAfter), TimeKey(departBefore),
+            TimeKey(arriveAfter), TimeKey(arriveBefore));
+
+    private static string DateKey(string? date) =>
+        DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
+            ? Day(day)
+            : date ?? "";
+
+    // Mirrors TimetableController.TryParseTime so equivalent bounds share a key while different bounds stay distinct.
+    private static string TimeKey(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return "";
+
+        var parts = value.Split(':');
+        if (parts.Length is 2 or 3 &&
+            int.TryParse(parts[0], out var hours) &&
+            int.TryParse(parts[1], out var minutes) &&
+            hours is >= 0 and <= 46 &&
+            minutes is >= 0 and <= 59)
+        {
+            var seconds = 0;
+            if (parts.Length == 2 || (int.TryParse(parts[2], out seconds) && seconds is >= 0 and <= 59))
+                return new TimeSpan(hours, minutes, seconds).ToString();
+        }
+
+        return value.Trim();
+    }
+
+    private static void Remember(TimetableSessionState state, string searchKey, JourneyDetails[] journeys)
+    {
+        state.SearchKey = searchKey;
+        state.Journeys = journeys;
+    }
+
+    private static void Clear(TimetableSessionState state)
+    {
+        state.SearchKey = null;
+        state.Journeys = null;
+    }
+
+    private sealed record JourneySearch(string Key, JsonArray Journeys);
+
     private sealed class JourneyTurn
     {
-        public ConcurrentDictionary<string, JsonArray> Searches { get; } = new();
+        public ConcurrentDictionary<string, JourneySearch> Searches { get; } = new();
+        public TimetableSessionState? State { get; init; }
         public JourneyDetails? Selected { get; set; }
+        public JourneyDetails[]? UpdatedDepartures { get; set; }
+        public string? UpdatedSearchKey { get; set; }
         public bool SelectionAttempted { get; set; }
-        public bool AsCard { get; set; }
+        public bool PlainTextRequested { get; set; }
         public bool TextOnly { get; init; }
-        public int SearchCount;
     }
 
     private static string Day(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -289,4 +421,10 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             return "The timetable service is unreachable. Tell the user to try again later.";
         }
     }
+}
+
+internal sealed class TimetableSessionState
+{
+    public string? SearchKey { get; set; }
+    public JourneyDetails[]? Journeys { get; set; }
 }
