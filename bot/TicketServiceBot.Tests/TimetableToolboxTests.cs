@@ -7,17 +7,18 @@ namespace TicketServiceBot.Tests;
 public class TimetableToolboxTests
 {
     [Theory]
-    [InlineData("2026-12-14T08:00:00Z", "2026-12-14", "2026-12-21")] // Monday counts into next week
-    [InlineData("2026-12-16T08:00:00Z", "2026-12-16", "2026-12-21")]
-    [InlineData("2026-12-20T08:00:00Z", "2026-12-20", "2026-12-21")]
-    [InlineData("2026-12-14T23:30:00Z", "2026-12-15", "2026-12-21")] // Brussels is an hour ahead of UTC
-    public void CurrentDate_ReturnsTodayAndTheNextMonday(string utc, string today, string nextMonday)
+    [InlineData("2026-12-14T08:00:00Z", "2026-12-14", "09:00:00", "2026-12-21")] // Monday counts into next week
+    [InlineData("2026-12-16T08:00:59Z", "2026-12-16", "09:00:59", "2026-12-21")]
+    [InlineData("2026-12-20T08:00:00Z", "2026-12-20", "09:00:00", "2026-12-21")]
+    [InlineData("2026-12-14T23:30:00Z", "2026-12-15", "00:30:00", "2026-12-21")] // Brussels is an hour ahead of UTC
+    public void CurrentDateTime_ReturnsTodayTheTimeAndTheNextMonday(string utc, string today, string time, string nextMonday)
     {
         var toolbox = Toolbox(new StubHandler(_ => Ok("{}")), DateTimeOffset.Parse(utc));
 
-        var answer = toolbox.CurrentDate();
+        var answer = toolbox.CurrentDateTime();
 
         Assert.StartsWith(today, answer);
+        Assert.Contains($"het is nu {time}.", answer);
         Assert.Contains($"Volgende maandag: {nextMonday}", answer);
     }
 
@@ -34,6 +35,182 @@ public class TimetableToolboxTests
         Assert.Equal(
             "/api/journeys?from=Lommel&to=Antwerpen-Centraal&date=2026-12-21&limit=500&departAfter=14:00&departBefore=18:00&arriveAfter=15:00&arriveBefore=20:00",
             Uri.UnescapeDataString(handler.LastRequest!.PathAndQuery));
+    }
+
+    [Fact]
+    public async Task FindJourneys_WithoutDateOrTimeChecksTomorrowWhenTodayHasNoDepartures()
+    {
+        var queries = new List<string>();
+        const string tomorrow = """{"total":1,"journeys":[{"date":"2026-12-15"}]}""";
+        var handler = new StubHandler(request =>
+        {
+            queries.Add(Uri.UnescapeDataString(request.RequestUri!.Query));
+            return Ok(queries.Count == 1 ? """{"total":0,"journeys":[]}""" : tomorrow);
+        });
+
+        var result = await Toolbox(handler).FindJourneys("Lommel", "Antwerpen-Centraal");
+
+        Assert.Equal(tomorrow, result);
+        Assert.Collection(queries,
+            today => Assert.EndsWith("&date=2026-12-14&limit=1&departAfter=09:00:00&departBefore=24:00", today),
+            nextDay => Assert.EndsWith("&date=2026-12-15&limit=1&departAfter=00:00&departBefore=24:00", nextDay));
+    }
+
+    [Fact]
+    public async Task FindJourneys_WithoutDateOrTimeReturnsTomorrowsEarlierConnectingJourney()
+    {
+        const string connecting = """{"total":1,"journeys":[{"date":"2026-12-15","legs":[{"departure":"2026-12-15T00:30:00"}]}]}""";
+        // Like the repository: without departAfter it stops at the first direct journey at 06:00.
+        const string direct = """{"total":1,"journeys":[{"date":"2026-12-15","legs":[{"departure":"2026-12-15T06:00:00"}]}]}""";
+        var handler = new StubHandler(request =>
+        {
+            var query = Uri.UnescapeDataString(request.RequestUri!.Query);
+            if (query.Contains("date=2026-12-14")) return Ok("""{"total":0,"journeys":[]}""");
+            return Ok(query.Contains("departAfter=00:00") ? connecting : direct);
+        });
+
+        var result = await Toolbox(handler).FindJourneys("Lommel", "Antwerpen-Centraal");
+
+        Assert.Equal(connecting, result);
+    }
+
+    [Theory]
+    [InlineData("2026-12-20T23:30:00Z", "00:30:00")]
+    [InlineData("2026-12-21T17:02:59+08:00", "10:02:59")]
+    public async Task FindJourneys_WithoutDateOrTimeReturnsTodaysDepartureWithoutCheckingTomorrow(string now, string expectedTime)
+    {
+        var requests = 0;
+        const string departure = """{"total":8,"journeys":[{"date":"2026-12-21"}]}""";
+        var handler = new StubHandler(request =>
+        {
+            requests++;
+            Assert.EndsWith($"&date=2026-12-21&limit=1&departAfter={expectedTime}&departBefore=24:00",
+                Uri.UnescapeDataString(request.RequestUri!.Query));
+            return Ok(departure);
+        });
+
+        var result = await Toolbox(handler, DateTimeOffset.Parse(now).ToUniversalTime())
+            .FindJourneys("Lommel", "Antwerpen-Centraal");
+
+        Assert.Equal(departure, result);
+        Assert.Equal(1, requests);
+    }
+
+    [Fact]
+    public async Task FindJourneys_KeepsATodaysOnlySearchWithinToday()
+    {
+        var queries = new List<string>();
+        var handler = new StubHandler(request =>
+        {
+            queries.Add(Uri.UnescapeDataString(request.RequestUri!.Query));
+            return Ok("""{"total":0,"journeys":[]}""");
+        });
+        var toolbox = Toolbox(handler);
+
+        await toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-14", departAfter: "13:04:59");
+        await toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-14", departAfter: "23:00");
+        await toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", departAfter: "23:00");
+        await toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-15", departAfter: "08:00");
+
+        Assert.Collection(queries,
+            earliest => Assert.EndsWith("&date=2026-12-14&limit=10&departAfter=13:04:59&departBefore=24:00", earliest),
+            today => Assert.EndsWith("&date=2026-12-14&limit=10&departAfter=23:00&departBefore=24:00", today),
+            defaulted => Assert.EndsWith("&date=2026-12-14&limit=10&departAfter=23:00&departBefore=24:00", defaulted),
+            future => Assert.EndsWith("&date=2026-12-15&limit=10&departAfter=08:00", future));
+    }
+
+    [Fact]
+    public async Task FindJourneys_KeepsAnExplicitAfterMidnightSearchOpen()
+    {
+        var handler = new StubHandler(_ => Ok("""{"total":0,"journeys":[]}"""));
+
+        await Toolbox(handler).FindJourneys(
+            "Lommel", "Antwerpen-Centraal", "2026-12-14", departAfter: "24:30");
+
+        Assert.EndsWith("&date=2026-12-14&limit=10&departAfter=24:30",
+            Uri.UnescapeDataString(handler.LastRequest!.PathAndQuery));
+    }
+
+    [Fact]
+    public async Task FindJourneys_KeepsExplicitAfterMidnightArrivalSearchesOpen()
+    {
+        var queries = new List<string>();
+        var handler = new StubHandler(request =>
+        {
+            queries.Add(Uri.UnescapeDataString(request.RequestUri!.Query));
+            return Ok("""{"total":0,"journeys":[]}""");
+        });
+        var toolbox = Toolbox(handler);
+
+        await toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-14", arriveAfter: "24:30");
+        await toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-14", arriveBefore: "24:45");
+
+        Assert.Collection(queries,
+            after => Assert.EndsWith("&date=2026-12-14&limit=10&arriveAfter=24:30", after),
+            before => Assert.EndsWith("&date=2026-12-14&limit=10&arriveBefore=24:45", before));
+    }
+
+    [Fact]
+    public async Task FindJourneys_WithoutDateOrTimeDoesNotRetryAnUnknownTimetable()
+    {
+        var requests = 0;
+        var handler = new StubHandler(_ =>
+        {
+            requests++;
+            return new HttpResponseMessage(HttpStatusCode.UnprocessableEntity)
+            {
+                Content = new StringContent("""{"title":"outside-coverage"}""")
+            };
+        });
+
+        var result = await Toolbox(handler).FindJourneys("Lommel", "Antwerpen-Centraal");
+
+        Assert.Contains("outside-coverage", result);
+        Assert.Equal(1, requests);
+    }
+
+    [Fact]
+    public async Task FindJourneys_WithoutDateOrTimeChecksTomorrowWhenCoverageStartsTomorrow()
+    {
+        var queries = new List<string>();
+        const string departure = """{"total":1,"journeys":[{"date":"2026-12-15"}]}""";
+        var handler = new StubHandler(request =>
+        {
+            queries.Add(Uri.UnescapeDataString(request.RequestUri!.Query));
+            return queries.Count == 1
+                ? new HttpResponseMessage(HttpStatusCode.UnprocessableEntity)
+                {
+                    Content = new StringContent("""{"title":"outside-coverage","firstDate":"2026-12-15","lastDate":"2026-12-31"}""")
+                }
+                : Ok(departure);
+        });
+
+        var result = await Toolbox(handler).FindJourneys("Lommel", "Antwerpen-Centraal");
+
+        Assert.Contains("outside-coverage", result);
+        Assert.Contains(departure, result);
+        Assert.Collection(queries,
+            today => Assert.EndsWith("&date=2026-12-14&limit=1&departAfter=09:00:00&departBefore=24:00", today),
+            nextDay => Assert.EndsWith("&date=2026-12-15&limit=1&departAfter=00:00&departBefore=24:00", nextDay));
+    }
+
+    [Fact]
+    public async Task FindJourneys_WithoutDateOrTimeDoesNotRetryAGenericHttpFailure()
+    {
+        var requests = 0;
+        var handler = new StubHandler(_ =>
+        {
+            requests++;
+            return new HttpResponseMessage(HttpStatusCode.InternalServerError)
+            {
+                Content = new StringContent("""{"title":"boom"}""")
+            };
+        });
+
+        var result = await Toolbox(handler).FindJourneys("Lommel", "Antwerpen-Centraal");
+
+        Assert.Contains("HTTP 500", result);
+        Assert.Equal(1, requests);
     }
 
     [Fact]

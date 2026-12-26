@@ -69,14 +69,18 @@ public class TimetableController(ITimetableRepository timetable) : ControllerBas
         if (string.IsNullOrWhiteSpace(value)) return true;
 
         var parts = value.Split(':');
-        if (parts.Length != 2 ||
+        if (parts.Length is not (2 or 3) ||
             !int.TryParse(parts[0], out var hours) ||
             !int.TryParse(parts[1], out var minutes) ||
             hours is < 0 or > 46 ||
             minutes is < 0 or > 59)
             return false;
 
-        time = TimeSpan.FromHours(hours) + TimeSpan.FromMinutes(minutes);
+        var seconds = 0;
+        if (parts.Length == 3 && (!int.TryParse(parts[2], out seconds) || seconds is < 0 or > 59))
+            return false;
+
+        time = new TimeSpan(hours, minutes, seconds);
         return true;
     }
 
