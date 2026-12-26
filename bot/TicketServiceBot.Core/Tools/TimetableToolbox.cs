@@ -106,14 +106,13 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 turn.AsCard = true;
         }
 
-        var searchKey = SearchKey(from, to, date, departAfter, departBefore, arriveAfter, arriveBefore);
         var now = TimeZoneInfo.ConvertTime(time.GetUtcNow(), Belgium);
         var today = DateOnly.FromDateTime(now.DateTime);
         if (string.IsNullOrWhiteSpace(date))
         {
             if (string.IsNullOrWhiteSpace(departAfter) && string.IsNullOrWhiteSpace(departBefore) &&
                 string.IsNullOrWhiteSpace(arriveAfter) && string.IsNullOrWhiteSpace(arriveBefore))
-                return await FindNextJourney(from, to, searchKey, today, now.ToString("HH:mm:ss", CultureInfo.InvariantCulture), cancellationToken);
+                return await FindNextJourney(from, to, today, now.ToString("HH:mm:ss", CultureInfo.InvariantCulture), cancellationToken);
 
             date = Day(today);
         }
@@ -127,14 +126,13 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             day == today)
             departBefore = "24:00";
 
-        return await FetchJourneys(from, to, searchKey, date, departAfter, departBefore, arriveAfter, arriveBefore,
+        return await FetchJourneys(from, to, date, departAfter, departBefore, arriveAfter, arriveBefore,
             limit, cancellationToken);
     }
 
     private async Task<string> FetchJourneys(
         string from,
         string to,
-        string searchKey,
         string date,
         string? departAfter = null,
         string? departBefore = null,
@@ -143,6 +141,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         int limit = 10,
         CancellationToken cancellationToken = default)
     {
+        var searchKey = SearchKey(from, to, date, departAfter, departBefore, arriveAfter, arriveBefore);
         var query = $"api/journeys?from={Uri.EscapeDataString(from)}&to={Uri.EscapeDataString(to)}&date={Uri.EscapeDataString(date)}&limit={limit}";
         if (!string.IsNullOrWhiteSpace(departAfter)) query += $"&departAfter={Uri.EscapeDataString(departAfter)}";
         if (!string.IsNullOrWhiteSpace(departBefore)) query += $"&departBefore={Uri.EscapeDataString(departBefore)}";
@@ -182,15 +181,15 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         return body;
     }
 
-    private async Task<string> FindNextJourney(string from, string to, string searchKey, DateOnly today, string now, CancellationToken cancellationToken)
+    private async Task<string> FindNextJourney(string from, string to, DateOnly today, string now, CancellationToken cancellationToken)
     {
         // GTFS can put tomorrow's departures on today's service date; compare one calendar day at a time.
-        var result = await FetchJourneys(from, to, searchKey, Day(today), departAfter: now, departBefore: "24:00",
+        var result = await FetchJourneys(from, to, Day(today), departAfter: now, departBefore: "24:00",
             limit: 1, cancellationToken: cancellationToken);
         var todayEmpty = HasNoDepartures(result);
         if (!todayEmpty && !CoverageStartsOn(result, today.AddDays(1))) return result;
 
-        var tomorrow = await FetchJourneys(from, to, searchKey, Day(today.AddDays(1)), departAfter: "00:00", departBefore: "24:00",
+        var tomorrow = await FetchJourneys(from, to, Day(today.AddDays(1)), departAfter: "00:00", departBefore: "24:00",
             limit: 1, cancellationToken: cancellationToken);
         return todayEmpty ? tomorrow : $"{result}\n{tomorrow}";
     }

@@ -195,14 +195,16 @@ public class ChatCardContractTests
     }
 
     [Theory]
-    [InlineData(null, null, null)]
-    [InlineData(5, null, null)]
-    [InlineData(null, "08:00", "08:00:00")]
+    [InlineData(null, null, null, false)]
+    [InlineData(5, null, null, false)]
+    [InlineData(null, "08:00", "08:00:00", false)]
+    [InlineData(null, "08:00", "08:00", true)]
     public async Task RefreshingShownDepartures_KeepsNumbersTiedToTheShownCard(
-        int? refreshLimit, string? firstDepartAfter, string? refreshDepartAfter)
+        int? refreshLimit, string? firstDepartAfter, string? refreshDepartAfter, bool firstDateOmitted)
     {
         using var model = new ScriptedModel(refreshSelection: true, refreshLimit: refreshLimit,
-            firstDepartAfter: firstDepartAfter, refreshDepartAfter: refreshDepartAfter);
+            firstDepartAfter: firstDepartAfter, refreshDepartAfter: refreshDepartAfter,
+            firstDateOmitted: firstDateOmitted);
         await using var app = await StartAsync(model, Journeys, RefreshedJourneys);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
@@ -228,13 +230,15 @@ public class ChatCardContractTests
     }
 
     [Theory]
-    [InlineData(null, null)]
-    [InlineData("08:00", "08:00:00")]
+    [InlineData(null, null, false)]
+    [InlineData("08:00", "08:00:00", false)]
+    [InlineData("08:00", "08:00", true)]
     public async Task RefreshingWhenTheShownDepartureIsGone_ShowsUpdatedDeparturesAndAsksAgain(
-        string? firstDepartAfter, string? refreshDepartAfter)
+        string? firstDepartAfter, string? refreshDepartAfter, bool firstDateOmitted)
     {
         using var model = new ScriptedModel(refreshSelection: true,
-            firstDepartAfter: firstDepartAfter, refreshDepartAfter: refreshDepartAfter);
+            firstDepartAfter: firstDepartAfter, refreshDepartAfter: refreshDepartAfter,
+            firstDateOmitted: firstDateOmitted);
         await using var app = await StartAsync(model, Journeys, UpdatedJourneysWithoutSecond);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
@@ -358,6 +362,7 @@ public class ChatCardContractTests
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddControllers().AddApplicationPart(typeof(ChatController).Assembly);
         builder.Services.AddTicketServiceChatbot();
+        builder.Services.AddSingleton<TimeProvider>(new FixedTimeProvider(DateTimeOffset.Parse("2026-12-21T10:00:00+01:00")));
         builder.Services.AddSingleton<IChatClient>(model);
         builder.Services.AddSingleton(new HttpClient(new TimetableBackend(journeys, refreshedJourneys))
         {
@@ -377,6 +382,11 @@ public class ChatCardContractTests
         return envelope.RootElement.GetProperty("reply").GetString()!;
     }
 
+    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
     private sealed class TimetableBackend(string journeys, string? refreshedJourneys = null) : HttpMessageHandler
     {
         private int _requests;
@@ -393,7 +403,7 @@ public class ChatCardContractTests
     private sealed class ScriptedModel(string greeting = "Hallo!", string cardOnlyReply = "",
         bool selectJourney = true, bool? asCard = null, bool searchTwice = false,
         bool invalidShowAfterValid = false, bool refreshSelection = false, int? refreshLimit = null,
-        string? firstDepartAfter = null, string? refreshDepartAfter = null) : IChatClient
+        string? firstDepartAfter = null, string? refreshDepartAfter = null, bool firstDateOmitted = false) : IChatClient
     {
         private string? _searchId;
         private int _refreshSearches;
@@ -463,8 +473,10 @@ public class ChatCardContractTests
         {
             var arguments = new Dictionary<string, object?>
             {
-                ["from"] = "Lommel", ["to"] = to, ["date"] = "2026-12-21"
+                ["from"] = "Lommel", ["to"] = to
             };
+            if (!(callId == "search" && firstDateOmitted))
+                arguments["date"] = "2026-12-21";
             if (asCard is not null)
                 arguments["asCard"] = asCard;
             if (callId == "search" && firstDepartAfter is not null)
