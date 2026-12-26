@@ -29,6 +29,7 @@ public class ChatCardContractTests
 
     [Theory]
     [InlineData(CardRequest)]
+    [InlineData("Toon in een adaptive card, niet in gewone tekst.")]
     [InlineData("Waar stopt de trein?")]
     [InlineData("Toon waar de trein stopt.")]
     public async Task SingleJourney_ExplicitRequestShowsVerticalRouteWithoutShowJourney(string message)
