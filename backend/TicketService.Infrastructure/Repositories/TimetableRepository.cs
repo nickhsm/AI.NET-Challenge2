@@ -77,10 +77,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
             if (earliestDeparture is { } cutoff)
             {
                 var limit = cutoff - date.ToDateTime(TimeOnly.MinValue);
-                legFilters = filters with
-                {
-                    DepartBefore = filters.DepartBefore is { } before && before < limit ? before : limit
-                };
+                legFilters = filters with { StrictBefore = limit };
             }
 
             var found = FindWithLegs(day, fromStation, toStation, date, legs, legFilters)
@@ -183,7 +180,8 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         foreach (var boarding in boardings)
         {
             if (filters.DepartAfter is { } departAfter && boarding.Departure < departAfter) continue;
-            if (filters.DepartBefore is { } departBefore && boarding.Departure >= departBefore) continue;
+            if (filters.DepartBefore is { } departBefore && boarding.Departure > departBefore) continue;
+            if (filters.StrictBefore is { } strictBefore && boarding.Departure >= strictBefore) continue;
 
             Explore(day, boarding, from, to, date, legs, filters, [], [], journeys);
         }
@@ -333,5 +331,6 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         TimeSpan? DepartAfter,
         TimeSpan? DepartBefore,
         TimeSpan? ArriveAfter,
-        TimeSpan? ArriveBefore);
+        TimeSpan? ArriveBefore,
+        TimeSpan? StrictBefore = null);
 }
