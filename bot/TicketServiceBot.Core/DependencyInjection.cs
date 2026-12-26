@@ -27,7 +27,7 @@ public static class DependencyInjection
         services.AddSingleton<AccountToolbox>();
         services.AddSingleton<AccountGuard>();
 
-        services.AddSingleton<AIAgent>(sp =>
+        services.AddSingleton<IChatClient>(sp =>
         {
             var config = sp.GetRequiredService<IConfiguration>();
 
@@ -37,9 +37,14 @@ public static class DependencyInjection
 
             var client = new OpenAIClient(apiKey);
 
-            IChatClient chatClient = client
+            return client
                 .GetChatClient("gpt-4o-mini")
                 .AsIChatClient();
+        });
+
+        services.AddSingleton<AIAgent>(sp =>
+        {
+            var chatClient = sp.GetRequiredService<IChatClient>();
 
             string instructions = """
                                   Je bent de virtuele assistent van TicketService, een dienst die mensen helpt met het kopen en wijzigen van treintickets in België.
@@ -52,6 +57,9 @@ public static class DependencyInjection
                                   - Gebruik searchStations als je een stationsnaam niet exact kent; bij meerdere treffers laat je de gebruiker kiezen.
                                   - Gebruik findJourneys met exacte stationsnamen. Tijden zijn dienstregelingstijden: 24:30 betekent 00:30 de volgende ochtend.
                                   - Noem bij een gewone vraag het totale aantal verbindingen en de eerste drie, plus de regelmaat (bijvoorbeeld "elk uur"). Vraagt de gebruiker om alles, gebruik dan limit 500 en toon ze allemaal.
+                                  - Vraagt de gebruiker om het traject of de stations van een reis te zien, gebruik dan showJourney met het searchId en het volgnummer (vanaf 1) van de gekozen reis uit findJourneys in deze beurt. Zoek opnieuw als je alleen resultaten uit een vorige beurt hebt. Als niet duidelijk is welke reis bedoeld wordt, vraag de gebruiker om te kiezen. Toon maximaal één reis per antwoord en gebruik showJourney niet voor gewone vragen over vertrektijden of lijsten van reizen. Maak zelf geen kaart of JSON.
+                                  - For a timetable card, set asCard=true on findJourneys. The bot shows the route for one result or numbered departures for several; let the user choose a number before showing a specific route. Keep ordinary timetable listings as text by default and respect requests for text only. If the user asks to show a previous search again as a card or selects a listed journey, rerun that search with the same stations, date, and filters. Never reuse an earlier searchId. Ask for clarification if the search or selection is unclear. On a text-only turn, showJourney renders the selected Journey in plain text instead of a card.
+                                  - Na een geslaagde showJourney toont de bot het traject op een kaart. Herhaal de routegegevens niet. Beantwoord alleen eventuele andere vragen (zoals vertrektijden van andere reizen) in gewone tekst. Is alleen het traject gevraagd, geef dan indien mogelijk een leeg antwoord zonder toelichting.
                                   - Fouten van de dienstregeling komen in het Engels terug met een code (unknown-station, outside-coverage, timetable-empty, invalid-time). Vertaal de uitleg en zeg eerlijk dat het niet kan; verzin nooit treinen, tijden of stations.
                                   - Noem het aantal overstappen en waarschuw wanneer een verbinding meer dan twee overstappen vraagt.
                                   - Je kunt nog geen tickets kopen, wijzigen of tonen. Zeg dat gewoon als de gebruiker daarnaar vraagt.
@@ -65,7 +73,9 @@ public static class DependencyInjection
                 AIFunctionFactory.Create(toolbox.SearchStations, "searchStations",
                     "Zoekt stations op een deel van de naam en geeft maximaal tien stationsnamen terug."),
                 AIFunctionFactory.Create(toolbox.FindJourneys, "findJourneys",
-                    "Zoekt treinverbindingen tussen twee stations op een datum (yyyy-MM-dd). Optioneel: departAfter, departBefore, arriveAfter, arriveBefore (HH:mm, met 24:xx voor na middernacht) en limit (standaard 10, 500 geeft alles). Omit the date and all times to find the next departure from now, checking tomorrow if necessary.")
+                    "Zoekt treinverbindingen tussen twee stations op een datum (yyyy-MM-dd). Optioneel: departAfter, departBefore, arriveAfter, arriveBefore (HH:mm, met 24:xx voor na middernacht) en limit (standaard 10, 500 geeft alles). Omit the date and all times to find the next departure from now, checking tomorrow if necessary. Bij resultaten geeft dit ook een searchId voor showJourney. Set asCard=true to request a card from these results."),
+                AIFunctionFactory.Create(toolbox.ShowJourney, "showJourney",
+                    "Toont het traject van één reis zonder in te loggen. Gebruik searchId uit findJourneys in deze beurt en number als het volgnummer vanaf 1.")
             ];
 
             AIAgent agent = chatClient.AsAIAgent(
