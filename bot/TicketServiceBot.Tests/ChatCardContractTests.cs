@@ -406,6 +406,8 @@ public class ChatCardContractTests
     [InlineData(false, "Koop een dagticket van Lommel naar Antwerpen op 21 december 2026.", "Oostende", "2026-12-21")]
     [InlineData(true, "Koop een dagticket van Lommel naar Oostende op 22 december 2026.", "Oostende", "2026-12-21")]
     [InlineData(true, "Koop een dagticket van Lommel naar Oostende op 21 december 2026.", "Oostende", "2026-12-22")]
+    [InlineData(true, "Koop een dagticket van Lommel naar Oostende op 22 december.", "Oostende", "2026-12-21")]
+    [InlineData(false, "Koop een dagticket van Lommel naar Oostende op 22 december.", "Oostende", "2026-12-21")]
     [InlineData(true, "Buy a day ticket from Lommel to Antwerpen on 21 December 2026.", "Oostende", "2026-12-21")]
     public async Task Purchase_WithUnverifiedSelectedSearch_IsNotPostedOrQueuedForLogin(bool loggedIn, string request,
         string searchTo, string searchDate)

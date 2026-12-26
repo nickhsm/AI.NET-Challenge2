@@ -52,7 +52,10 @@ internal sealed record TicketPurchase(
             return false;
 
         var dates = ParseDates(input);
-        return dates.Count == 0 || dates.Contains(Date);
+        if (dates.Count > 0)
+            return dates.Contains(Date);
+
+        return !DatePattern.IsMatch(input) && !UnresolvedDatePattern.IsMatch(input);
     }
 
     // True when every journey matching this purchase also falls inside the requested window.
@@ -132,8 +135,17 @@ internal sealed record TicketPurchase(
         @"\b(?:van\s+(?<from>.+?)\s+naar|from\s+(?<from>.+?)\s+to)\s+(?<to>.+?)(?=\s+(?:op|on|voor|for|na|after|vanaf|tot|om|at|tegen|by|rond|around)\b|[,.!?;]|$)",
         IntentOptions);
 
+    private const string MonthNames = "januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december|january|february|march|may|june|july|august|october";
+
     private static readonly Regex DatePattern = new(
-        @"\b(?:(?<day>\d{1,2})\s+(?<month>januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december|january|february|march|may|june|july|august|october)\s+(?<year>\d{4})|(?<isoYear>\d{4})-(?<isoMonth>\d{2})-(?<isoDay>\d{2})|(?<numDay>\d{1,2})[/-](?<numMonth>\d{1,2})[/-](?<numYear>\d{4}))\b",
+        @"\b(?:(?<day>\d{1,2})\s+(?<month>" + MonthNames + @")\s+(?<year>\d{4})|(?<isoYear>\d{4})-(?<isoMonth>\d{2})-(?<isoDay>\d{2})|(?<numDay>\d{1,2})[/-](?<numMonth>\d{1,2})[/-](?<numYear>\d{4}))\b",
+        IntentOptions);
+
+    private static readonly Regex UnresolvedDatePattern = new(
+        @"\b(?:\d{1,2}\s+(?:" + MonthNames + @")(?:\s+\d{2,4})?|(?:" + MonthNames + @")(?:\s+\d{2,4})?|" +
+        @"\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|\d{4}-\d{1,2}(?:-\d{1,2})?|" +
+        @"morgen|overmorgen|vandaag|vanavond|vanmiddag|tomorrow|today|tonight|" +
+        @"maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b",
         IntentOptions);
 
     private static readonly Dictionary<string, int> Months = new(StringComparer.OrdinalIgnoreCase)
