@@ -218,18 +218,18 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
         await SeedAsync();
         var db = database.Context;
         AddTrip(db, 410, "410", ("Lommel", "13:04:00"), ("Antwerpen-Centraal", "13:30:00"));
-        AddTrip(db, 420, "420", ("Lommel", "23:59:30"), ("Antwerpen-Centraal", "24:30:00"));
+        AddTrip(db, 420, "420", ("Lommel", "23:59:59"), ("Antwerpen-Centraal", "24:30:00"));
         AddTrip(db, 430, "430", ("Lommel", "24:00:00"), ("Antwerpen-Centraal", "24:30:00"));
         await db.SaveChangesAsync();
 
         var atTheMinute = await Repository().FindJourneysAsync(
             "Lommel", "Antwerpen-Centraal", Monday,
-            departAfter: new TimeSpan(13, 4, 0), departBefore: new TimeSpan(23, 59, 59));
+            departAfter: new TimeSpan(13, 4, 0), departBefore: TimeSpan.FromDays(1));
         Assert.Equal(["410", "420"], atTheMinute.Select(journey => journey.Legs[0].TrainNumber));
 
         var afterItLeft = await Repository().FindJourneysAsync(
             "Lommel", "Antwerpen-Centraal", Monday,
-            departAfter: new TimeSpan(13, 4, 59), departBefore: new TimeSpan(23, 59, 59));
+            departAfter: new TimeSpan(13, 4, 59), departBefore: TimeSpan.FromDays(1));
         var journey = Assert.Single(afterItLeft);
         Assert.Equal("420", journey.Legs[0].TrainNumber);
     }

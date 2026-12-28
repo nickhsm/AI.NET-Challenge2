@@ -48,8 +48,9 @@ internal sealed record TicketPurchase(
     {
         var date = Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
         var times = string.Concat(
-            DepartAfter is null ? "" : $"; vertrek vanaf {DepartAfter}",
-            DepartBefore is null ? "" : $"; vertrek uiterlijk {DepartBefore}",
+            Window.IsExactDeparture ? $"; vertrek om {DepartAfter}" : string.Concat(
+                DepartAfter is null ? "" : $"; vertrek vanaf {DepartAfter}",
+                DepartBefore is null ? "" : $"; vertrek voor {DepartBefore}"),
             ArriveAfter is null ? "" : $"; aankomst vanaf {ArriveAfter}",
             ArriveBefore is null ? "" : $"; aankomst uiterlijk {ArriveBefore}");
         return $"Er is geen ticket gekocht. Dagticket: {From} → {To} op {date}{times}. " +
@@ -256,7 +257,7 @@ internal sealed record TicketPurchase(
     public static string WithoutDates(string input) => DatePattern.Replace(input, " ");
 
     // shortcut: handles a small command grammar; other wording requires a separate confirmation.
-    public bool IsDirectRequest(string input)
+    public bool IsPurchaseCommand(string input, bool requireExactItinerary)
     {
         if (input.EndsWith('.') || input.EndsWith('!'))
             input = input[..^1].TrimEnd();
@@ -266,21 +267,26 @@ internal sealed record TicketPurchase(
 
         var details = TimeWindow.TrimTrailingExpressions(input)[instruction.Length..].TrimStart();
         if (details.Equals("voor vroeger", StringComparison.OrdinalIgnoreCase))
-            return true;
+            return !requireExactItinerary;
 
         var route = MatchRoute(details);
         if (route.Success && route.Index == 0)
         {
-            if (!StationMatches(route.Groups["from"].Value, From) || !StationMatches(route.Groups["to"].Value, To))
+            if (requireExactItinerary &&
+                (!StringComparer.OrdinalIgnoreCase.Equals(route.Groups["from"].Value.Trim(), From) ||
+                 !StringComparer.OrdinalIgnoreCase.Equals(route.Groups["to"].Value.Trim(), To)))
                 return false;
             details = details[route.Length..].TrimStart();
         }
+        else if (requireExactItinerary)
+            return false;
 
         if (details.Length == 0)
-            return true;
+            return !requireExactItinerary;
 
         var datePrefix = Regex.Match(details, @"\A(?:op|on|voor|for)\s+", IntentOptions);
         return datePrefix.Success && DatePattern.Match(details, datePrefix.Length) is { Success: true } date &&
-               date.Index == datePrefix.Length && date.Index + date.Length == details.Length;
+               date.Index == datePrefix.Length && date.Index + date.Length == details.Length &&
+               ParseDates(details) is [var travelDate] && travelDate == Date;
     }
 }

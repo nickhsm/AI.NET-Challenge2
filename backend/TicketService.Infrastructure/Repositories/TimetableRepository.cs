@@ -180,7 +180,10 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         foreach (var boarding in boardings)
         {
             if (filters.DepartAfter is { } departAfter && boarding.Departure < departAfter) continue;
-            if (filters.DepartBefore is { } departBefore && boarding.Departure > departBefore) continue;
+            // Equal bounds explicitly request an exact departure; other upper bounds are exclusive.
+            if (filters.DepartBefore is { } departBefore &&
+                (boarding.Departure > departBefore ||
+                 (boarding.Departure == departBefore && filters.DepartAfter != departBefore))) continue;
             if (filters.StrictBefore is { } strictBefore && boarding.Departure >= strictBefore) continue;
 
             Explore(day, boarding, from, to, date, legs, filters, [], [], journeys);

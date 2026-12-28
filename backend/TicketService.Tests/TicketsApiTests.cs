@@ -191,6 +191,39 @@ public class TicketsApiTests(TestDatabase database) : IClassFixture<TestDatabase
         Assert.Equal(HttpStatusCode.Created, purchase.StatusCode);
     }
 
+    [Theory]
+    [InlineData("07:59:59", true)]
+    [InlineData("08:00:00", false)]
+    public async Task SearchAndPurchase_UseAnExclusiveDepartureCutoff(string departure, bool available)
+    {
+        await database.ResetAsync();
+        var db = database.Context;
+        TimetableRepositoryTests.SeedNetwork(db);
+        TimetableRepositoryTests.AddTrip(db, 100, "100", ("Lommel", departure), ("Antwerpen-Centraal", "09:00:00"));
+        await db.SaveChangesAsync();
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+
+        var journeys = await client.GetFromJsonAsync<JsonElement>(
+            $"/api/journeys?from=Lommel&to=Antwerpen-Centraal&date={TravelDate:yyyy-MM-dd}&departBefore=08:00");
+        Assert.Equal(available ? 1 : 0, journeys.GetProperty("journeys").GetArrayLength());
+
+        var buyer = await LoginAsync(client, "buyer@example.com");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", buyer.ToString());
+        using var purchase = await client.PostAsJsonAsync("/api/tickets", new
+        {
+            from = "Lommel",
+            to = "Antwerpen-Centraal",
+            date = TravelDate,
+            departBefore = "08:00",
+            operationId = Guid.NewGuid()
+        });
+        if (available)
+            Assert.Equal(HttpStatusCode.Created, purchase.StatusCode);
+        else
+            await AssertRejectedAsync(purchase, HttpStatusCode.UnprocessableEntity, "no-journey");
+    }
+
     [Fact]
     public async Task Purchase_AcceptsTheRequestedDepartureWindowAndRejectsMalformedTimes()
     {

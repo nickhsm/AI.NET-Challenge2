@@ -70,7 +70,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
             if (reply.Purchase is { } purchase)
             {
-                if (purchase.IsDirectRequest(input))
+                if (purchase.IsPurchaseCommand(input, requireExactItinerary: true))
                     return await BuyAsync(session, purchase);
 
                 session.PurchaseProposal = purchase;

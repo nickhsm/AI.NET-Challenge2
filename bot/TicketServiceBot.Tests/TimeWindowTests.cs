@@ -63,6 +63,19 @@ public class TimeWindowTests
     }
 
     [Fact]
+    public void IsWithin_RejectsAnExactDepartureAtTheExclusiveCutoff()
+    {
+        var (cutoff, _, _) = TimeWindow.ParseRequested("Buy a day ticket before 08:00.");
+        var atCutoff = new TimeWindow(DepartAfter: "08:00", DepartBefore: "08:00:00");
+        var beforeCutoff = new TimeWindow(DepartAfter: "07:59:59", DepartBefore: "07:59:59");
+
+        Assert.NotNull(cutoff);
+        Assert.False(atCutoff.IsWithin(cutoff));
+        Assert.True(beforeCutoff.IsWithin(cutoff));
+        Assert.True(atCutoff.IsWithin(atCutoff));
+    }
+
+    [Fact]
     public void ParseRequested_FlagsInvalidStatedTime()
     {
         var (window, ambiguous, invalid) = TimeWindow.ParseRequested("Koop een dagticket na 09:90.");

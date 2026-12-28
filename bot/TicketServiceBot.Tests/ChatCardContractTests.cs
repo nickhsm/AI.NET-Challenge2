@@ -600,20 +600,36 @@ public class ChatCardContractTests
         }
     }
 
-    [Fact]
-    public async Task Purchase_WithPartialStationNameInRequest_AcceptsMatchingSelectedSearch()
+    [Theory]
+    [InlineData(true, "Buy a day ticket.", "Oostende")]
+    [InlineData(false, "Buy a day ticket.", "Oostende")]
+    [InlineData(true, "Buy a day ticket from Lommel to Brugge on 21 December 2026.", "Brugge-Sint-Pieters")]
+    [InlineData(false, "Buy a day ticket from Lommel to Brugge on 21 December 2026.", "Brugge-Sint-Pieters")]
+    [InlineData(true, "Buy a day ticket from Lommel to Oostende.", "Oostende")]
+    [InlineData(true, "Buy a day ticket on 21 December 2026.", "Oostende")]
+    public async Task Purchase_WithIncompleteItinerary_RequiresConfirmation(bool loggedIn, string request, string searchTo)
     {
-        using var model = new ScriptedModel(searchTo: "Antwerpen-Centraal");
+        using var model = new ScriptedModel(searchTo: searchTo);
         var purchases = new List<string>();
         await using var app = await StartAsync(model, Journeys, purchases);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
-        await PostAsync(client, "$login user@example.com");
+        if (loggedIn)
+            await PostAsync(client, "$login user@example.com");
 
-        var reply = await PostAsync(client, "Koop een dagticket van Lommel naar Antwerpen op 21 december 2026.");
+        var reply = await PostAsync(client, request);
+        Assert.Contains($"Lommel → {searchTo} op 21/12/2026", reply);
+        Assert.Contains("Bevestig aankoop", reply);
+        Assert.Empty(purchases);
+        if (!loggedIn)
+        {
+            Assert.Equal("Je bent ingelogd.", await PostAsync(client, "$login user@example.com"));
+            Assert.Empty(purchases);
+        }
 
-        Assert.StartsWith("Dagticket ticket-1 gekocht:", reply);
+        Assert.StartsWith("Dagticket ticket-1 gekocht:", await PostAsync(client, "Bevestig aankoop"));
         using var purchase = JsonDocument.Parse(Assert.Single(purchases));
-        Assert.Equal("Antwerpen-Centraal", purchase.RootElement.GetProperty("to").GetString());
+        Assert.Equal(searchTo, purchase.RootElement.GetProperty("to").GetString());
+        Assert.Equal("2026-12-21", purchase.RootElement.GetProperty("date").GetString());
     }
 
     [Fact]
@@ -668,9 +684,10 @@ public class ChatCardContractTests
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
         await PostAsync(client, "$login user@example.com");
 
-        var reply = await PostAsync(client, request);
-
-        Assert.Equal("Dagticket ticket-1 gekocht: Lommel → Oostende op 21/12/2026.", reply);
+        Assert.Contains("Bevestig aankoop", await PostAsync(client, request));
+        Assert.Empty(purchases);
+        Assert.Equal("Dagticket ticket-1 gekocht: Lommel → Oostende op 21/12/2026.",
+            await PostAsync(client, "Bevestig aankoop"));
         using var purchase = JsonDocument.Parse(Assert.Single(purchases));
         Assert.Equal("09:00", purchase.RootElement.GetProperty("departAfter").GetString());
         Assert.Equal("10:00", purchase.RootElement.GetProperty("departBefore").GetString());
@@ -866,7 +883,7 @@ public class ChatCardContractTests
     [InlineData("Waar stopt de trein?", "Vertrektijden")]
     [InlineData("Koop een dagticket en geef de tussenstops.", "Vertrektijden")]
     [InlineData(PurchaseWithSelection, "Lommel → Oostende")]
-    [InlineData("Koop een dagticket.", null)]
+    [InlineData("Koop een dagticket van Lommel naar Oostende op 21 december 2026.", null)]
     public async Task Cards_DoNotAuthorizePurchaseOrReplaceItsReceipt(string input, string? cardTitle)
     {
         using var model = new ScriptedModel(asCard: true, strayBuy: true);
@@ -932,7 +949,10 @@ public class ChatCardContractTests
             await PostAsync(client, "Koop een dagticket na 08:00."));
         Assert.Empty(purchases);
 
-        Assert.Equal("Dagticket ticket-1 gekocht: Lommel → Oostende op 21/12/2026.", await PostAsync(client, "Koop het dagticket voor vroeger."));
+        Assert.Contains("Bevestig aankoop", await PostAsync(client, "Koop het dagticket voor vroeger."));
+        Assert.Empty(purchases);
+        Assert.Equal("Dagticket ticket-1 gekocht: Lommel → Oostende op 21/12/2026.",
+            await PostAsync(client, "Bevestig aankoop"));
         Assert.Single(purchases);
     }
 
@@ -946,7 +966,7 @@ public class ChatCardContractTests
         await PostAsync(client, "$login user@example.com");
 
         Assert.Equal("Dagticket ticket-1 gekocht: Lommel → Oostende op 21/12/2026.",
-            await PostAsync(client, "Koop een dagticket na 08:00."));
+            await PostAsync(client, "Koop een dagticket van Lommel naar Oostende op 21 december 2026 na 08:00."));
 
         using var body = JsonDocument.Parse(Assert.Single(purchases));
         Assert.Equal("08:00", body.RootElement.GetProperty("departAfter").GetString());
@@ -1007,7 +1027,7 @@ public class ChatCardContractTests
         if (loggedIn)
             await PostAsync(client, "$login user@example.com");
 
-        var reply = await PostAsync(client, "Koop een dagticket van Lommel naar Oostende.");
+        var reply = await PostAsync(client, "Koop een dagticket van Lommel naar Oostende op 21 december 2026.");
         if (!loggedIn)
         {
             Assert.Contains("e-mailadres", reply);

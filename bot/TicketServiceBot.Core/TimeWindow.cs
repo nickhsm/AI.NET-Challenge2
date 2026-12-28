@@ -31,10 +31,13 @@ internal sealed record TimeWindow(
     public bool HasTimeWindow => DepartAfter is not null || DepartBefore is not null ||
         ArriveAfter is not null || ArriveBefore is not null;
 
+    public bool IsExactDeparture => TryParseTime(DepartAfter, out var after) &&
+        TryParseTime(DepartBefore, out var before) && after == before;
+
     // True when every journey matching this window also falls inside the requested window.
     public bool IsWithin(TimeWindow window) =>
         LowerBoundSatisfied(DepartAfter, window.DepartAfter) &&
-        UpperBoundSatisfied(DepartBefore, window.DepartBefore) &&
+        UpperBoundSatisfied(DepartBefore, window.DepartBefore, !IsExactDeparture || window.IsExactDeparture) &&
         LowerBoundSatisfied(ArriveAfter, window.ArriveAfter) &&
         UpperBoundSatisfied(ArriveBefore, window.ArriveBefore);
 
@@ -115,8 +118,9 @@ internal sealed record TimeWindow(
     private static bool LowerBoundSatisfied(string? actual, string? required) =>
         required is null || (TryParseTime(actual, out var a) && TryParseTime(required, out var r) && a >= r);
 
-    private static bool UpperBoundSatisfied(string? actual, string? required) =>
-        required is null || (TryParseTime(actual, out var a) && TryParseTime(required, out var r) && a <= r);
+    private static bool UpperBoundSatisfied(string? actual, string? required, bool allowEqual = true) =>
+        required is null || (TryParseTime(actual, out var a) && TryParseTime(required, out var r) &&
+            (a < r || (allowEqual && a == r)));
 
     private static bool TryParseTime(string? value, out int seconds)
     {
