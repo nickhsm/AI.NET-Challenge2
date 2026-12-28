@@ -49,7 +49,9 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             }
 
             var purchaseRequested = TicketPurchase.IsExplicitRequest(input);
-            var (agreedWindow, ambiguousTime) = TimeWindow.ParseRequested(input);
+            var (agreedWindow, ambiguousTime, invalidTime) = TimeWindow.ParseRequested(input);
+            if (purchaseRequested && invalidTime)
+                return TimeWindow.InvalidTimePrompt;
             if (purchaseRequested && ambiguousTime)
                 return TimeWindow.AmbiguousDirectionPrompt;
 

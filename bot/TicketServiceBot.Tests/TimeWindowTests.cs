@@ -7,9 +7,10 @@ public class TimeWindowTests
     [Fact]
     public void ParseRequested_RecognizesDutchArrivalAfterTheTime()
     {
-        var (window, ambiguous) = TimeWindow.ParseRequested("Koop een dagticket om 08:00 aan te komen.");
+        var (window, ambiguous, invalid) = TimeWindow.ParseRequested("Koop een dagticket om 08:00 aan te komen.");
 
         Assert.False(ambiguous);
+        Assert.False(invalid);
         Assert.Equal(new TimeWindow(ArriveAfter: "08:00", ArriveBefore: "08:00"), window);
     }
 
@@ -18,9 +19,10 @@ public class TimeWindowTests
     [InlineData("Buy a day ticket between 09:00 and 10:00.", "09:00", "10:00")]
     public void ParseRequested_RecognizesTimeRange(string input, string departAfter, string departBefore)
     {
-        var (window, ambiguous) = TimeWindow.ParseRequested(input);
+        var (window, ambiguous, invalid) = TimeWindow.ParseRequested(input);
 
         Assert.False(ambiguous);
+        Assert.False(invalid);
         Assert.Equal(new TimeWindow(DepartAfter: departAfter, DepartBefore: departBefore), window);
     }
 
@@ -29,12 +31,34 @@ public class TimeWindowTests
     [InlineData("Koop een dagticket om 08:00 te vertrekken.", false, "08:00")]
     public void ParseRequested_RequiresClarificationForBareExactTimes(string input, bool ambiguous, string? departTime)
     {
-        var (window, actualAmbiguous) = TimeWindow.ParseRequested(input);
+        var (window, actualAmbiguous, actualInvalid) = TimeWindow.ParseRequested(input);
 
         Assert.Equal(ambiguous, actualAmbiguous);
+        Assert.False(actualInvalid);
         if (departTime is null)
             Assert.Null(window);
         else
             Assert.Equal(new TimeWindow(DepartAfter: departTime, DepartBefore: departTime), window);
+    }
+
+    [Fact]
+    public void ParseRequested_PreservesExactTimeSeconds()
+    {
+        var (window, ambiguous, invalid) = TimeWindow.ParseRequested(
+            "Koop een dagticket om 09:00:30 te vertrekken.");
+
+        Assert.False(ambiguous);
+        Assert.False(invalid);
+        Assert.Equal(new TimeWindow(DepartAfter: "09:00:30", DepartBefore: "09:00:30"), window);
+    }
+
+    [Fact]
+    public void ParseRequested_FlagsInvalidStatedTime()
+    {
+        var (window, ambiguous, invalid) = TimeWindow.ParseRequested("Koop een dagticket na 09:90.");
+
+        Assert.False(ambiguous);
+        Assert.True(invalid);
+        Assert.Null(window);
     }
 }

@@ -135,7 +135,7 @@ internal sealed record TicketPurchase(
 
     private const RegexOptions IntentOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
-    private const string RouteEnd = @"(?=\s+(?:op|on|voor|for|na|after|vanaf|tot|om|at|tegen|by|rond|around)\b|[,.!?;]|$)";
+    private const string RouteEnd = @"(?=\s+(?:(?:tussen|between)\s+\d{1,2}:|(?:op|on|voor|for|na|after|vanaf|tot|om|at|tegen|by|rond|around)\b)|[,.!?;]|$)";
 
     private static readonly Regex RoutePattern = new(
         @"\b(?:van\s+(?<from>.+?)\s+naar|from\s+(?<from>.+?)\s+to)\s+(?<to>.+?)" + RouteEnd,

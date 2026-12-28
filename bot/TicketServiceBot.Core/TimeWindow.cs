@@ -10,13 +10,14 @@ internal sealed record TimeWindow(
     string? ArriveBefore = null)
 {
     public const string AmbiguousDirectionPrompt = "Er is geen ticket gekocht. Bedoel je een vertrektijd of een aankomsttijd? Zeg bijvoorbeeld ‘Koop een dagticket na 08:00’ of ‘Koop een dagticket om 08:00 aan te komen’.";
+    public const string InvalidTimePrompt = "Er is geen ticket gekocht. De opgegeven tijd is ongeldig of kan niet worden gecontroleerd. Zeg bijvoorbeeld ‘Koop een dagticket om 09:00 te vertrekken’ of ‘Koop een dagticket tussen 09:00 en 10:00’.";
 
     private static readonly Regex RequestedTime = new(
-        @"\b(?:(?<arrive>aankomst|aankomen|arrival|arrive)\s+|(?<depart>vertrekken|vertrek|departure|depart)\s+)?(?<bound>na|after|vanaf|voor|before|tot|om|at)\s+(?<time>\d{1,2}:\d{2})\b(?:\s+uur)?(?:\s+(?<arriveAfter>aan\s+te\s+komen|aankomen)|(?:\s+(?<departAfter>(?:te\s+)?(?:vertrekken|vertrek|depart))))?",
+        @"\b(?:(?<arrive>aankomst|aankomen|arrival|arrive)\s+|(?<depart>vertrekken|vertrek|departure|depart)\s+)?(?<bound>na|after|vanaf|voor|before|tot|om|at)\s+(?<time>\d{1,2}:\d{2}(?::\d{1,2})?)\b(?:\s+uur)?(?:\s+(?<arriveAfter>aan\s+te\s+komen|aankomen)|(?:\s+(?<departAfter>(?:te\s+)?(?:vertrekken|vertrek|depart))))?",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex RequestedRange = new(
-        @"\b(?:(?<arrive>aankomst|aankomen|arrival|arrive)\s+)?(?:tussen|between)\s+(?<from>\d{1,2}:\d{2})\b(?:\s+uur)?\s+(?:en|and)\s+(?<to>\d{1,2}:\d{2})\b(?:\s+uur)?(?:\s+(?<arriveAfter>aan\s+te\s+komen|aankomen)|(?:\s+(?<departAfter>(?:te\s+)?(?:vertrekken|vertrek|depart))))?",
+        @"\b(?:(?<arrive>aankomst|aankomen|arrival|arrive)\s+)?(?:tussen|between)\s+(?<from>\d{1,2}:\d{2}(?::\d{1,2})?)\b(?:\s+uur)?\s+(?:en|and)\s+(?<to>\d{1,2}:\d{2}(?::\d{1,2})?)\b(?:\s+uur)?(?:\s+(?<arriveAfter>aan\s+te\s+komen|aankomen)|(?:\s+(?<departAfter>(?:te\s+)?(?:vertrekken|vertrek|depart))))?",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public bool HasTimeWindow => DepartAfter is not null || DepartBefore is not null ||
@@ -30,14 +31,18 @@ internal sealed record TimeWindow(
         UpperBoundSatisfied(ArriveBefore, window.ArriveBefore);
 
     // shortcut: recognizes explicit Dutch/English time bounds; unparsed phrasings use the stricter no-window rule.
-    public static (TimeWindow? Window, bool Ambiguous) ParseRequested(string input)
+    public static (TimeWindow? Window, bool Ambiguous, bool Invalid) ParseRequested(string input)
     {
         string? departAfter = null, departBefore = null, arriveAfter = null, arriveBefore = null;
         var ambiguous = false;
+        var invalid = false;
         foreach (Match match in RequestedTime.Matches(input))
         {
             if (Normalize(match.Groups["time"].Value) is not { } time)
+            {
+                invalid = true;
                 continue;
+            }
             var arrive = match.Groups["arrive"].Success || match.Groups["arriveAfter"].Success;
             var depart = match.Groups["depart"].Success || match.Groups["departAfter"].Success;
             var bound = match.Groups["bound"].Value.ToLowerInvariant();
@@ -75,7 +80,10 @@ internal sealed record TimeWindow(
         {
             if (Normalize(match.Groups["from"].Value) is not { } from ||
                 Normalize(match.Groups["to"].Value) is not { } to)
+            {
+                invalid = true;
                 continue;
+            }
             var arrive = match.Groups["arrive"].Success || match.Groups["arriveAfter"].Success;
             var depart = match.Groups["departAfter"].Success;
             if (arrive && depart)
@@ -96,28 +104,34 @@ internal sealed record TimeWindow(
         }
 
         var window = new TimeWindow(departAfter, departBefore, arriveAfter, arriveBefore);
-        return (window.HasTimeWindow ? window : null, ambiguous);
+        return (window.HasTimeWindow ? window : null, ambiguous, invalid);
     }
 
     private static string? Normalize(string value) =>
-        TryParseMinutes(value, out var minutes) ? $"{minutes / 60:00}:{minutes % 60:00}" : null;
+        TryParseTime(value, out var seconds)
+            ? $"{seconds / 3600:00}:{seconds / 60 % 60:00}" + (seconds % 60 == 0 ? "" : $":{seconds % 60:00}")
+            : null;
 
     private static bool LowerBoundSatisfied(string? actual, string? required) =>
-        required is null || (TryParseMinutes(actual, out var a) && TryParseMinutes(required, out var r) && a >= r);
+        required is null || (TryParseTime(actual, out var a) && TryParseTime(required, out var r) && a >= r);
 
     private static bool UpperBoundSatisfied(string? actual, string? required) =>
-        required is null || (TryParseMinutes(actual, out var a) && TryParseMinutes(required, out var r) && a <= r);
+        required is null || (TryParseTime(actual, out var a) && TryParseTime(required, out var r) && a <= r);
 
-    private static bool TryParseMinutes(string? value, out int minutes)
+    private static bool TryParseTime(string? value, out int seconds)
     {
-        minutes = 0;
+        seconds = 0;
         var parts = value?.Split(':');
-        if (parts is not { Length: 2 } ||
+        if (parts is not { Length: 2 or 3 } ||
             !int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var hours) ||
             !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var mins) ||
             hours is < 0 or > 46 || mins is < 0 or > 59)
             return false;
-        minutes = hours * 60 + mins;
+        var secs = 0;
+        if (parts.Length == 3 &&
+            (!int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out secs) || secs is < 0 or > 59))
+            return false;
+        seconds = hours * 3600 + mins * 60 + secs;
         return true;
     }
 }

@@ -511,8 +511,11 @@ public class ChatCardContractTests
         }
     }
 
-    [Fact]
-    public async Task Purchase_WithTimeRange_SendsBothBoundsForMatchingSearch()
+    [Theory]
+    [InlineData("Koop een dagticket tussen 09:00 en 10:00.")]
+    [InlineData("Koop een dagticket van Lommel naar Oostende tussen 09:00 en 10:00.")]
+    [InlineData("Buy a day ticket to Oostende from Lommel between 09:00 and 10:00.")]
+    public async Task Purchase_WithTimeRange_SendsBothBoundsForMatchingSearch(string request)
     {
         using var model = new ScriptedModel(departAfterFilter: "09:00", departBeforeFilter: "10:00");
         var purchases = new List<string>();
@@ -520,12 +523,80 @@ public class ChatCardContractTests
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
         await PostAsync(client, "$login user@example.com");
 
-        var reply = await PostAsync(client, "Koop een dagticket tussen 09:00 en 10:00.");
+        var reply = await PostAsync(client, request);
 
         Assert.Equal("Dagticket ticket-1 gekocht: Lommel → Oostende op 21/12/2026.", reply);
         using var purchase = JsonDocument.Parse(Assert.Single(purchases));
         Assert.Equal("09:00", purchase.RootElement.GetProperty("departAfter").GetString());
         Assert.Equal("10:00", purchase.RootElement.GetProperty("departBefore").GetString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Purchase_WithSearchTruncatingExactSeconds_IsNotPostedOrQueuedForLogin(bool loggedIn)
+    {
+        using var model = new ScriptedModel(departAfterFilter: "09:00", departBeforeFilter: "09:00");
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        if (loggedIn)
+            await PostAsync(client, "$login user@example.com");
+
+        var reply = await PostAsync(client,
+            "Koop een dagticket van Lommel naar Oostende op 21 december 2026 om 09:00:30 te vertrekken.");
+
+        Assert.Equal("Geen reizen na die tijd. Wil je vroeger vertrekken? Zeg dan ‘Koop het dagticket voor vroeger’.", reply);
+        Assert.Empty(purchases);
+        if (!loggedIn)
+        {
+            Assert.DoesNotContain("e-mailadres", reply);
+            Assert.Equal("Je bent ingelogd.", await PostAsync(client, "$login user@example.com"));
+            Assert.Empty(purchases);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Purchase_WithInvalidStatedTime_IsNotPostedOrQueuedForLogin(bool loggedIn)
+    {
+        using var model = new ScriptedModel(departAfterFilter: "08:00");
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        if (loggedIn)
+            await PostAsync(client, "$login user@example.com");
+
+        var reply = await PostAsync(client,
+            "Koop een dagticket van Lommel naar Oostende op 21 december 2026 na 09:90.");
+
+        Assert.Equal(TimeWindow.InvalidTimePrompt, reply);
+        Assert.Empty(purchases);
+        if (!loggedIn)
+        {
+            Assert.DoesNotContain("e-mailadres", reply);
+            Assert.Equal("Je bent ingelogd.", await PostAsync(client, "$login user@example.com"));
+            Assert.Empty(purchases);
+        }
+    }
+
+    [Fact]
+    public async Task Purchase_WithExactDepartureSeconds_SendsBothBoundsAndBuys()
+    {
+        using var model = new ScriptedModel(departAfterFilter: "09:00:30", departBeforeFilter: "09:00:30");
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        var reply = await PostAsync(client,
+            "Koop een dagticket van Lommel naar Oostende op 21 december 2026 om 09:00:30 te vertrekken.");
+
+        Assert.Equal("Dagticket ticket-1 gekocht: Lommel → Oostende op 21/12/2026.", reply);
+        using var purchase = JsonDocument.Parse(Assert.Single(purchases));
+        Assert.Equal("09:00:30", purchase.RootElement.GetProperty("departAfter").GetString());
+        Assert.Equal("09:00:30", purchase.RootElement.GetProperty("departBefore").GetString());
     }
 
     [Theory]
