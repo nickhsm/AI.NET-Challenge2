@@ -458,6 +458,37 @@ public class ChatCardContractTests
     }
 
     [Fact]
+    public async Task SelectingAnOlderCardWithTheSameFilters_AsksForDepartureTime()
+    {
+        using var model = new ScriptedModel(refreshSelection: true);
+        await using var app = await StartAsync(model, Journeys, RefreshedJourneys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Contains("2. Lommel → Oostende · 21/12 09:00 → 21/12 13:00 · Overstappen: 1",
+            ReadCardLines(await PostAsync(client, "Lijst van reizen")));
+        Assert.Contains("2. Lommel → Oostende · 21/12 10:00 → 21/12 14:00 · Overstappen: 0",
+            ReadCardLines(await PostAsync(client, "Lijst van reizen")));
+
+        Assert.Equal("Hoe laat vertrok de reis die je bedoelt?",
+            await PostAsync(client, "Toon de tweede reis van de eerste kaart."));
+    }
+
+    [Fact]
+    public async Task FreshSearchWithTheSameFilters_HonorsTheRequestedLimit()
+    {
+        using var model = new ScriptedModel(refreshSelection: true, selectJourney: false,
+            fromEarlierCard: false, refreshLimit: 1);
+        await using var app = await StartAsync(model, Journeys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Equal("Vertrektijden", ReadCardLines(await PostAsync(client, "Lijst van reizen"))[0]);
+        var route = ReadCardLines(await PostAsync(client, "Toon alleen de eerste vertrekkende trein."));
+
+        Assert.Equal("Lommel → Oostende", route[0]);
+        Assert.Contains("Trein 1", route);
+    }
+
+    [Fact]
     public async Task FreshSelectionWithTheSameFilters_UsesTheCurrentNumbering()
     {
         using var model = new ScriptedModel(refreshSelection: true, fromEarlierCard: false);
@@ -771,12 +802,18 @@ public class ChatCardContractTests
                 last.Text == "Lijst van reizen"))
             {
                 var callId = refreshSelection && _refreshSearches++ > 0 ? "refresh" : "search";
-                return Search(callId, callId == "refresh" ? refreshTo : "Oostende");
+                var departuresCardId = callId == "refresh" && fromEarlierCard && last.Text != "Lijst van reizen"
+                    ? FirstCardSearchId(messages) : null;
+                return Search(callId, callId == "refresh" ? refreshTo : "Oostende", departuresCardId);
             }
 
             if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "search" or "refresh" } result)
             {
                 SearchResult = result.Result!.ToString()!;
+                if (SearchResult.Contains("ask for the departure time"))
+                    return Respond(new TextContent("Hoe laat vertrok de reis die je bedoelt?"));
+                if (SearchResult.Contains("ask for clarification"))
+                    return Respond(new TextContent("Welke reis bedoel je?"));
                 if (searchTwice)
                     return Search("search-again", "Brugge");
                 if (refreshSelection && result.CallId == "search")
@@ -833,7 +870,15 @@ public class ChatCardContractTests
                     : greeting));
         }
 
-        private Task<ChatResponse> Search(string callId, string to)
+        private static string? FirstCardSearchId(IEnumerable<ChatMessage> messages)
+        {
+            var result = messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>()
+                .First(content => content.CallId == "search");
+            using var search = JsonDocument.Parse(result.Result!.ToString()!);
+            return search.RootElement.GetProperty("searchId").GetString();
+        }
+
+        private Task<ChatResponse> Search(string callId, string to, string? departuresCardId = null)
         {
             var arguments = new Dictionary<string, object?>
             {
@@ -850,6 +895,8 @@ public class ChatCardContractTests
                 arguments["departAfter"] = refreshDepartAfter;
             if ((callId == "refresh" ? refreshLimit : firstLimit) is { } limit)
                 arguments["limit"] = limit;
+            if (departuresCardId is not null)
+                arguments["departuresCardId"] = departuresCardId;
             return Respond(new FunctionCallContent(callId, "findJourneys", arguments));
         }
 

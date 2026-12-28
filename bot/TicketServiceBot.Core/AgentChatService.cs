@@ -61,6 +61,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 ? (PlainText(JourneyCardBuilder.PlainTextDepartures(journeys, companion)), journeys.Length)
                 : JourneyCardBuilder.BuildDepartures(journeys, departures.Total, companion);
             session.Timetable.SearchKey = departures.Key;
+            session.Timetable.SearchId = departures.SearchId;
             session.Timetable.Journeys = journeys[..shown];
             return response;
         }

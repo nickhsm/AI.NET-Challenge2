@@ -17,7 +17,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     };
     private readonly AsyncLocal<JourneyTurn?> _turn = new();
 
-    internal async Task<(string Text, JourneyDetails[]? CardJourneys, (string Key, int Total)? Departures, bool TextOnly)> RunJourneyTurnAsync(
+    internal async Task<(string Text, JourneyDetails[]? CardJourneys, (string SearchId, string Key, int Total)? Departures, bool TextOnly)> RunJourneyTurnAsync(
         bool plainTextRequested, TimetableSessionState state, Func<Task<string>> run)
     {
         var previous = _turn.Value;
@@ -33,7 +33,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                     return (text, [selected], null, textOnly);
 
                 if (turn.UpdatedDepartures is { } updated)
-                    return (text, updated, (turn.UpdatedSearchKey!, updated.Length), textOnly);
+                    return (text, updated.Journeys, (updated.SearchId, updated.Key, updated.Journeys.Length), textOnly);
 
                 return (text, null, null, textOnly);
             }
@@ -42,13 +42,13 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 return (text, null, null, true);
 
             // shortcut: skip automatic cards for ambiguous multi-search turns; use showJourney to select explicitly.
-            if (turn.Searches.Count == 1 &&
-                turn.Searches.Values.Single() is { } search)
+            if (turn.Searches.Count == 1)
             {
+                var (searchId, search) = turn.Searches.Single();
                 if (ReadJourneys(search.Journeys) is not { } journeys)
                     return (text, null, null, false);
 
-                return (text, journeys, journeys.Length > 1 ? (search.Key, search.Total) : null, false);
+                return (text, journeys, journeys.Length > 1 ? (searchId, search.Key, search.Total) : null, false);
             }
 
             return (text, null, null, textOnly);
@@ -85,7 +85,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         string? arriveBefore = null,
         int limit = 10,
         bool? asCard = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? departuresCardId = null)
     {
         var turn = _turn.Value;
         if (turn is not null && asCard == false)
@@ -95,7 +96,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         var today = DateOnly.FromDateTime(now.DateTime);
         if (string.IsNullOrWhiteSpace(date))
         {
-            if (string.IsNullOrWhiteSpace(departAfter) && string.IsNullOrWhiteSpace(departBefore) &&
+            if (departuresCardId is null &&
+                string.IsNullOrWhiteSpace(departAfter) && string.IsNullOrWhiteSpace(departBefore) &&
                 string.IsNullOrWhiteSpace(arriveAfter) && string.IsNullOrWhiteSpace(arriveBefore))
                 return await FindNextJourney(from, to, today, now.ToString("HH:mm:ss", CultureInfo.InvariantCulture), cancellationToken);
 
@@ -111,12 +113,19 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             day == today)
             departBefore = "23:59:59";
 
-        if (_turn.Value?.State is { Journeys: { } shown } state &&
-            state.SearchKey == SearchKey(from, to, date, departAfter, departBefore, arriveAfter, arriveBefore))
+        if (departuresCardId is not null && turn is not null)
+        {
+            turn.SelectionAttempted = true;
+            if (turn.State is not { Journeys: { } shown } state || state.SearchId != departuresCardId)
+                return "This departures card is no longer available; ask for the departure time.";
+            if (state.SearchKey != SearchKey(from, to, date, departAfter, departBefore, arriveAfter, arriveBefore))
+                return "This search does not match the earlier departures card; ask for clarification.";
+
             limit = Math.Max(limit, shown.Length);
+        }
 
         return await FetchJourneys(from, to, date, departAfter, departBefore, arriveAfter, arriveBefore,
-            limit, cancellationToken);
+            limit, cancellationToken, departuresCardId);
     }
 
     private async Task<string> FetchJourneys(
@@ -128,7 +137,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         string? arriveAfter = null,
         string? arriveBefore = null,
         int limit = 10,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? departuresCardId = null)
     {
         var searchKey = SearchKey(from, to, date, departAfter, departBefore, arriveAfter, arriveBefore);
         var query = $"api/journeys?from={Uri.EscapeDataString(from)}&to={Uri.EscapeDataString(to)}&date={Uri.EscapeDataString(date)}&limit={limit}";
@@ -167,7 +177,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 result["journeys"] = summaries;
                 result["searchId"] = searchId;
                 var summary = result.ToJsonString();
-                turn.Searches[searchId] = new JourneySearch(searchKey, journeys, total);
+                turn.Searches[searchId] = new JourneySearch(searchKey, journeys, total, departuresCardId);
                 return summary;
             }
         }
@@ -202,10 +212,10 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             return "Choose a valid journey number from a findJourneys result in this turn.";
 
         JourneyDetails? selected;
-        if (fromEarlierCard)
+        if (fromEarlierCard || search.DeparturesCardId is not null)
         {
-            if (turn.State is not { Journeys: { } shown } || turn.State.SearchKey != search.Key)
-                return "This search does not match the earlier departures card; ask for clarification.";
+            if (turn.State is not { Journeys: { } shown } state || state.SearchId != search.DeparturesCardId)
+                return "This search does not identify the earlier departures card; ask for the departure time.";
 
             if (number > shown.Length)
                 return "Ask the traveller to choose a valid journey number from the earlier departures card.";
@@ -219,8 +229,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 if (search.Journeys.Count < search.Total || original.Legs.Any(MissingTripIdentity) ||
                     updated.Any(journey => journey.Legs.Any(MissingTripIdentity)))
                     return "The returned timetable results are incomplete, so the selected journey could not be verified. Tell the traveller it could not be verified from the returned results instead of saying it is gone.";
-                turn.UpdatedDepartures = updated;
-                turn.UpdatedSearchKey = search.Key;
+                turn.UpdatedDepartures = (searchId, search.Key, updated);
                 return "That journey is no longer available. The bot will show the updated departures; ask the traveller to choose again.";
             }
         }
@@ -388,15 +397,14 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         return value.Trim();
     }
 
-    private sealed record JourneySearch(string Key, JsonArray Journeys, int Total);
+    private sealed record JourneySearch(string Key, JsonArray Journeys, int Total, string? DeparturesCardId);
 
     private sealed class JourneyTurn
     {
         public ConcurrentDictionary<string, JourneySearch> Searches { get; } = new();
         public TimetableSessionState? State { get; init; }
         public JourneyDetails? Selected { get; set; }
-        public JourneyDetails[]? UpdatedDepartures { get; set; }
-        public string? UpdatedSearchKey { get; set; }
+        public (string SearchId, string Key, JourneyDetails[] Journeys)? UpdatedDepartures { get; set; }
         public bool SelectionAttempted { get; set; }
         public bool PlainTextRequested { get; set; }
         public bool TextOnly { get; init; }
@@ -421,6 +429,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
 
 internal sealed class TimetableSessionState
 {
+    // shortcut: retain only the latest departures card; ask for a departure time for older cards.
+    public string? SearchId { get; set; }
     public string? SearchKey { get; set; }
     public JourneyDetails[]? Journeys { get; set; }
 }
