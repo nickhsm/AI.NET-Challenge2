@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using TicketServiceBot.API.Controllers;
@@ -78,6 +79,8 @@ public class ChatCardContractTests
     private const string IndirectPurchase = "Could you buy a day ticket from Lommel to Oostende on 21 December 2026 after 08:00?";
     private const string FreshDepartureRequest = "Toon de eerste reis volgens de nieuwste dienstregeling.";
     private const string Clarification = "Welke vertrektijden bedoel je?";
+    private const string SelectionUnverified = "Ik kan de gekozen reis niet verifiëren.";
+    private const string NoDepartures = "De gekozen reis is niet meer beschikbaar en er zijn geen vertrektijden meer voor deze zoekopdracht.";
 
     [Theory]
     [InlineData(CardRequest)]
@@ -280,6 +283,51 @@ public class ChatCardContractTests
         Assert.Contains("Trein 2 · 21/12 09:00 → 21/12 10:00", ReadCardLines(reply));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SelectingAnEarlierDeparture_WhenTheRefreshIsTruncated(bool retryStillTruncated)
+    {
+        using var model = new ScriptedModel(refreshSelection: true, refreshLimit: 1,
+            firstDepartAfter: "08:00", refreshDepartAfter: "08:00", departuresCardReference: 1);
+        var refreshed = retryStillTruncated
+            ? UpdatedJourneysWithoutSecond.Replace("\"total\":2", "\"total\":501")
+            : Journeys;
+        await using var app = await StartAsync(model, Journeys, refreshedJourneys: refreshed);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Contains("Kaart 1", ReadCardLines(await PostAsync(client, CardRequest)));
+        var reply = await PostAsync(client, "Toon de tweede reis van kaart 1.");
+
+        if (retryStillTruncated)
+        {
+            Assert.Equal(SelectionUnverified, reply);
+            Assert.Equal(SelectionUnverified, await PostAsync(client, "Toon de tweede reis van kaart 1."));
+            using var search = JsonDocument.Parse(model.SearchResult!);
+            Assert.Equal(1, Assert.Single(search.RootElement.GetProperty("matchingDeparturesCardReferences")
+                .EnumerateArray()).GetInt32());
+        }
+        else
+        {
+            Assert.Contains("Trein 2 · 21/12 09:00 → 21/12 10:00", ReadCardLines(reply));
+        }
+    }
+
+    [Fact]
+    public async Task SelectingAnEarlierDeparture_WhenTheRefreshIsEmpty_ConfirmsThatNoDeparturesRemain()
+    {
+        using var model = new ScriptedModel(refreshSelection: true, departuresCardReference: 1);
+        await using var app = await StartAsync(model, Journeys, refreshedJourneys: """{"total":0,"journeys":[]}""");
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Contains("Kaart 1", ReadCardLines(await PostAsync(client, CardRequest)));
+
+        Assert.Equal(NoDepartures, await PostAsync(client, "Toon de tweede reis van kaart 1."));
+        using var search = JsonDocument.Parse(model.SearchResult!);
+        Assert.Equal(1, Assert.Single(search.RootElement.GetProperty("matchingDeparturesCardReferences")
+            .EnumerateArray()).GetInt32());
+    }
+
     [Fact]
     public async Task SelectingFromAnEarlierCardWithDifferentSearchFilters_AsksForClarification()
     {
@@ -363,15 +411,16 @@ public class ChatCardContractTests
     }
 
     [Theory]
-    [InlineData(null, null, false)]
-    [InlineData("08:00", "08:00:00", false)]
-    [InlineData("08:00", "08:00", true)]
+    [InlineData(null, null, false, null)]
+    [InlineData("08:00", "08:00:00", false, null)]
+    [InlineData("08:00", "08:00", true, null)]
+    [InlineData("08:00", "08:00", false, 1)]
     public async Task RefreshingWhenTheShownDepartureIsGone_ShowsUpdatedDeparturesAndAsksAgain(
-        string? firstDepartAfter, string? refreshDepartAfter, bool firstDateOmitted)
+        string? firstDepartAfter, string? refreshDepartAfter, bool firstDateOmitted, int? refreshLimit)
     {
         using var model = new ScriptedModel(refreshSelection: true,
             firstDepartAfter: firstDepartAfter, refreshDepartAfter: refreshDepartAfter,
-            firstDateOmitted: firstDateOmitted);
+            firstDateOmitted: firstDateOmitted, refreshLimit: refreshLimit);
         await using var app = await StartAsync(model, Journeys, refreshedJourneys: UpdatedJourneysWithoutSecond);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
@@ -1241,6 +1290,23 @@ public class ChatCardContractTests
                     var useRefreshed = _requests++ > 0 && refreshedJourneys is not null;
                     var body = empty ? """{"total":0,"journeys":[]}"""
                         : useRefreshed ? refreshedJourneys! : journeys;
+                    var limit = int.Parse(QueryHelpers.ParseQuery(request.RequestUri.Query)["limit"].ToString());
+                    try
+                    {
+                        using var response = JsonDocument.Parse(body);
+                        if (response.RootElement.ValueKind == JsonValueKind.Object &&
+                            response.RootElement.TryGetProperty("journeys", out var results) &&
+                            results.ValueKind == JsonValueKind.Array && results.GetArrayLength() > limit)
+                            body = JsonSerializer.Serialize(new
+                            {
+                                total = response.RootElement.GetProperty("total").GetInt32(),
+                                journeys = results.EnumerateArray().Take(limit)
+                            });
+                    }
+                    catch (JsonException)
+                    {
+                        // Return malformed fixtures as-is so the bot handles them.
+                    }
                     return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
                 case "/api/accounts/login" when purchases is not null:
                     var login = await request.Content!.ReadAsStringAsync(cancellationToken);
@@ -1354,13 +1420,15 @@ public class ChatCardContractTests
                 using var results = JsonDocument.Parse(SearchResult);
                 if (input is "Lijst van reizen" or FilteredBrowse)
                     return Respond(new TextContent("Er zijn twee reizen."));
-                if (!results.RootElement.TryGetProperty("searchId", out var searchId))
-                    return Search("earlier", mixedCase: true);
-                if (result.CallId == "mixed")
-                    return Respond(Buy("duplicate", searchId.GetString()));
-                _searchId = searchId.GetString();
+                _searchId = results.RootElement.TryGetProperty("searchId", out var searchId) ? searchId.GetString() : null;
                 if (buying)
                 {
+                    if (_searchId is null || results.RootElement.GetProperty("journeys").GetArrayLength() == 0)
+                        return result.CallId == "earlier"
+                            ? Respond(new TextContent("Geen reizen na die tijd. Wil je vroeger vertrekken?"))
+                            : Search("earlier", mixedCase: true);
+                    if (result.CallId == "mixed")
+                        return Respond(Buy("duplicate", _searchId));
                     if (unrelatedEmptySearch && result.CallId == "search")
                         return Search("late", departAfter: "23:00");
                     return result.CallId == "earlier"
@@ -1393,11 +1461,17 @@ public class ChatCardContractTests
                     : cardOnlyReply));
             }
 
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("no departures match") == true)
+                return Respond(new TextContent(NoDepartures));
+
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("no longer available") == true)
                 return Respond(new TextContent(cardOnlyReply));
 
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("ask for clarification") == true)
                 return Respond(new TextContent(Clarification));
+
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("could not be verified") == true)
+                return Respond(new TextContent(SelectionUnverified));
 
             if (shown?.CallId == "show-invalid")
                 return Respond(new TextContent(cardOnlyReply));
