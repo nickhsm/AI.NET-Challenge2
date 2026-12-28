@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using TicketServiceBot.API.Controllers;
@@ -72,6 +73,7 @@ public class ChatCardContractTests
     private const string CardRequest = "Toon de gegevens nog eens maar dan in adaptive cards.";
     private const string FreshDepartureRequest = "Toon de eerste reis volgens de nieuwste dienstregeling.";
     private const string Clarification = "Welke vertrektijden bedoel je?";
+    private const string SelectionUnverified = "Ik kan de gekozen reis niet verifiëren.";
 
     [Theory]
     [InlineData(CardRequest)]
@@ -274,6 +276,36 @@ public class ChatCardContractTests
         Assert.Contains("Trein 2 · 21/12 09:00 → 21/12 10:00", ReadCardLines(reply));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SelectingAnEarlierDeparture_WhenTheRefreshIsTruncated(bool retryStillTruncated)
+    {
+        using var model = new ScriptedModel(refreshSelection: true, refreshLimit: 1,
+            firstDepartAfter: "08:00", refreshDepartAfter: "08:00", departuresCardReference: 1);
+        var refreshed = retryStillTruncated
+            ? UpdatedJourneysWithoutSecond.Replace("\"total\":2", "\"total\":501")
+            : Journeys;
+        await using var app = await StartAsync(model, Journeys, refreshed);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Contains("Kaart 1", ReadCardLines(await PostAsync(client, CardRequest)));
+        var reply = await PostAsync(client, "Toon de tweede reis van kaart 1.");
+
+        if (retryStillTruncated)
+        {
+            Assert.Equal(SelectionUnverified, reply);
+            Assert.Equal(SelectionUnverified, await PostAsync(client, "Toon de tweede reis van kaart 1."));
+            using var search = JsonDocument.Parse(model.SearchResult!);
+            Assert.Equal(1, Assert.Single(search.RootElement.GetProperty("matchingDeparturesCardReferences")
+                .EnumerateArray()).GetInt32());
+        }
+        else
+        {
+            Assert.Contains("Trein 2 · 21/12 09:00 → 21/12 10:00", ReadCardLines(reply));
+        }
+    }
+
     [Fact]
     public async Task SelectingFromAnEarlierCardWithDifferentSearchFilters_AsksForClarification()
     {
@@ -357,15 +389,16 @@ public class ChatCardContractTests
     }
 
     [Theory]
-    [InlineData(null, null, false)]
-    [InlineData("08:00", "08:00:00", false)]
-    [InlineData("08:00", "08:00", true)]
+    [InlineData(null, null, false, null)]
+    [InlineData("08:00", "08:00:00", false, null)]
+    [InlineData("08:00", "08:00", true, null)]
+    [InlineData("08:00", "08:00", false, 1)]
     public async Task RefreshingWhenTheShownDepartureIsGone_ShowsUpdatedDeparturesAndAsksAgain(
-        string? firstDepartAfter, string? refreshDepartAfter, bool firstDateOmitted)
+        string? firstDepartAfter, string? refreshDepartAfter, bool firstDateOmitted, int? refreshLimit)
     {
         using var model = new ScriptedModel(refreshSelection: true,
             firstDepartAfter: firstDepartAfter, refreshDepartAfter: refreshDepartAfter,
-            firstDateOmitted: firstDateOmitted);
+            firstDateOmitted: firstDateOmitted, refreshLimit: refreshLimit);
         await using var app = await StartAsync(model, Journeys, UpdatedJourneysWithoutSecond);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
@@ -588,6 +621,22 @@ public class ChatCardContractTests
             Assert.Equal("/api/journeys", request.RequestUri!.AbsolutePath);
             Assert.Null(request.Headers.Authorization);
             var body = _requests++ == 0 || refreshedJourneys is null ? journeys : refreshedJourneys;
+            var limit = int.Parse(QueryHelpers.ParseQuery(request.RequestUri.Query)["limit"].ToString());
+            try
+            {
+                using var result = JsonDocument.Parse(body);
+                var results = result.RootElement.GetProperty("journeys");
+                if (results.GetArrayLength() > limit)
+                    body = JsonSerializer.Serialize(new
+                    {
+                        total = result.RootElement.GetProperty("total").GetInt32(),
+                        journeys = results.EnumerateArray().Take(limit)
+                    });
+            }
+            catch (JsonException)
+            {
+                // Return malformed fixtures as-is so the bot handles them.
+            }
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
         }
     }
@@ -659,6 +708,9 @@ public class ChatCardContractTests
 
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("ask for clarification") == true)
                 return Respond(new TextContent(Clarification));
+
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("could not be verified") == true)
+                return Respond(new TextContent(SelectionUnverified));
 
             if (shown?.CallId == "show-invalid")
                 return Respond(new TextContent(cardOnlyReply));
