@@ -171,6 +171,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                         {
                             leg.Remove("stationNames");
                             leg.Remove("intermediateArrivalTimes");
+                            leg.Remove("gtfsTripId");
+                            leg.Remove("serviceDate");
                         }
                 }
                 result["journeys"] = summaries;
@@ -216,12 +218,14 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             if (number > shown.Length)
                 return "Choose a valid journey number from a findJourneys result in this turn.";
 
-            selected = FindMatchingJourney(search.Journeys, shown[number - 1]);
+            var original = shown[number - 1];
+            selected = FindMatchingJourney(search.Journeys, original);
             if (selected is null)
             {
                 if (ReadJourneys(search.Journeys) is not { } updated)
                     return "This journey has no valid station details. Explain that the route cannot be displayed.";
-                if (search.Journeys.Count < search.Total)
+                if (search.Journeys.Count < search.Total || original.Legs.Any(MissingTripIdentity) ||
+                    updated.Any(journey => journey.Legs.Any(MissingTripIdentity)))
                     return "The returned timetable results are incomplete, so the selected journey could not be verified. Tell the traveller it could not be verified from the returned results instead of saying it is gone.";
                 turn.UpdatedDepartures = updated;
                 turn.UpdatedSearchKey = search.Key;
@@ -344,13 +348,16 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             var first = left.Legs[index];
             var second = right.Legs[index];
             if (first.From != second.From || first.To != second.To ||
-                first.TrainNumber != second.TrainNumber || first.IsBus != second.IsBus ||
-                first.Departure.Date != second.Departure.Date)
+                MissingTripIdentity(first) ||
+                first.GtfsTripId != second.GtfsTripId || first.ServiceDate != second.ServiceDate)
                 return false;
         }
 
         return true;
     }
+
+    private static bool MissingTripIdentity(JourneyLeg leg) =>
+        string.IsNullOrWhiteSpace(leg.GtfsTripId) || leg.ServiceDate is null;
 
     private static string SearchKey(
         string from,

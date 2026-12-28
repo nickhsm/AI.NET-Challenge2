@@ -212,8 +212,12 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
         Assert.Equal(2, journeys.Count);
         Assert.Equal(new DateTime(2026, 12, 22, 0, 30, 0), journeys[0].Legs[0].Departure);
         Assert.Equal(new DateTime(2026, 12, 22, 1, 30, 0), journeys[0].Legs[0].Arrival);
+        Assert.Equal("T410", journeys[0].Legs[0].GtfsTripId);
+        Assert.Equal(Monday, journeys[0].Legs[0].ServiceDate);
         Assert.Equal(new DateTime(2026, 12, 23, 0, 30, 0), journeys[1].Legs[0].Departure);
         Assert.Equal(new DateTime(2026, 12, 23, 1, 30, 0), journeys[1].Legs[0].Arrival);
+        Assert.Equal("T410", journeys[1].Legs[0].GtfsTripId);
+        Assert.Equal(new DateOnly(2026, 12, 22), journeys[1].Legs[0].ServiceDate);
     }
 
     [Fact]
@@ -231,6 +235,11 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
         Assert.Equal(new DateTime(2026, 12, 29, 0, 30, 0), journey.Legs[0].Departure);
         Assert.Equal(new DateTime(2026, 12, 29, 1, 30, 0), journey.Legs[^1].Arrival);
 
+        await Assert.ThrowsAsync<OutsideTimetableCoverageException>(() =>
+            Repository().FindJourneysAsync(
+                "Lommel", "Antwerpen-Centraal", new DateOnly(2026, 12, 29), departAfter: TimeSpan.FromHours(14)));
+        await Assert.ThrowsAsync<OutsideTimetableCoverageException>(() =>
+            Repository().FindJourneysAsync("Antwerpen-Centraal", "Lommel", new DateOnly(2026, 12, 29)));
         await Assert.ThrowsAsync<OutsideTimetableCoverageException>(() =>
             Repository().FindJourneysAsync("Lommel", "Antwerpen-Centraal", new DateOnly(2026, 12, 30)));
     }

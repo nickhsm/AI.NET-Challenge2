@@ -53,7 +53,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         if (first is null || last is null) throw new TimetableEmptyException();
 
         // The last service date's trips may run past midnight into the next calendar day.
-        var afterLastServiceDate = date == last.Value.AddDays(1)
+        var afterLastServiceDate = date.DayNumber == last.Value.DayNumber + 1
             ? await LoadDayAsync(date, stations, cancellationToken)
             : null;
         if ((date < first || date > last) &&
@@ -62,7 +62,12 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
 
         var fromStation = byName.TryGetValue(from, out var foundFrom) ? foundFrom : throw Suggest(from, stations);
         var toStation = byName.TryGetValue(to, out var foundTo) ? foundTo : throw Suggest(to, stations);
-        if (fromStation.Id == toStation.Id) return [];
+        if (fromStation.Id == toStation.Id)
+        {
+            if (afterLastServiceDate is not null)
+                throw new OutsideTimetableCoverageException(date, first.Value, last.Value);
+            return [];
+        }
 
         var day = afterLastServiceDate ?? await LoadDayAsync(date, stations, cancellationToken);
         var filters = new Filters(departAfter, departBefore, arriveAfter, arriveBefore);
@@ -94,6 +99,9 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
 
             journeys.AddRange(found.Where(journey => journey.Legs[0].Departure < earliestDeparture));
         }
+
+        if (afterLastServiceDate is not null && journeys.Count == 0)
+            throw new OutsideTimetableCoverageException(date, first.Value, last.Value);
 
         return journeys
             .OrderBy(journey => journey.Legs[0].Departure)
@@ -135,7 +143,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
                           where serviceIds.Contains(trip.ServiceId)
                           select new
                           {
-                              trip.Id,
+                              trip.GtfsTripId,
                               trip.ServiceId,
                               trip.TrainNumber,
                               IsBus = route.Type == GtfsBusRouteType || route.Type == GtfsRailReplacementBusRouteType,
@@ -152,7 +160,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
             {
                 var offset = occurrence.Offset;
                 return new Call(
-                    new TripOccurrence(row.Id, occurrence.ServiceDate),
+                    new TripOccurrence(row.GtfsTripId, occurrence.ServiceDate),
                     row.TrainNumber,
                     row.IsBus,
                     row.StationId,
@@ -261,7 +269,9 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
             .Select(stop => day.Names[stop.StationId]).ToArray(),
         leg.Alighting.IsBus,
         leg.Trip.Skip(leg.BoardIndex + 1).Take(leg.Index - leg.BoardIndex - 1)
-            .Select(stop => At(date, stop.Arrival)).ToArray());
+            .Select(stop => At(date, stop.Arrival)).ToArray(),
+        leg.Boarding.Trip.GtfsTripId,
+        leg.Boarding.Trip.ServiceDate);
 
     private static DateTime At(DateOnly date, TimeSpan time) => date.ToDateTime(TimeOnly.MinValue).Add(time);
 
@@ -301,7 +311,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         return folded.ToString();
     }
 
-    private readonly record struct TripOccurrence(int TripId, DateOnly ServiceDate);
+    private readonly record struct TripOccurrence(string GtfsTripId, DateOnly ServiceDate);
 
     private readonly record struct PendingLeg(
         List<Call> Trip,
