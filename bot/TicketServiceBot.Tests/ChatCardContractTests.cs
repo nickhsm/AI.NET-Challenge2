@@ -15,45 +15,54 @@ public class ChatCardContractTests
     private const string Journeys = """
         {"total":2,"journeys":[
           {"date":"2026-12-21","changes":0,"legs":[
-            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-21T08:00:00","arrival":"2026-12-21T12:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T1","serviceDate":"2026-12-21"}]},
+            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-21T08:00:00","arrival":"2026-12-21T12:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T1","serviceDate":"2026-12-21","boardingStopSequence":1,"alightingStopSequence":3}]},
           {"date":"2026-12-21","changes":1,"legs":[
-            {"from":"Lommel","to":"Antwerpen-Centraal","trainNumber":"2","departure":"2026-12-21T09:00:00","arrival":"2026-12-21T10:00:00","stationNames":["Lommel","Mol","Antwerpen-Centraal"],"isBus":false,"gtfsTripId":"T2","serviceDate":"2026-12-21"},
-            {"from":"Antwerpen-Centraal","to":"Oostende","trainNumber":"3","departure":"2026-12-21T10:10:00","arrival":"2026-12-21T13:00:00","stationNames":["Antwerpen-Centraal","Brugge","Oostende"],"isBus":true,"gtfsTripId":"T3","serviceDate":"2026-12-21"}]}
+            {"from":"Lommel","to":"Antwerpen-Centraal","trainNumber":"2","departure":"2026-12-21T09:00:00","arrival":"2026-12-21T10:00:00","stationNames":["Lommel","Mol","Antwerpen-Centraal"],"isBus":false,"gtfsTripId":"T2","serviceDate":"2026-12-21","boardingStopSequence":1,"alightingStopSequence":3},
+            {"from":"Antwerpen-Centraal","to":"Oostende","trainNumber":"3","departure":"2026-12-21T10:10:00","arrival":"2026-12-21T13:00:00","stationNames":["Antwerpen-Centraal","Brugge","Oostende"],"isBus":true,"gtfsTripId":"T3","serviceDate":"2026-12-21","boardingStopSequence":1,"alightingStopSequence":3}]}
         ]}
         """;
 
     private const string RefreshedJourneys = """
         {"total":2,"journeys":[
           {"date":"2026-12-21","changes":1,"legs":[
-            {"from":"Lommel","to":"Antwerpen-Centraal","trainNumber":"2","departure":"2026-12-21T09:00:00","arrival":"2026-12-21T10:00:00","stationNames":["Lommel","Mol","Antwerpen-Centraal"],"isBus":false,"gtfsTripId":"T2","serviceDate":"2026-12-21"},
-            {"from":"Antwerpen-Centraal","to":"Oostende","trainNumber":"3","departure":"2026-12-21T10:10:00","arrival":"2026-12-21T13:00:00","stationNames":["Antwerpen-Centraal","Brugge","Oostende"],"isBus":true,"gtfsTripId":"T3","serviceDate":"2026-12-21"}]},
+            {"from":"Lommel","to":"Antwerpen-Centraal","trainNumber":"2","departure":"2026-12-21T09:00:00","arrival":"2026-12-21T10:00:00","stationNames":["Lommel","Mol","Antwerpen-Centraal"],"isBus":false,"gtfsTripId":"T2","serviceDate":"2026-12-21","boardingStopSequence":1,"alightingStopSequence":3},
+            {"from":"Antwerpen-Centraal","to":"Oostende","trainNumber":"3","departure":"2026-12-21T10:10:00","arrival":"2026-12-21T13:00:00","stationNames":["Antwerpen-Centraal","Brugge","Oostende"],"isBus":true,"gtfsTripId":"T3","serviceDate":"2026-12-21","boardingStopSequence":1,"alightingStopSequence":3}]},
           {"date":"2026-12-21","changes":0,"legs":[
-            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-21T10:00:00","arrival":"2026-12-21T14:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T1","serviceDate":"2026-12-21"}]}
+            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-21T10:00:00","arrival":"2026-12-21T14:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T1","serviceDate":"2026-12-21","boardingStopSequence":1,"alightingStopSequence":3}]}
         ]}
         """;
 
     private const string UpdatedJourneysWithoutSecond = """
         {"total":2,"journeys":[
           {"date":"2026-12-21","changes":0,"legs":[
-            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-21T08:00:00","arrival":"2026-12-21T12:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T1","serviceDate":"2026-12-21"}]},
+            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-21T08:00:00","arrival":"2026-12-21T12:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T1","serviceDate":"2026-12-21","boardingStopSequence":1,"alightingStopSequence":3}]},
           {"date":"2026-12-21","changes":0,"legs":[
-            {"from":"Lommel","to":"Oostende","trainNumber":"4","departure":"2026-12-21T09:30:00","arrival":"2026-12-21T13:30:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T4","serviceDate":"2026-12-21"}]}
+            {"from":"Lommel","to":"Oostende","trainNumber":"4","departure":"2026-12-21T09:30:00","arrival":"2026-12-21T13:30:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T4","serviceDate":"2026-12-21","boardingStopSequence":1,"alightingStopSequence":3}]}
         ]}
         """;
 
     private const string ConsecutiveOccurrences = """
         {"total":2,"journeys":[
           {"date":"2026-12-22","changes":0,"legs":[
-            {"from":"Lommel","to":"Oostende","trainNumber":"410","departure":"2026-12-22T01:00:00","arrival":"2026-12-22T05:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T410","serviceDate":"2026-12-21"}]},
+            {"from":"Lommel","to":"Oostende","trainNumber":"410","departure":"2026-12-22T01:00:00","arrival":"2026-12-22T05:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T410","serviceDate":"2026-12-21","boardingStopSequence":1,"alightingStopSequence":3}]},
           {"date":"2026-12-22","changes":0,"legs":[
-            {"from":"Lommel","to":"Oostende","trainNumber":"410","departure":"2026-12-23T01:00:00","arrival":"2026-12-23T05:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T410","serviceDate":"2026-12-22"}]}
+            {"from":"Lommel","to":"Oostende","trainNumber":"410","departure":"2026-12-23T01:00:00","arrival":"2026-12-23T05:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T410","serviceDate":"2026-12-22","boardingStopSequence":1,"alightingStopSequence":3}]}
         ]}
         """;
 
     private const string ConsecutiveOccurrencesWithoutSecond = """
         {"total":1,"journeys":[
           {"date":"2026-12-22","changes":0,"legs":[
-            {"from":"Lommel","to":"Oostende","trainNumber":"410","departure":"2026-12-22T01:00:00","arrival":"2026-12-22T05:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T410","serviceDate":"2026-12-21"}]}
+            {"from":"Lommel","to":"Oostende","trainNumber":"410","departure":"2026-12-22T01:00:00","arrival":"2026-12-22T05:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T410","serviceDate":"2026-12-21","boardingStopSequence":1,"alightingStopSequence":3}]}
+        ]}
+        """;
+
+    private const string RepeatedBoardings = """
+        {"total":2,"journeys":[
+          {"date":"2026-12-21","changes":0,"legs":[
+            {"from":"Lommel","to":"Oostende","trainNumber":"410","departure":"2026-12-21T01:00:00","arrival":"2026-12-21T05:00:00","stationNames":["Lommel","Mol","Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T410","serviceDate":"2026-12-21","boardingStopSequence":1,"alightingStopSequence":5}]},
+          {"date":"2026-12-21","changes":0,"legs":[
+            {"from":"Lommel","to":"Oostende","trainNumber":"410","departure":"2026-12-21T02:00:00","arrival":"2026-12-21T05:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T410","serviceDate":"2026-12-21","boardingStopSequence":3,"alightingStopSequence":5}]}
         ]}
         """;
 
@@ -102,6 +111,7 @@ public class ChatCardContractTests
         Assert.Equal(new[]
         {
             "Vertrektijden",
+            "Kaart 1",
             "1. Lommel → Oostende · 21/12 08:00 → 21/12 12:00 · Overstappen: 0",
             "2. Lommel → Oostende · 21/12 09:00 → 21/12 13:00 · Overstappen: 1",
             "Kies een reisnummer om het traject te zien.",
@@ -277,6 +287,37 @@ public class ChatCardContractTests
         Assert.Equal(Clarification, await PostAsync(client, "Toon reis 2 van de vorige kaart."));
     }
 
+    [Theory]
+    [InlineData(1, "Trein 1 · 21/12 10:00 → 21/12 14:00")]
+    [InlineData(2, "Trein 2 · 21/12 09:00 → 21/12 10:00")]
+    [InlineData(3, null)]
+    [InlineData(null, null)]
+    public async Task SelectingAfterTwoCardsWithTheSameFilters_UsesTheReferencedCard(int? reference, string? expectedLeg)
+    {
+        using var model = new ScriptedModel(refreshSelection: true, showSecondDeparturesCard: true,
+            departuresCardReference: reference);
+        await using var app = await StartAsync(model, Journeys, RefreshedJourneys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        var first = ReadCardLines(await PostAsync(client, CardRequest));
+        var second = ReadCardLines(await PostAsync(client, CardRequest));
+        Assert.Contains("1. Lommel → Oostende · 21/12 08:00 → 21/12 12:00 · Overstappen: 0", first);
+        Assert.Contains("1. Lommel → Oostende · 21/12 09:00 → 21/12 13:00 · Overstappen: 1", second);
+
+        var request = reference is { } number ? $"Toon de eerste reis van kaart {number}." : "Toon de eerste reis.";
+        var reply = await PostAsync(client, request);
+
+        if (expectedLeg is null)
+            Assert.Equal(Clarification, reply);
+        else
+            Assert.Contains(expectedLeg, ReadCardLines(reply));
+        Assert.Contains("Kaart 1", first);
+        Assert.Contains("Kaart 2", second);
+        using var search = JsonDocument.Parse(model.SearchResult!);
+        Assert.Equal([1, 2], search.RootElement.GetProperty("matchingDeparturesCardReferences").EnumerateArray()
+            .Select(card => card.GetInt32()));
+    }
+
     [Fact]
     public async Task SelectingAnotherDepartureFromTheShownCard_KeepsItsNumbering()
     {
@@ -334,6 +375,7 @@ public class ChatCardContractTests
         Assert.Equal(new[]
         {
             "Vertrektijden",
+            "Kaart 2",
             "1. Lommel → Oostende · 21/12 08:00 → 21/12 12:00 · Overstappen: 0",
             "2. Lommel → Oostende · 21/12 09:30 → 21/12 13:30 · Overstappen: 0",
             "Kies een reisnummer om het traject te zien."
@@ -364,6 +406,23 @@ public class ChatCardContractTests
     }
 
     [Fact]
+    public async Task SelectingALaterBoardingOfTheSameTrip_ShowsOnlyStationsFromThatBoarding()
+    {
+        using var model = new ScriptedModel(refreshSelection: true);
+        await using var app = await StartAsync(model, RepeatedBoardings);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        var shown = ReadCardLines(await PostAsync(client, CardRequest));
+        Assert.Contains("2. Lommel → Oostende · 21/12 02:00 → 21/12 05:00 · Overstappen: 0", shown);
+
+        var reply = await PostAsync(client, "Toon de tweede reis van de vorige kaart.");
+        Assert.Equal(new[]
+        {
+            "Lommel → Oostende", "Trein 410 · 21/12 02:00 → 21/12 05:00", "Lommel", "Brecht", "Oostende"
+        }, ReadCardLines(reply));
+    }
+
+    [Fact]
     public async Task SelectingGoneOccurrence_ShowsUpdatedDeparturesAndAsksAgain()
     {
         using var model = new ScriptedModel(refreshSelection: true, searchDate: "2026-12-22");
@@ -376,6 +435,7 @@ public class ChatCardContractTests
         Assert.Equal(new[]
         {
             "Vertrektijden",
+            "Kaart 2",
             "1. Lommel → Oostende · 22/12 01:00 → 22/12 05:00 · Overstappen: 0",
             "Kies een reisnummer om het traject te zien."
         }, ReadCardLines(reply));
@@ -476,6 +536,8 @@ public class ChatCardContractTests
     [InlineData("isBus", "oldIsBus")]
     [InlineData("gtfsTripId", "oldGtfsTripId")]
     [InlineData("serviceDate", "oldServiceDate")]
+    [InlineData("boardingStopSequence", "oldBoardingStopSequence")]
+    [InlineData("alightingStopSequence", "oldAlightingStopSequence")]
     public async Task MissingLegDetails_DoNotProduceAPartialCard(string property, string oldProperty)
     {
         using var model = new ScriptedModel();
@@ -534,7 +596,8 @@ public class ChatCardContractTests
         bool selectJourney = true, bool? asCard = null, bool searchTwice = false,
         bool invalidShowAfterValid = false, bool refreshSelection = false, int? refreshLimit = null,
         string? firstDepartAfter = null, string? refreshDepartAfter = null, bool firstDateOmitted = false,
-        bool lowercaseRefresh = false, string searchDate = "2026-12-21") : IChatClient
+        bool lowercaseRefresh = false, string searchDate = "2026-12-21",
+        bool showSecondDeparturesCard = false, int? departuresCardReference = null) : IChatClient
     {
         private string? _searchId;
         private int _refreshSearches;
@@ -548,7 +611,9 @@ public class ChatCardContractTests
             if (last.Role == ChatRole.User && (last.Text.StartsWith("Toon") || last.Text.StartsWith("Waar stopt") ||
                 last.Text == "Lijst van reizen"))
             {
-                var callId = refreshSelection && _refreshSearches++ > 0 ? "refresh" : "search";
+                var callId = refreshSelection && _refreshSearches++ >= (showSecondDeparturesCard ? 2 : 1)
+                    ? "refresh"
+                    : "search";
                 return Search(callId, "Oostende");
             }
 
@@ -631,6 +696,8 @@ public class ChatCardContractTests
             var arguments = new Dictionary<string, object?> { ["searchId"] = _searchId, ["number"] = number };
             if (fromEarlierCard)
                 arguments["fromEarlierCard"] = true;
+            if (departuresCardReference is { } reference)
+                arguments["departuresCardReference"] = reference;
             return Respond(new FunctionCallContent(callId, "showJourney", arguments));
         }
 

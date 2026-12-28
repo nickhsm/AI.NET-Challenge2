@@ -53,13 +53,14 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return PlainText(reply.Text);
 
             var companion = IsAdaptiveCard(reply.Text) ? "" : reply.Text;
+            if (reply.DeparturesCardReference is { } reference)
+                return textOnly
+                    ? PlainText(JourneyCardBuilder.PlainTextDepartures(journeys, companion, reference))
+                    : JourneyCardBuilder.BuildDepartures(journeys, companion, reference);
+
             if (textOnly)
-                return PlainText(reply.ShowDepartures
-                    ? JourneyCardBuilder.PlainTextDepartures(journeys, companion)
-                    : JourneyCardBuilder.PlainText(journeys[0], companion));
-            return reply.ShowDepartures
-                ? JourneyCardBuilder.BuildDepartures(journeys, companion)
-                : JourneyCardBuilder.Build(journeys, companion);
+                return PlainText(JourneyCardBuilder.PlainText(journeys[0], companion));
+            return JourneyCardBuilder.Build(journeys[0], companion);
         }
         finally
         {
