@@ -47,6 +47,7 @@ internal sealed record TimeWindow(
         string? departAfter = null, departBefore = null, arriveAfter = null, arriveBefore = null;
         var ambiguous = false;
         var unqualified = false;
+        var exclusiveDepartureCutoff = false;
         var invalid = UnparsedTime.IsMatch(WithoutExpressions(input));
         foreach (Match match in RequestedExpression.Matches(input))
         {
@@ -70,12 +71,14 @@ internal sealed record TimeWindow(
             }
             else
             {
+                exclusiveDepartureCutoff |= upper is not null && bound is not ("om" or "at");
                 invalid |= !TrySetBound(ref departAfter, lower);
                 invalid |= !TrySetBound(ref departBefore, upper);
             }
         }
 
         invalid |= (departBefore is not null && !LowerBoundSatisfied(departBefore, departAfter)) ||
+                   (exclusiveDepartureCutoff && departBefore == departAfter) ||
                    (arriveBefore is not null && !LowerBoundSatisfied(arriveBefore, arriveAfter));
         ambiguous |= unqualified && (arriveAfter is not null || arriveBefore is not null);
         var window = new TimeWindow(departAfter, departBefore, arriveAfter, arriveBefore);

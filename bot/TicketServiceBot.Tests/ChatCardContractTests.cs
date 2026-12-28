@@ -608,8 +608,12 @@ public class ChatCardContractTests
         Assert.True(Guid.TryParse(purchase.RootElement.GetProperty("operationId").GetString(), out _));
     }
 
-    [Fact]
-    public async Task Purchase_WithExactDepartureTime_SendsBothBoundsAndBuys()
+    [Theory]
+    [InlineData("om 08:00 te vertrekken", true)]
+    [InlineData("vanaf 08:00 maar voor 08:00", false)]
+    [InlineData("tussen 08:00 en 08:00:00", false)]
+    [InlineData("om 08:00 te vertrekken maar voor 08:00", false)]
+    public async Task Purchase_WithEqualDepartureBounds_RequiresAnExactDeparture(string time, bool buys)
     {
         using var model = new ScriptedModel(exactDeparture: true);
         var purchases = new List<string>();
@@ -617,7 +621,14 @@ public class ChatCardContractTests
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
         await PostAsync(client, "$login user@example.com");
 
-        var reply = await PostAsync(client, "Koop een dagticket van Lommel naar Oostende op 21 december 2026 om 08:00 te vertrekken.");
+        var reply = await PostAsync(client, $"Koop een dagticket van Lommel naar Oostende op 21 december 2026 {time}.");
+
+        if (!buys)
+        {
+            Assert.Equal(TimeWindow.InvalidTimePrompt, reply);
+            Assert.Empty(purchases);
+            return;
+        }
 
         Assert.Equal("Dagticket ticket-1 gekocht: Lommel → Oostende op 21/12/2026.", reply);
         using var purchase = JsonDocument.Parse(Assert.Single(purchases));
