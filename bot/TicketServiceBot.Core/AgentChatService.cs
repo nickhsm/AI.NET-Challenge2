@@ -52,13 +52,17 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return PlainText(reply.Text);
 
             var companion = IsAdaptiveCard(reply.Text) ? "" : reply.Text;
-            if (reply.TextOnly)
-                return PlainText(reply.ShowDepartures
-                    ? JourneyCardBuilder.PlainTextDepartures(journeys, companion)
-                    : JourneyCardBuilder.PlainText(journeys[0], companion));
-            return reply.ShowDepartures
-                ? JourneyCardBuilder.BuildDepartures(journeys, companion)
-                : JourneyCardBuilder.Build(journeys, companion);
+            if (reply.Departures is not { } departures)
+                return reply.TextOnly
+                    ? PlainText(JourneyCardBuilder.PlainText(journeys[0], companion))
+                    : JourneyCardBuilder.BuildRoute(journeys[0], companion);
+
+            var (response, shown) = reply.TextOnly
+                ? (PlainText(JourneyCardBuilder.PlainTextDepartures(journeys, companion)), journeys.Length)
+                : JourneyCardBuilder.BuildDepartures(journeys, departures.Total, companion);
+            session.Timetable.SearchKey = departures.Key;
+            session.Timetable.Journeys = journeys[..shown];
+            return response;
         }
         finally
         {

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
@@ -116,6 +117,56 @@ public class ChatCardContractTests
             "Kies een reisnummer om het traject te zien.",
             DepartureAnswer
         }, ReadCardLines(await PostAsync(client, message)));
+    }
+
+    [Fact]
+    public async Task LargeDepartureCard_FitsTheSizeBudgetAndOnlyDisplayedNumbersCanBeSelected()
+    {
+        const int total = 500;
+        var departures = new JsonArray();
+        var start = new DateTime(2026, 12, 21, 8, 0, 0);
+        for (var index = 0; index < total; index++)
+        {
+            var from = index < 12 ? "Lommel " + new string('é', 650) : "Lommel";
+            departures.Add(JsonSerializer.SerializeToNode(new
+            {
+                legs = new[]
+                {
+                    new
+                    {
+                        from, to = "Oostende", trainNumber = (index + 1).ToString(),
+                        departure = start.AddMinutes(index), arrival = start.AddMinutes(index + 60),
+                        stationNames = new[] { from, "Oostende" }, isBus = false,
+                        gtfsTripId = $"T{index + 1}", serviceDate = "2026-12-21"
+                    }
+                }
+            }));
+        }
+
+        var original = new JsonObject { ["total"] = total, ["journeys"] = departures }.ToJsonString();
+        var first = departures[0];
+        departures.RemoveAt(0);
+        departures.Insert(1, first);
+        var refreshed = $$"""{"total":{{total}},"journeys":{{departures.ToJsonString()}}}""";
+        using var model = new ScriptedModel(refreshSelection: true, firstLimit: total, refreshLimit: 20);
+        await using var app = await StartAsync(model, original, refreshed);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        var reply = await PostAsync(client, CardRequest);
+        Assert.InRange(Encoding.Unicode.GetByteCount(reply), 1, 80 * 1024);
+        var lines = ReadCardLines(reply);
+        var shown = lines.Skip(1).TakeWhile((line, index) => line.StartsWith($"{index + 1}. ")).ToArray();
+        Assert.InRange(shown.Length, 2, 19);
+        Assert.Contains($"{total - shown.Length} departures omitted. Narrow the search to see other departures.", lines);
+
+        for (var number = 1; number <= shown.Length; number++)
+        {
+            Assert.Contains($"21/12 {start.AddMinutes(number - 1):HH:mm}", shown[number - 1]);
+            Assert.Contains($"Trein {number}", ReadCardLines(await PostAsync(client, $"Toon reis {number}")));
+        }
+
+        Assert.Equal("Kies een geldig reisnummer van de eerdere kaart.",
+            await PostAsync(client, $"Toon reis {shown.Length + 1}"));
     }
 
     [Theory]
@@ -391,6 +442,30 @@ public class ChatCardContractTests
             "○ Brugge",
             "● Oostende"
         }, ReadCardLines(reply));
+    }
+
+    [Fact]
+    public async Task SelectingAnEarlierCardNumberAfterChangingFilters_AsksForClarification()
+    {
+        using var model = new ScriptedModel(refreshSelection: true,
+            firstDepartAfter: "08:00", refreshDepartAfter: "08:01");
+        await using var app = await StartAsync(model, Journeys, RefreshedJourneys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Contains("2. Lommel → Oostende · 21/12 09:00 → 21/12 13:00 · Overstappen: 1",
+            ReadCardLines(await PostAsync(client, CardRequest)));
+        Assert.Equal("Welke reis bedoel je?", await PostAsync(client, CardRequest));
+    }
+
+    [Fact]
+    public async Task FreshSelectionWithTheSameFilters_UsesTheCurrentNumbering()
+    {
+        using var model = new ScriptedModel(refreshSelection: true, fromEarlierCard: false);
+        await using var app = await StartAsync(model, Journeys, RefreshedJourneys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, CardRequest);
+        Assert.Contains("Trein 1", ReadCardLines(await PostAsync(client, CardRequest)));
     }
 
     [Fact]
@@ -681,7 +756,7 @@ public class ChatCardContractTests
         bool selectJourney = true, bool? asCard = null, bool searchTwice = false,
         bool invalidShowAfterValid = false, bool refreshSelection = false, int? refreshLimit = null,
         string? firstDepartAfter = null, string? refreshDepartAfter = null, bool firstDateOmitted = false,
-        string refreshTo = "Oostende") : IChatClient
+        string refreshTo = "Oostende", bool fromEarlierCard = true, int? firstLimit = null) : IChatClient
     {
         private string? _searchId;
         private int _refreshSearches;
@@ -710,11 +785,13 @@ public class ChatCardContractTests
                     return Respond(new TextContent(DepartureAnswer));
 
                 using var results = JsonDocument.Parse(SearchResult);
-                if (messages.Last(message => message.Role == ChatRole.User).Text == "Lijst van reizen")
+                var input = messages.Last(message => message.Role == ChatRole.User).Text;
+                if (input == "Lijst van reizen")
                     return Respond(new TextContent("Er zijn twee reizen."));
 
                 _searchId = results.RootElement.GetProperty("searchId").GetString();
-                return Show("show");
+                var number = input.StartsWith("Toon reis ") ? int.Parse(input["Toon reis ".Length..]) : 2;
+                return Show("show", number, result.CallId == "refresh" && fromEarlierCard);
             }
 
             if (last.Role == ChatRole.User && last.Text == "Hergebruik")
@@ -739,6 +816,12 @@ public class ChatCardContractTests
 
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("could not be verified") == true)
                 return Respond(new TextContent("De reis kon niet geverifieerd worden."));
+
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("ask for clarification") == true)
+                return Respond(new TextContent("Welke reis bedoel je?"));
+
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("valid journey number from the earlier") == true)
+                return Respond(new TextContent("Kies een geldig reisnummer van de eerdere kaart."));
 
             if (shown?.CallId == "show-invalid")
                 return Respond(new TextContent(cardOnlyReply));
@@ -765,13 +848,18 @@ public class ChatCardContractTests
                 arguments["departAfter"] = firstDepartAfter;
             if (callId == "refresh" && refreshDepartAfter is not null)
                 arguments["departAfter"] = refreshDepartAfter;
-            if (callId == "refresh" && refreshLimit is not null)
-                arguments["limit"] = refreshLimit;
+            if ((callId == "refresh" ? refreshLimit : firstLimit) is { } limit)
+                arguments["limit"] = limit;
             return Respond(new FunctionCallContent(callId, "findJourneys", arguments));
         }
 
-        private Task<ChatResponse> Show(string callId) => Respond(new FunctionCallContent(
-            callId, "showJourney", new Dictionary<string, object?> { ["searchId"] = _searchId, ["number"] = 2 }));
+        private Task<ChatResponse> Show(string callId, int number = 2, bool fromEarlier = false)
+        {
+            var arguments = new Dictionary<string, object?> { ["searchId"] = _searchId, ["number"] = number };
+            if (fromEarlier)
+                arguments["fromEarlierCard"] = true;
+            return Respond(new FunctionCallContent(callId, "showJourney", arguments));
+        }
 
         private static Task<ChatResponse> Respond(AIContent content) =>
             Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, [content])));

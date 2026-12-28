@@ -6,14 +6,44 @@ namespace TicketServiceBot.Core.AdaptiveCardBuilders;
 
 internal static class JourneyCardBuilder
 {
-    public static string Build(JourneyDetails[] journeys, string companionText)
-    {
-        var body = journeys.Length == 1 ? Route(journeys[0]) : Departures(journeys);
-        return Serialize(body, companionText);
-    }
+    // Leave room for the Teams activity envelope under its 100 KB message limit.
+    private const int MaxDeparturesCardLength = 80 * 1024 / sizeof(char);
 
-    public static string BuildDepartures(JourneyDetails[] journeys, string companionText) =>
-        Serialize(Departures(journeys), companionText);
+    public static string BuildRoute(JourneyDetails journey, string companionText) =>
+        Serialize(Route(journey), companionText);
+
+    public static (string Card, int Shown) BuildDepartures(JourneyDetails[] journeys, int total, string companionText)
+    {
+        total = Math.Max(total, journeys.Length);
+        string Page(int shown) => Serialize(Departures(journeys, shown, total - shown), companionText);
+
+        if (Page(1).Length > MaxDeparturesCardLength)
+            companionText = "";
+
+        var full = Page(journeys.Length);
+        if (full.Length <= MaxDeparturesCardLength)
+            return (full, journeys.Length);
+
+        var best = Page(0);
+        var low = 1;
+        var high = journeys.Length - 1;
+        while (low <= high)
+        {
+            var shown = low + (high - low) / 2;
+            var card = Page(shown);
+            if (card.Length <= MaxDeparturesCardLength)
+            {
+                best = card;
+                low = shown + 1;
+            }
+            else
+            {
+                high = shown - 1;
+            }
+        }
+
+        return (best, high);
+    }
 
     private static string Serialize(List<object> body, string companionText)
     {
@@ -110,7 +140,9 @@ internal static class JourneyCardBuilder
 
         return new
         {
-            type = "ColumnSet", spacing = "small", separator,
+            type = "ColumnSet",
+            spacing = "small",
+            separator,
             columns = new object[]
             {
                 new { type = "Column", width = 2, items = new[] { new { type = "TextBlock", text = label, weight, wrap = true } } },
@@ -148,15 +180,18 @@ internal static class JourneyCardBuilder
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && uri.UserInfo.Length == 0
             ? uri.AbsoluteUri : null;
 
-    private static List<object> Departures(JourneyDetails[] journeys)
+    private static List<object> Departures(JourneyDetails[] journeys, int shown, int omitted)
     {
         var body = new List<object>
         {
             new { type = "TextBlock", text = "Vertrektijden", size = "Large", weight = "Bolder", wrap = true }
         };
-        for (var index = 0; index < journeys.Length; index++)
+        for (var index = 0; index < shown; index++)
             body.Add(new { type = "TextBlock", text = DepartureLine(journeys[index], index + 1), wrap = true });
-        body.Add(new { type = "TextBlock", text = "Kies een reisnummer om het traject te zien.", wrap = true });
+        if (omitted > 0)
+            body.Add(new { type = "TextBlock", text = $"{omitted} departures omitted. Narrow the search to see other departures.", wrap = true });
+        if (shown > 0)
+            body.Add(new { type = "TextBlock", text = "Kies een reisnummer om het traject te zien.", wrap = true });
         return body;
     }
 

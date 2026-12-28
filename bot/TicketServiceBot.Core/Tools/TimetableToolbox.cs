@@ -17,7 +17,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     };
     private readonly AsyncLocal<JourneyTurn?> _turn = new();
 
-    internal async Task<(string Text, JourneyDetails[]? CardJourneys, bool ShowDepartures, bool TextOnly)> RunJourneyTurnAsync(
+    internal async Task<(string Text, JourneyDetails[]? CardJourneys, (string Key, int Total)? Departures, bool TextOnly)> RunJourneyTurnAsync(
         bool plainTextRequested, TimetableSessionState state, Func<Task<string>> run)
     {
         var previous = _turn.Value;
@@ -30,39 +30,28 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             if (turn.SelectionAttempted)
             {
                 if (turn.Selected is { } selected)
-                {
-                    Clear(state);
-                    return (text, [selected], false, textOnly);
-                }
+                    return (text, [selected], null, textOnly);
 
                 if (turn.UpdatedDepartures is { } updated)
-                {
-                    Remember(state, turn.UpdatedSearchKey!, updated);
-                    return (text, updated, true, textOnly);
-                }
+                    return (text, updated, (turn.UpdatedSearchKey!, updated.Length), textOnly);
 
-                return (text, null, false, textOnly);
+                return (text, null, null, textOnly);
             }
 
             if (textOnly)
-                return (text, null, false, true);
+                return (text, null, null, true);
 
             // shortcut: skip automatic cards for ambiguous multi-search turns; use showJourney to select explicitly.
             if (turn.Searches.Count == 1 &&
                 turn.Searches.Values.Single() is { } search)
             {
                 if (ReadJourneys(search.Journeys) is not { } journeys)
-                    return (text, null, false, false);
+                    return (text, null, null, false);
 
-                if (journeys.Length > 1)
-                    Remember(state, search.Key, journeys);
-                else
-                    Clear(state);
-
-                return (text, journeys, false, false);
+                return (text, journeys, journeys.Length > 1 ? (search.Key, search.Total) : null, false);
             }
 
-            return (text, null, false, textOnly);
+            return (text, null, null, textOnly);
         }
         finally
         {
@@ -203,7 +192,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         return todayEmpty ? tomorrow : $"{result}\n{tomorrow}";
     }
 
-    public string ShowJourney(string searchId, int number)
+    public string ShowJourney(string searchId, int number, bool fromEarlierCard = false)
     {
         if (_turn.Value is not { } turn)
             return "A journey can only be shown during a chat turn.";
@@ -213,10 +202,13 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             return "Choose a valid journey number from a findJourneys result in this turn.";
 
         JourneyDetails? selected;
-        if (turn.State is { Journeys: { } shown } && turn.State.SearchKey == search.Key)
+        if (fromEarlierCard)
         {
+            if (turn.State is not { Journeys: { } shown } || turn.State.SearchKey != search.Key)
+                return "This search does not match the earlier departures card; ask for clarification.";
+
             if (number > shown.Length)
-                return "Choose a valid journey number from a findJourneys result in this turn.";
+                return "Ask the traveller to choose a valid journey number from the earlier departures card.";
 
             var original = shown[number - 1];
             selected = FindMatchingJourney(search.Journeys, original);
@@ -394,18 +386,6 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         }
 
         return value.Trim();
-    }
-
-    private static void Remember(TimetableSessionState state, string searchKey, JourneyDetails[] journeys)
-    {
-        state.SearchKey = searchKey;
-        state.Journeys = journeys;
-    }
-
-    private static void Clear(TimetableSessionState state)
-    {
-        state.SearchKey = null;
-        state.Journeys = null;
     }
 
     private sealed record JourneySearch(string Key, JsonArray Journeys, int Total);
