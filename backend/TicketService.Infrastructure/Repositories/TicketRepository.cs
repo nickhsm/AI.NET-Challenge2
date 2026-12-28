@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using TicketService.Domain.Entities;
 using TicketService.Infrastructure.DbContexts;
+using TicketService.Infrastructure.Exceptions;
 
 namespace TicketService.Infrastructure.Repositories;
 
@@ -19,10 +20,22 @@ public class TicketRepository(TicketServiceDbContext db, ITimetableRepository ti
         TimeSpan? arriveBefore,
         CancellationToken cancellationToken)
     {
+        // Parsed times are compared at second precision; null on a stored ticket means its original bounds are unknown.
+        var timeBounds = FormattableString.Invariant(
+            $"{departAfter?.Ticks}/{departBefore?.Ticks}/{arriveAfter?.Ticks}/{arriveBefore?.Ticks}");
+
+        Ticket Replay(Ticket previous) =>
+            previous.From.Equals(from, StringComparison.OrdinalIgnoreCase) &&
+            previous.To.Equals(to, StringComparison.OrdinalIgnoreCase) &&
+            previous.Date == date &&
+            previous.PurchaseTimeBounds == timeBounds
+                ? previous
+                : throw new TicketOperationConflictException();
+
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var existing = await db.Tickets.AsNoTracking()
             .SingleOrDefaultAsync(t => t.AccountId == accountId && t.OperationId == operationId, cancellationToken);
-        if (existing is not null) return existing;
+        if (existing is not null) return Replay(existing);
 
         // The reseed truncates StopTimes first; hold a read lock so it can't change the timetable during purchase.
         await db.Database.ExecuteSqlRawAsync("LOCK TABLE \"StopTimes\" IN ACCESS SHARE MODE", cancellationToken);
@@ -38,19 +51,25 @@ public class TicketRepository(TicketServiceDbContext db, ITimetableRepository ti
             OperationId = operationId,
             From = legs[0].From,
             To = legs[^1].To,
-            Date = date
+            Date = date,
+            PurchaseTimeBounds = timeBounds
         };
         db.Tickets.Add(ticket);
         try
         {
             await db.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateException exception) when (exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        catch (DbUpdateException exception) when (exception.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation,
+            ConstraintName: "IX_Tickets_AccountId_OperationId"
+        })
         {
             await transaction.RollbackAsync(cancellationToken);
             db.Entry(ticket).State = EntityState.Detached;
-            return await db.Tickets.AsNoTracking()
+            var winner = await db.Tickets.AsNoTracking()
                 .SingleAsync(t => t.AccountId == accountId && t.OperationId == operationId, cancellationToken);
+            return Replay(winner);
         }
 
         await transaction.CommitAsync(cancellationToken);

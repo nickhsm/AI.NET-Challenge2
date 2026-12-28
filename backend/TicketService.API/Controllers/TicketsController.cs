@@ -35,6 +35,10 @@ public class TicketsController(ITicketRepository tickets) : ControllerBase
 
             return StatusCode(StatusCodes.Status201Created, new TicketDto(ticket.Id, ticket.From, ticket.To, ticket.Date));
         }
+        catch (TicketOperationConflictException exception)
+        {
+            return Problem(statusCode: StatusCodes.Status409Conflict, title: "operation-id-conflict", detail: exception.Message);
+        }
         catch (UnknownStationException exception)
         {
             return Problem(statusCode: StatusCodes.Status422UnprocessableEntity, title: "unknown-station", detail: exception.Message,

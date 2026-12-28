@@ -4,9 +4,15 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using TicketService.Contracts.Accounts;
+using TicketService.Contracts.Tickets;
+using TicketService.Domain.Entities;
+using TicketService.Infrastructure.DbContexts;
 using TicketService.Infrastructure.Seeder;
 
 namespace TicketService.Tests;
@@ -299,6 +305,78 @@ public class TicketsApiTests(TestDatabase database) : IClassFixture<TestDatabase
         await AssertRejectedAsync(response, HttpStatusCode.BadRequest, "invalid-ticket");
     }
 
+    [Theory]
+    [InlineData(false, "antwerpen-centraal", "07:59:59", false)]
+    [InlineData(false, "mol", "8:00", false)]
+    [InlineData(true, "antwerpen-centraal", "07:59:59", false)]
+    [InlineData(true, "mol", "8:00", false)]
+    [InlineData(true, "antwerpen-centraal", "8:00", true)]
+    public async Task Purchase_ReplaysOnlyMatchingParameters(bool overlap, string retryTo, string retryDeparture, bool matches)
+    {
+        await SeedAsync();
+        using var factory = CreateFactory(overlap ? new OverlapTicketInserts() : null);
+        using var client = factory.CreateClient();
+        var buyer = await LoginAsync(client, "buyer@example.com");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", buyer.ToString());
+        var operationId = Guid.NewGuid();
+        var request = new { from = "Lommel", to = "Antwerpen-Centraal", date = TravelDate, operationId, departAfter = "08:00:00" };
+        var retry = new { from = " lommel ", to = retryTo, date = TravelDate, operationId, departAfter = retryDeparture };
+        var firstPost = client.PostAsJsonAsync("/api/tickets", request);
+        if (!overlap)
+            await firstPost;
+        var retryPost = client.PostAsJsonAsync("/api/tickets", retry);
+        using var first = await firstPost;
+        using var second = await retryPost;
+
+        await using var db = database.NewContext();
+        var stored = await db.Tickets.SingleAsync();
+        if (matches)
+        {
+            Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+            Assert.Equal(HttpStatusCode.Created, second.StatusCode);
+            Assert.Equal(stored.Id, (await first.Content.ReadFromJsonAsync<TicketDto>())!.Id);
+            Assert.Equal(stored.Id, (await second.Content.ReadFromJsonAsync<TicketDto>())!.Id);
+        }
+        else
+        {
+            var winner = first.StatusCode == HttpStatusCode.Created ? first : second;
+            var loser = winner == first ? second : first;
+            Assert.Equal(HttpStatusCode.Created, winner.StatusCode);
+            Assert.Equal(stored.Id, (await winner.Content.ReadFromJsonAsync<TicketDto>())!.Id);
+            Assert.Equal(HttpStatusCode.Conflict, loser.StatusCode);
+            var problem = await loser.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("operation-id-conflict", problem.GetProperty("title").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task Purchase_DoesNotReplayATicketWithUnknownOriginalBounds()
+    {
+        await SeedAsync();
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        var buyer = await LoginAsync(client, "buyer@example.com");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", buyer.ToString());
+        var operationId = Guid.NewGuid();
+        await using var db = database.NewContext();
+        db.Tickets.Add(new Ticket
+        {
+            Id = Guid.NewGuid(),
+            AccountId = buyer,
+            OperationId = operationId,
+            From = "Lommel",
+            To = "Antwerpen-Centraal",
+            Date = TravelDate
+        });
+        await db.SaveChangesAsync();
+
+        using var response = await client.PostAsJsonAsync("/api/tickets",
+            new { from = "Lommel", to = "Antwerpen-Centraal", date = TravelDate, operationId });
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(1, await db.Tickets.CountAsync());
+    }
+
     private async Task AssertRejectedAsync(HttpResponseMessage response, HttpStatusCode status, string title)
     {
         Assert.Equal(status, response.StatusCode);
@@ -313,8 +391,33 @@ public class TicketsApiTests(TestDatabase database) : IClassFixture<TestDatabase
         Assert.False(await db.Tickets.AnyAsync());
     }
 
-    private WebApplicationFactory<Program> CreateFactory() => new WebApplicationFactory<Program>()
-        .WithWebHostBuilder(builder => builder.UseSetting("ConnectionStrings:Default", database.Context.Database.GetConnectionString()));
+    private WebApplicationFactory<Program> CreateFactory(SaveChangesInterceptor? interceptor = null) =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:Default", database.Context.Database.GetConnectionString());
+            if (interceptor is not null)
+                builder.ConfigureTestServices(services =>
+                    services.AddDbContext<TicketServiceDbContext>(options => options.AddInterceptors(interceptor)));
+        });
+
+    private sealed class OverlapTicketInserts : SaveChangesInterceptor
+    {
+        private readonly TaskCompletionSource _bothReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _ready;
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context!.ChangeTracker.Entries<Ticket>().Any(entry => entry.State == EntityState.Added))
+            {
+                if (Interlocked.Increment(ref _ready) == 2)
+                    _bothReady.SetResult();
+                await _bothReady.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+            }
+
+            return result;
+        }
+    }
 
     private async Task SeedAsync(string connectionDeparture = "09:05")
     {
