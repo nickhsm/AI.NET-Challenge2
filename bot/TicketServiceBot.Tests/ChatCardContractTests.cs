@@ -806,6 +806,40 @@ public class ChatCardContractTests
     }
 
     [Theory]
+    [InlineData("before", "08:00:00", null, false)]
+    [InlineData("before", "08:00:00", "08:00", false)]
+    [InlineData("before", "07:59:59", null, true)]
+    [InlineData("by", "08:00:00", null, true)]
+    [InlineData("at", "08:00:00", "08:00", true)]
+    public async Task Purchase_RespectsTheRequestedArrivalCutoff(string wording, string arrival, string? lower, bool buys)
+    {
+        using var model = new ScriptedModel(arriveAfterFilter: lower, arriveBeforeFilter: "08:00");
+        var purchases = new List<string>();
+        var journeys = ConsecutiveOccurrencesWithoutSecond.Replace("2026-12-22", "2026-12-21")
+            .Replace("T05:00:00", $"T{arrival}");
+        await using var app = await StartAsync(model, journeys, purchases,
+            emptyQuery: arrival == "08:00:00" ? "arriveBefore=07:59:59" : null);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        var reply = await PostAsync(client,
+            $"Buy a day ticket from Lommel to Oostende on 21 December 2026 arriving {wording} 08:00.");
+
+        if (!buys)
+        {
+            Assert.Empty(purchases);
+            return;
+        }
+
+        Assert.StartsWith("Dagticket ticket-1 gekocht:", reply);
+        using var purchase = JsonDocument.Parse(Assert.Single(purchases));
+        Assert.Equal(wording == "before" ? "07:59:59" : "08:00",
+            purchase.RootElement.GetProperty("arriveBefore").GetString());
+        if (lower is not null)
+            Assert.Equal(lower, purchase.RootElement.GetProperty("arriveAfter").GetString());
+    }
+
+    [Theory]
     [InlineData(true, ConditionalPurchase, false)]
     [InlineData(false, ConditionalPurchase, false)]
     [InlineData(true, IndirectPurchase, true)]
@@ -1087,8 +1121,8 @@ public class ChatCardContractTests
     [Theory]
     [InlineData(true, HttpStatusCode.UnprocessableEntity, "no-journey", "Er is geen ticket gekocht: er rijdt geen treinverbinding tussen deze stations op die datum.")]
     [InlineData(false, HttpStatusCode.UnprocessableEntity, "unknown-station", "Er is geen ticket gekocht: een van de stations is onbekend.")]
-    [InlineData(true, HttpStatusCode.InternalServerError, "server-error", "De ticketdienst kon de aankoop niet bevestigen. Het ticket is mogelijk wel gekocht; koop het niet opnieuw zonder dit te controleren.")]
-    [InlineData(true, HttpStatusCode.Created, "bad-receipt", "De ticketdienst bevestigde de aankoop, maar stuurde geen bruikbaar aankoopbewijs. Koop het ticket niet opnieuw zonder dit te controleren.")]
+    [InlineData(true, HttpStatusCode.InternalServerError, "server-error", "De ticketdienst kon de aankoop niet bevestigen. Het ticket is mogelijk wel gekocht; koop het niet opnieuw zonder dit te controleren. Gebruik $retry om dezelfde aankoop opnieuw op te vragen.")]
+    [InlineData(true, HttpStatusCode.Created, "bad-receipt", "De ticketdienst bevestigde de aankoop, maar stuurde geen bruikbaar aankoopbewijs. Koop het ticket niet opnieuw zonder dit te controleren. Gebruik $retry om dezelfde aankoop opnieuw op te vragen.")]
     public async Task PurchaseErrors_ReturnDutchTextWithoutSendingRawResultsToTheModel(bool loggedIn,
         HttpStatusCode status, string problem, string expected)
     {
@@ -1112,11 +1146,45 @@ public class ChatCardContractTests
         Assert.False(model.SawPurchaseResult);
     }
 
+    [Fact]
+    public async Task Purchase_WithLostReceipt_RetriesTheSamePayloadOnlyForTheOriginalAccount()
+    {
+        const string request = "Buy a day ticket from Lommel to Oostende on 21 December 2026 after 08:00.";
+        using var model = new ScriptedModel();
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases,
+            purchaseResponse: (HttpStatusCode.BadGateway, "{}"), failFirstPurchaseOnly: true);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        Assert.Contains("$retry", await PostAsync(client, request));
+        Assert.Contains("$retry", await PostAsync(client, request));
+        await PostAsync(client, "$logout");
+        await PostAsync(client, "$login other@example.com");
+        await PostAsync(client, "$retry");
+        Assert.Single(purchases);
+
+        await PostAsync(client, "$login user@example.com");
+        Assert.Single(purchases);
+        Assert.StartsWith("Dagticket ticket-1 gekocht:", await PostAsync(client, "$retry"));
+        Assert.Equal(2, purchases.Count);
+        Assert.Equal(purchases[0], purchases[1]);
+
+        await PostAsync(client, "$retry");
+        Assert.Equal(2, purchases.Count);
+        Assert.StartsWith("Dagticket ticket-1 gekocht:", await PostAsync(client, request));
+        Assert.Equal(3, purchases.Count);
+        using var first = JsonDocument.Parse(purchases[0]);
+        using var newPurchase = JsonDocument.Parse(purchases[2]);
+        Assert.NotEqual(first.RootElement.GetProperty("operationId").GetGuid(),
+            newPurchase.RootElement.GetProperty("operationId").GetGuid());
+    }
+
     private static async Task<WebApplication> StartAsync(ScriptedModel model, string journeys,
         List<string>? purchases = null, bool noLateDepartures = false,
         (HttpStatusCode Status, string Body)? purchaseResponse = null, bool filteredOnly = false,
         bool emptyAfter23 = false, string? emptyQuery = null, string? refreshedJourneys = null,
-        bool exactQuery = false)
+        bool exactQuery = false, bool failFirstPurchaseOnly = false)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -1125,7 +1193,7 @@ public class ChatCardContractTests
         builder.Services.AddSingleton<TimeProvider>(new FixedTimeProvider(DateTimeOffset.Parse("2026-12-21T10:00:00+01:00")));
         builder.Services.AddSingleton<IChatClient>(model);
         builder.Services.AddSingleton(new HttpClient(new TimetableBackend(journeys, purchases, noLateDepartures,
-            purchaseResponse, filteredOnly, emptyAfter23, emptyQuery, refreshedJourneys, exactQuery))
+            purchaseResponse, filteredOnly, emptyAfter23, emptyQuery, refreshedJourneys, exactQuery, failFirstPurchaseOnly))
         {
             BaseAddress = new Uri("http://timetable")
         });
@@ -1150,7 +1218,7 @@ public class ChatCardContractTests
 
     private sealed class TimetableBackend(string journeys, List<string>? purchases, bool noLateDepartures,
         (HttpStatusCode Status, string Body)? purchaseResponse, bool filteredOnly, bool emptyAfter23,
-        string? emptyQuery, string? refreshedJourneys = null, bool exactQuery = false) : HttpMessageHandler
+        string? emptyQuery, string? refreshedJourneys, bool exactQuery, bool failFirstPurchaseOnly) : HttpMessageHandler
     {
         private int _requests;
 
@@ -1175,13 +1243,15 @@ public class ChatCardContractTests
                         : useRefreshed ? refreshedJourneys! : journeys;
                     return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
                 case "/api/accounts/login" when purchases is not null:
+                    var login = await request.Content!.ReadAsStringAsync(cancellationToken);
+                    var buyer = login.Contains("other@example.com") ? "019b3f2a-1111-7000-8000-000000000002" : accountId;
                     return new HttpResponseMessage(HttpStatusCode.OK)
-                    { Content = new StringContent($$"""{"accountId":"{{accountId}}"}""") };
+                    { Content = new StringContent($$"""{"accountId":"{{buyer}}"}""") };
                 case "/api/tickets" when purchases is not null:
                     Assert.Equal(HttpMethod.Post, request.Method);
                     Assert.Equal("Bearer " + accountId, request.Headers.Authorization?.ToString());
                     purchases.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
-                    if (purchaseResponse is { } result)
+                    if (purchaseResponse is { } result && (!failFirstPurchaseOnly || purchases.Count == 1))
                         return new HttpResponseMessage(result.Status) { Content = new StringContent(result.Body) };
                     return new HttpResponseMessage(HttpStatusCode.Created)
                     { Content = new StringContent("""{"id":"ticket-1","from":"Lommel","to":"Oostende","date":"2026-12-21"}""") };

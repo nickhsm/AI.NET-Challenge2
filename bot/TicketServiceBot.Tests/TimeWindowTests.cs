@@ -15,6 +15,21 @@ public class TimeWindowTests
     }
 
     [Theory]
+    [InlineData("voor 08:00 aankomen", "07:59:59", false)]
+    [InlineData("uiterlijk 08:00 aankomen", "08:00", false)]
+    [InlineData("voor 00:00 aankomen", null, true)]
+    [InlineData("voor 24:00 aankomen", "23:59:59", false)]
+    public void ParseRequested_UsesSecondPrecisionForArrivalCutoffs(string wording, string? upper, bool invalid)
+    {
+        var (window, ambiguous, actualInvalid) = TimeWindow.ParseRequested($"Koop een dagticket {wording}.");
+
+        Assert.False(ambiguous);
+        Assert.Equal(invalid, actualInvalid);
+        if (!invalid)
+            Assert.Equal(upper, window?.ArriveBefore);
+    }
+
+    [Theory]
     [InlineData("Koop een dagticket na 9 uur.", "09:00", null)]
     [InlineData("Koop een dagticket tussen 09:00 en 10:00.", "09:00", "10:00")]
     [InlineData("Buy a day ticket between 09:00 and 10:00.", "09:00", "10:00")]

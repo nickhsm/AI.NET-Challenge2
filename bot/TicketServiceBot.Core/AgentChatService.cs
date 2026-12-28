@@ -16,6 +16,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
     private const string InvalidEmailPrompt = "Ongeldig e-mailadres. Geef een geldig e-mailadres op om in te loggen.";
     private const string BackendUnavailable = "De accountdienst is momenteel niet bereikbaar. Probeer het later opnieuw.";
     private const string ActionOutcomeUnknown = "De ticketdienst antwoordde niet op tijd. De actie is mogelijk wel uitgevoerd; controleer dat voordat je het opnieuw probeert.";
+    private const string RetryInstructions = "Gebruik $retry om dezelfde aankoop opnieuw op te vragen.";
     private const string LoggedOut = "Je bent uitgelogd.";
     private const string Cancelled = "De actie is geannuleerd.";
     private const string LoginUsage = "Gebruik: $login <e-mailadres>.";
@@ -137,6 +138,17 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 session.PurchaseProposal = null;
                 return Cancelled;
 
+            case "$retry":
+                if (hasArgument)
+                    return "Gebruik: $retry zonder argumenten.";
+                if (session.AccountId is not Guid accountId || session.AwaitingEmail)
+                    return LoginPrompt;
+                if (!session.UnresolvedPurchases.TryGetValue(accountId, out var purchase))
+                    return "Er is geen aankoop voor dit account om opnieuw op te vragen.";
+
+                session.PurchaseProposal = null;
+                return await RunAccountActionAsync(session, purchase, retryPurchase: true);
+
             default:
                 return UnknownCommand;
         }
@@ -172,8 +184,15 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
     private Task<string> BuyAsync(ChatSession session, TicketPurchase purchase) =>
         RunAccountActionAsync(session, new PendingAction(TicketPurchase.ToolName, purchase.ToRequest(Guid.CreateVersion7())));
 
-    private async Task<string> RunAccountActionAsync(ChatSession session, PendingAction action)
+    private async Task<string> RunAccountActionAsync(ChatSession session, PendingAction action, bool retryPurchase = false)
     {
+        var buyer = action.ToolName == TicketPurchase.ToolName ? session.AccountId : null;
+        if (buyer is { } accountId && !retryPurchase && session.UnresolvedPurchases.ContainsKey(accountId))
+        {
+            session.PendingAction = null;
+            return RetryInstructions;
+        }
+
         AccountGuard.ToolResult result;
         try
         {
@@ -182,15 +201,36 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
+            if (buyer is { } uncertainBuyer)
+            {
+                session.UnresolvedPurchases[uncertainBuyer] = action;
+                return $"{ActionOutcomeUnknown} {RetryInstructions}";
+            }
+
             session.PendingAction = action with { OutcomeUnknown = true };
             return ActionOutcomeUnknown;
         }
 
         if (session.AwaitingEmail)
+        {
+            // A retry can only be sent explicitly by the account that made the original purchase.
+            if (retryPurchase)
+                session.PendingAction = null;
             return LoginPrompt;
+        }
 
-        if (action.ToolName == TicketPurchase.ToolName)
-            return TicketPurchase.FormatResult(result);
+        if (buyer is { } ticketBuyer)
+        {
+            var message = TicketPurchase.FormatResult(result, out var retryable);
+            if (retryable)
+            {
+                session.UnresolvedPurchases[ticketBuyer] = action;
+                return $"{message} {RetryInstructions}";
+            }
+
+            session.UnresolvedPurchases.Remove(ticketBuyer);
+            return message;
+        }
 
         var outcome = result.IsSuccess
             ? $"De actie '{action.ToolName}' is al uitgevoerd en gaf dit resultaat: {result.Body}."

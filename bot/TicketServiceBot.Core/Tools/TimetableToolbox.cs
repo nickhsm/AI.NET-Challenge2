@@ -113,6 +113,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             Interlocked.Increment(ref turn.SearchCount);
             if (asCard)
                 turn.AsCard = true;
+            if (turn.AgreedWindow is { } window && turn.TimePrompt is null)
+                arriveBefore = window.ConstrainArrivalBefore(arriveAfter, arriveBefore);
         }
 
         var now = TimeZoneInfo.ConvertTime(time.GetUtcNow(), Belgium);

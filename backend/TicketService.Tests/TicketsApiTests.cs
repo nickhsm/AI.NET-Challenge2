@@ -276,13 +276,15 @@ public class TicketsApiTests(TestDatabase database) : IClassFixture<TestDatabase
         var retryId = (await retry.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
         Assert.Equal(firstId, retryId);
 
+        await using var db = database.NewContext();
+        Assert.Equal(firstId, (await db.Tickets.SingleAsync()).Id);
+
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", otherAccount.ToString());
         using var otherBuyer = await client.PostAsJsonAsync("/api/tickets", request);
         Assert.Equal(HttpStatusCode.Created, otherBuyer.StatusCode);
         var otherId = (await otherBuyer.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
         Assert.NotEqual(firstId, otherId);
 
-        await using var db = database.NewContext();
         Assert.Equal(2, await db.Tickets.CountAsync());
     }
 

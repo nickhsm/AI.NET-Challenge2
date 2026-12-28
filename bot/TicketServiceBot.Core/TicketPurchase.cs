@@ -91,8 +91,9 @@ internal sealed record TicketPurchase(
         operationId
     }, RequestJson);
 
-    public static string FormatResult(AccountGuard.ToolResult result)
+    public static string FormatResult(AccountGuard.ToolResult result, out bool retryable)
     {
+        retryable = true;
         if ((int?)result.StatusCode is >= 500)
             return UnknownOutcome;
 
@@ -101,12 +102,15 @@ internal sealed record TicketPurchase(
             if (result.IsSuccess)
             {
                 var receipt = JsonSerializer.Deserialize<Receipt>(result.Payload, JsonSerializerOptions.Web);
-                return receipt is { Date: { } date } && !string.IsNullOrWhiteSpace(receipt.Id) &&
-                    !string.IsNullOrWhiteSpace(receipt.From) && !string.IsNullOrWhiteSpace(receipt.To)
-                    ? $"Dagticket {receipt.Id} gekocht: {receipt.From} → {receipt.To} op {date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}."
-                    : MissingReceipt;
+                if (receipt is not { Date: { } date } || string.IsNullOrWhiteSpace(receipt.Id) ||
+                    string.IsNullOrWhiteSpace(receipt.From) || string.IsNullOrWhiteSpace(receipt.To))
+                    return MissingReceipt;
+
+                retryable = false;
+                return $"Dagticket {receipt.Id} gekocht: {receipt.From} → {receipt.To} op {date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}.";
             }
 
+            retryable = false;
             return JsonSerializer.Deserialize<Problem>(result.Payload, JsonSerializerOptions.Web)?.Title switch
             {
                 "invalid-ticket" => "Er is geen ticket gekocht: geef een vertrekstation, aankomststation en reisdatum op.",
