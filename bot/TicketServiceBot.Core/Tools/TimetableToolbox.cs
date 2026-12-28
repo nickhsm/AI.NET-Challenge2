@@ -30,10 +30,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             if (turn.SelectionAttempted)
             {
                 if (turn.Selected is { } selected)
-                {
-                    Clear(state);
                     return (text, [selected], false);
-                }
 
                 if (turn.UpdatedDepartures is { } updated)
                 {

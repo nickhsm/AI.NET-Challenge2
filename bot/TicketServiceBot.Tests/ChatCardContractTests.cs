@@ -229,6 +229,44 @@ public class ChatCardContractTests
         }, ReadCardLines(reply));
     }
 
+    [Fact]
+    public async Task SelectingAnotherDepartureFromTheShownCard_KeepsItsNumbering()
+    {
+        using var model = new ScriptedModel(refreshSelection: true);
+        await using var app = await StartAsync(model, Journeys, RefreshedJourneys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        var shown = await PostAsync(client, CardRequest);
+        Assert.Contains("1. Lommel → Oostende · 21/12 08:00 → 21/12 12:00 · Overstappen: 0",
+            ReadCardLines(shown));
+
+        var second = await PostAsync(client, CardRequest);
+        Assert.Equal(new[]
+        {
+            "Lommel → Oostende",
+            "Trein 2 · 21/12 09:00 → 21/12 10:00",
+            "Lommel",
+            "Mol",
+            "Antwerpen-Centraal",
+            "Overstap: Antwerpen-Centraal",
+            "Vervangbus · 21/12 10:10 → 21/12 13:00",
+            "Antwerpen-Centraal",
+            "Brugge",
+            "Oostende"
+        }, ReadCardLines(second));
+
+        var reply = await PostAsync(client, "Toon de eerste reis van Lommel naar Oostende.");
+
+        Assert.Equal(new[]
+        {
+            "Lommel → Oostende",
+            "Trein 1 · 21/12 10:00 → 21/12 14:00",
+            "Lommel",
+            "Brecht",
+            "Oostende"
+        }, ReadCardLines(reply));
+    }
+
     [Theory]
     [InlineData(null, null, false)]
     [InlineData("08:00", "08:00:00", false)]
@@ -256,6 +294,7 @@ public class ChatCardContractTests
 
     [Theory]
     [InlineData("Toon de tweede reis van Lommel naar Oostende in gewone tekst.", "")]
+    [InlineData("Toon de tweede reis van Lommel naar Oostende in platte tekst.", "")]
     [InlineData("Toon de tweede reis van Lommel naar Oostende niet in adaptive cards.", "")]
     [InlineData("Toon de tweede reis van Lommel naar Oostende zonder kaart.", "")]
     [InlineData("Toon de tweede reis van Lommel naar Oostende in gewone tekst.", "Deze reis gaat via Antwerpen-Centraal.")]
@@ -432,11 +471,12 @@ public class ChatCardContractTests
                     return Respond(new TextContent(DepartureAnswer));
 
                 using var results = JsonDocument.Parse(SearchResult);
-                if (messages.Last(message => message.Role == ChatRole.User).Text == "Lijst van reizen")
+                var request = messages.Last(message => message.Role == ChatRole.User).Text;
+                if (request == "Lijst van reizen")
                     return Respond(new TextContent("Er zijn twee reizen."));
 
                 _searchId = results.RootElement.GetProperty("searchId").GetString();
-                return Show("show");
+                return Show("show", request.Contains("eerste reis", StringComparison.Ordinal) ? 1 : 2);
             }
 
             if (last.Role == ChatRole.User && last.Text == "Hergebruik")
@@ -488,8 +528,8 @@ public class ChatCardContractTests
             return Respond(new FunctionCallContent(callId, "findJourneys", arguments));
         }
 
-        private Task<ChatResponse> Show(string callId) => Respond(new FunctionCallContent(
-            callId, "showJourney", new Dictionary<string, object?> { ["searchId"] = _searchId, ["number"] = 2 }));
+        private Task<ChatResponse> Show(string callId, int number = 2) => Respond(new FunctionCallContent(
+            callId, "showJourney", new Dictionary<string, object?> { ["searchId"] = _searchId, ["number"] = number }));
 
         private static Task<ChatResponse> Respond(AIContent content) =>
             Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, [content])));
