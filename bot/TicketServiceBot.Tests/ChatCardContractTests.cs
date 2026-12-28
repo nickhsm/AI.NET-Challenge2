@@ -16,29 +16,45 @@ public class ChatCardContractTests
     private const string Journeys = """
         {"total":2,"journeys":[
           {"date":"2026-12-21","changes":0,"legs":[
-            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-21T08:00:00","arrival":"2026-12-21T12:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false}]},
+            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-21T08:00:00","arrival":"2026-12-21T12:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T1","serviceDate":"2026-12-21"}]},
           {"date":"2026-12-21","changes":1,"legs":[
-            {"from":"Lommel","to":"Antwerpen-Centraal","trainNumber":"2","departure":"2026-12-21T09:00:00","arrival":"2026-12-21T10:00:00","stationNames":["Lommel","Mol","Antwerpen-Centraal"],"isBus":false},
-            {"from":"Antwerpen-Centraal","to":"Oostende","trainNumber":"3","departure":"2026-12-21T10:10:00","arrival":"2026-12-21T13:00:00","stationNames":["Antwerpen-Centraal","Brugge","Oostende"],"isBus":true}]}
+            {"from":"Lommel","to":"Antwerpen-Centraal","trainNumber":"2","departure":"2026-12-21T09:00:00","arrival":"2026-12-21T10:00:00","stationNames":["Lommel","Mol","Antwerpen-Centraal"],"isBus":false,"gtfsTripId":"T2","serviceDate":"2026-12-21"},
+            {"from":"Antwerpen-Centraal","to":"Oostende","trainNumber":"3","departure":"2026-12-21T10:10:00","arrival":"2026-12-21T13:00:00","stationNames":["Antwerpen-Centraal","Brugge","Oostende"],"isBus":true,"gtfsTripId":"T3","serviceDate":"2026-12-21"}]}
         ]}
         """;
 
     private const string RefreshedJourneys = """
         {"total":2,"journeys":[
           {"date":"2026-12-21","changes":1,"legs":[
-            {"from":"Lommel","to":"Antwerpen-Centraal","trainNumber":"2","departure":"2026-12-21T09:00:00","arrival":"2026-12-21T10:00:00","stationNames":["Lommel","Mol","Antwerpen-Centraal"],"isBus":false},
-            {"from":"Antwerpen-Centraal","to":"Oostende","trainNumber":"3","departure":"2026-12-21T10:10:00","arrival":"2026-12-21T13:00:00","stationNames":["Antwerpen-Centraal","Brugge","Oostende"],"isBus":true}]},
+            {"from":"Lommel","to":"Antwerpen-Centraal","trainNumber":"2","departure":"2026-12-21T09:00:00","arrival":"2026-12-21T10:00:00","stationNames":["Lommel","Mol","Antwerpen-Centraal"],"isBus":false,"gtfsTripId":"T2","serviceDate":"2026-12-21"},
+            {"from":"Antwerpen-Centraal","to":"Oostende","trainNumber":"3","departure":"2026-12-21T10:10:00","arrival":"2026-12-21T13:00:00","stationNames":["Antwerpen-Centraal","Brugge","Oostende"],"isBus":true,"gtfsTripId":"T3","serviceDate":"2026-12-21"}]},
           {"date":"2026-12-21","changes":0,"legs":[
-            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-21T10:00:00","arrival":"2026-12-21T14:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false}]}
+            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-21T10:00:00","arrival":"2026-12-21T14:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T1","serviceDate":"2026-12-21"}]}
         ]}
         """;
 
     private const string UpdatedJourneysWithoutSecond = """
         {"total":2,"journeys":[
           {"date":"2026-12-21","changes":0,"legs":[
-            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-21T08:00:00","arrival":"2026-12-21T12:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false}]},
+            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-21T08:00:00","arrival":"2026-12-21T12:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T1","serviceDate":"2026-12-21"}]},
           {"date":"2026-12-21","changes":0,"legs":[
-            {"from":"Lommel","to":"Oostende","trainNumber":"4","departure":"2026-12-21T09:30:00","arrival":"2026-12-21T13:30:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false}]}
+            {"from":"Lommel","to":"Oostende","trainNumber":"4","departure":"2026-12-21T09:30:00","arrival":"2026-12-21T13:30:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T4","serviceDate":"2026-12-21"}]}
+        ]}
+        """;
+
+    private const string ConsecutiveOccurrences = """
+        {"total":2,"journeys":[
+          {"date":"2026-12-22","changes":0,"legs":[
+            {"from":"Lommel","to":"Oostende","trainNumber":"410","departure":"2026-12-22T01:00:00","arrival":"2026-12-22T05:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T410","serviceDate":"2026-12-21"}]},
+          {"date":"2026-12-22","changes":0,"legs":[
+            {"from":"Lommel","to":"Oostende","trainNumber":"410","departure":"2026-12-23T01:00:00","arrival":"2026-12-23T05:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T410","serviceDate":"2026-12-22"}]}
+        ]}
+        """;
+
+    private const string ConsecutiveOccurrencesWithoutSecond = """
+        {"total":1,"journeys":[
+          {"date":"2026-12-22","changes":0,"legs":[
+            {"from":"Lommel","to":"Oostende","trainNumber":"410","departure":"2026-12-22T01:00:00","arrival":"2026-12-22T05:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false,"gtfsTripId":"T410","serviceDate":"2026-12-21"}]}
         ]}
         """;
 
@@ -51,6 +67,8 @@ public class ChatCardContractTests
     private const string PurchaseWithSelection = "Koop een dagticket en geef het traject van reis 2.";
     private const string ConditionalPurchase = "Buy a day ticket from Lommel to Oostende on 21 December 2026 provided I give the go-ahead";
     private const string IndirectPurchase = "Could you buy a day ticket from Lommel to Oostende on 21 December 2026 after 08:00?";
+    private const string FreshDepartureRequest = "Toon de eerste reis volgens de nieuwste dienstregeling.";
+    private const string Clarification = "Welke vertrektijden bedoel je?";
 
     [Theory]
     [InlineData(CardRequest)]
@@ -200,10 +218,19 @@ public class ChatCardContractTests
         Assert.Single(lines, line => line == DepartureAnswer);
     }
 
-    [Fact]
-    public async Task RefreshingShownDepartures_KeepsNumbersTiedToTheShownCard()
+    [Theory]
+    [InlineData(null, null, null, false, false)]
+    [InlineData(5, null, null, false, false)]
+    [InlineData(null, "08:00", "08:00:00", false, false)]
+    [InlineData(null, "08:00", "08:00", true, false)]
+    [InlineData(null, null, null, false, true)]
+    public async Task RefreshingShownDepartures_KeepsNumbersTiedToTheShownCard(
+        int? refreshLimit, string? firstDepartAfter, string? refreshDepartAfter, bool firstDateOmitted,
+        bool lowercaseRefresh)
     {
-        using var model = new ScriptedModel(refreshSelection: true);
+        using var model = new ScriptedModel(refreshSelection: true, refreshLimit: refreshLimit,
+            firstDepartAfter: firstDepartAfter, refreshDepartAfter: refreshDepartAfter,
+            firstDateOmitted: firstDateOmitted, lowercaseRefresh: lowercaseRefresh);
         await using var app = await StartAsync(model, Journeys, refreshedJourneys: RefreshedJourneys);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
@@ -229,9 +256,81 @@ public class ChatCardContractTests
     }
 
     [Fact]
-    public async Task RefreshingWhenTheShownDepartureIsGone_ShowsUpdatedDeparturesAndAsksAgain()
+    public async Task FreshSearchAfterShowingDepartures_UsesTheNewOrder()
     {
         using var model = new ScriptedModel(refreshSelection: true);
+        await using var app = await StartAsync(model, Journeys, refreshedJourneys: RefreshedJourneys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Contains("1. Lommel → Oostende · 21/12 08:00 → 21/12 12:00 · Overstappen: 0",
+            ReadCardLines(await PostAsync(client, CardRequest)));
+
+        var reply = await PostAsync(client, FreshDepartureRequest);
+
+        Assert.Contains("Trein 2 · 21/12 09:00 → 21/12 10:00", ReadCardLines(reply));
+    }
+
+    [Fact]
+    public async Task SelectingFromAnEarlierCardWithDifferentSearchFilters_AsksForClarification()
+    {
+        using var model = new ScriptedModel(refreshSelection: true, firstDepartAfter: "08:00",
+            refreshDepartAfter: "09:00");
+        await using var app = await StartAsync(model, Journeys, refreshedJourneys: RefreshedJourneys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Contains("Vertrektijden", ReadCardLines(await PostAsync(client, CardRequest)));
+
+        Assert.Equal(Clarification, await PostAsync(client, "Toon reis 2 van de vorige kaart."));
+    }
+
+    [Fact]
+    public async Task SelectingAnotherDepartureFromTheShownCard_KeepsItsNumbering()
+    {
+        using var model = new ScriptedModel(refreshSelection: true);
+        await using var app = await StartAsync(model, Journeys, refreshedJourneys: RefreshedJourneys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        var shown = await PostAsync(client, CardRequest);
+        Assert.Contains("1. Lommel → Oostende · 21/12 08:00 → 21/12 12:00 · Overstappen: 0",
+            ReadCardLines(shown));
+
+        var second = await PostAsync(client, CardRequest);
+        Assert.Equal(new[]
+        {
+            "Lommel → Oostende",
+            "Trein 2 · 21/12 09:00 → 21/12 10:00",
+            "Lommel",
+            "Mol",
+            "Antwerpen-Centraal",
+            "Overstap: Antwerpen-Centraal",
+            "Vervangbus · 21/12 10:10 → 21/12 13:00",
+            "Antwerpen-Centraal",
+            "Brugge",
+            "Oostende"
+        }, ReadCardLines(second));
+
+        var reply = await PostAsync(client, "Toon de eerste reis van Lommel naar Oostende.");
+
+        Assert.Equal(new[]
+        {
+            "Lommel → Oostende",
+            "Trein 1 · 21/12 10:00 → 21/12 14:00",
+            "Lommel",
+            "Brecht",
+            "Oostende"
+        }, ReadCardLines(reply));
+    }
+
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData("08:00", "08:00:00", false)]
+    [InlineData("08:00", "08:00", true)]
+    public async Task RefreshingWhenTheShownDepartureIsGone_ShowsUpdatedDeparturesAndAsksAgain(
+        string? firstDepartAfter, string? refreshDepartAfter, bool firstDateOmitted)
+    {
+        using var model = new ScriptedModel(refreshSelection: true,
+            firstDepartAfter: firstDepartAfter, refreshDepartAfter: refreshDepartAfter,
+            firstDateOmitted: firstDateOmitted);
         await using var app = await StartAsync(model, Journeys, refreshedJourneys: UpdatedJourneysWithoutSecond);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
@@ -247,8 +346,50 @@ public class ChatCardContractTests
         }, ReadCardLines(reply));
     }
 
+    [Fact]
+    public async Task SelectingSecondOccurrenceOfSameTrip_ShowsThatOccurrence()
+    {
+        using var model = new ScriptedModel(refreshSelection: true, searchDate: "2026-12-22");
+        await using var app = await StartAsync(model, ConsecutiveOccurrences);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        var shown = await PostAsync(client, CardRequest);
+        Assert.Contains("2. Lommel → Oostende · 23/12 01:00 → 23/12 05:00 · Overstappen: 0",
+            ReadCardLines(shown));
+
+        var reply = await PostAsync(client, CardRequest);
+
+        Assert.Equal(new[]
+        {
+            "Lommel → Oostende",
+            "Trein 410 · 23/12 01:00 → 23/12 05:00",
+            "Lommel",
+            "Brecht",
+            "Oostende"
+        }, ReadCardLines(reply));
+    }
+
+    [Fact]
+    public async Task SelectingGoneOccurrence_ShowsUpdatedDeparturesAndAsksAgain()
+    {
+        using var model = new ScriptedModel(refreshSelection: true, searchDate: "2026-12-22");
+        await using var app = await StartAsync(model, ConsecutiveOccurrences, refreshedJourneys: ConsecutiveOccurrencesWithoutSecond);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, CardRequest);
+        var reply = await PostAsync(client, CardRequest);
+
+        Assert.Equal(new[]
+        {
+            "Vertrektijden",
+            "1. Lommel → Oostende · 22/12 01:00 → 22/12 05:00 · Overstappen: 0",
+            "Kies een reisnummer om het traject te zien."
+        }, ReadCardLines(reply));
+    }
+
     [Theory]
     [InlineData("Toon de tweede reis van Lommel naar Oostende in gewone tekst.", "")]
+    [InlineData("Toon de tweede reis van Lommel naar Oostende in platte tekst.", "")]
     [InlineData("Toon de tweede reis van Lommel naar Oostende niet in adaptive cards.", "")]
     [InlineData("Toon de tweede reis van Lommel naar Oostende zonder kaart.", "")]
     [InlineData("Toon de tweede reis van Lommel naar Oostende in gewone tekst.", "Deze reis gaat via Antwerpen-Centraal.")]
@@ -356,6 +497,8 @@ public class ChatCardContractTests
     [Theory]
     [InlineData("stationNames", "oldStationNames")]
     [InlineData("isBus", "oldIsBus")]
+    [InlineData("gtfsTripId", "oldGtfsTripId")]
+    [InlineData("serviceDate", "oldServiceDate")]
     public async Task MissingLegDetails_DoNotProduceAPartialCard(string property, string oldProperty)
     {
         using var model = new ScriptedModel();
@@ -886,6 +1029,7 @@ public class ChatCardContractTests
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddControllers().AddApplicationPart(typeof(ChatController).Assembly);
         builder.Services.AddTicketServiceChatbot();
+        builder.Services.AddSingleton<TimeProvider>(new FixedTimeProvider(DateTimeOffset.Parse("2026-12-21T10:00:00+01:00")));
         builder.Services.AddSingleton<IChatClient>(model);
         builder.Services.AddSingleton(new HttpClient(new TimetableBackend(journeys, purchases, noLateDepartures,
             purchaseResponse, filteredOnly, emptyAfter23, emptyQuery, refreshedJourneys, exactQuery))
@@ -904,6 +1048,11 @@ public class ChatCardContractTests
         response.EnsureSuccessStatusCode();
         using var envelope = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         return envelope.RootElement.GetProperty("reply").GetString()!;
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
     }
 
     private sealed class TimetableBackend(string journeys, List<string>? purchases, bool noLateDepartures,
@@ -957,7 +1106,10 @@ public class ChatCardContractTests
         bool buyFromFirstSearchAfterRetry = false, bool refreshSelection = false, bool exactDeparture = false,
         string searchTo = "Oostende", string searchDate = "2026-12-21",
         string? departAfterFilter = null, string? departBeforeFilter = null,
-        string? arriveAfterFilter = null, string? arriveBeforeFilter = null, bool proposeIfNeeded = false) : IChatClient
+        string? arriveAfterFilter = null, string? arriveBeforeFilter = null, bool proposeIfNeeded = false,
+        int? refreshLimit = null,
+        string? firstDepartAfter = null, string? refreshDepartAfter = null, bool firstDateOmitted = false,
+        bool lowercaseRefresh = false) : IChatClient
     {
         private string? _searchId;
         private int _refreshSearches;
@@ -1051,7 +1203,9 @@ public class ChatCardContractTests
                 }
                 if (input.Contains("koop niets"))
                     return Respond(Buy("stray", _searchId), ShowCall("show"));
-                return Show("show");
+                var number = input.Contains("eerste reis", StringComparison.Ordinal) ? 1 : 2;
+                var fromEarlierCard = result.CallId == "refresh" && input != FreshDepartureRequest;
+                return Show("show", number, fromEarlierCard);
             }
             if (buying)
                 return Respond(new TextContent("Geen reizen na die tijd. Wil je vroeger vertrekken?"));
@@ -1076,6 +1230,9 @@ public class ChatCardContractTests
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("no longer available") == true)
                 return Respond(new TextContent(cardOnlyReply));
 
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("ask for clarification") == true)
+                return Respond(new TextContent(Clarification));
+
             if (shown?.CallId == "show-invalid")
                 return Respond(new TextContent(cardOnlyReply));
 
@@ -1089,13 +1246,15 @@ public class ChatCardContractTests
         private Task<ChatResponse> Search(string callId, string? to = null, bool filtered = false, bool mixedCase = false,
             string? departAfter = null, (string Name, string Value)? filter = null)
         {
+            var lowercase = callId == "refresh" && lowercaseRefresh;
             var target = to ?? searchTo;
             var arguments = new Dictionary<string, object?>
             {
-                ["from"] = mixedCase ? "LOMMEL" : "Lommel",
-                ["to"] = mixedCase ? MixedCase(target) : target,
-                ["date"] = searchDate
+                ["from"] = mixedCase ? "LOMMEL" : lowercase ? "lommel" : "Lommel",
+                ["to"] = mixedCase ? MixedCase(target) : lowercase ? target.ToLowerInvariant() : target
             };
+            if (!(callId == "search" && firstDateOmitted))
+                arguments["date"] = searchDate;
             if (filtered)
                 arguments["departAfter"] = "08:00";
             if (exactDeparture)
@@ -1114,16 +1273,28 @@ public class ChatCardContractTests
                 arguments[extra.Name] = extra.Value;
             if (asCard is not null)
                 arguments["asCard"] = asCard;
+            if (callId == "search" && firstDepartAfter is not null)
+                arguments["departAfter"] = firstDepartAfter;
+            if (callId == "refresh" && refreshDepartAfter is not null)
+                arguments["departAfter"] = refreshDepartAfter;
+            if (callId == "refresh" && refreshLimit is not null)
+                arguments["limit"] = refreshLimit;
             return Respond(new FunctionCallContent(callId, "findJourneys", arguments));
         }
 
         private static string MixedCase(string value) =>
             string.Concat(value.Select((c, index) => index % 2 == 0 ? char.ToLowerInvariant(c) : char.ToUpperInvariant(c)));
 
-        private Task<ChatResponse> Show(string callId) => Respond(ShowCall(callId));
+        private Task<ChatResponse> Show(string callId, int number = 2, bool fromEarlierCard = false) =>
+            Respond(ShowCall(callId, number, fromEarlierCard));
 
-        private FunctionCallContent ShowCall(string callId) => new(
-            callId, "showJourney", new Dictionary<string, object?> { ["searchId"] = _searchId, ["number"] = 2 });
+        private FunctionCallContent ShowCall(string callId, int number = 2, bool fromEarlierCard = false)
+        {
+            var arguments = new Dictionary<string, object?> { ["searchId"] = _searchId, ["number"] = number };
+            if (fromEarlierCard)
+                arguments["fromEarlierCard"] = true;
+            return new FunctionCallContent(callId, "showJourney", arguments);
+        }
 
         private FunctionCallContent Buy(string callId, string? searchId) => new(
             callId, "buyTicket", new Dictionary<string, object?>

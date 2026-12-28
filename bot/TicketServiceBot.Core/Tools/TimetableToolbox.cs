@@ -40,10 +40,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             if (turn.SelectionAttempted)
             {
                 if (turn.Selected is { } selected)
-                {
-                    Clear(state);
                     return (text, [selected], null, false);
-                }
 
                 if (turn.UpdatedDepartures is { } updated)
                 {
@@ -126,14 +123,13 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 turn.AsCard = true;
         }
 
-        var searchKey = SearchKey(from, to, date, departAfter, departBefore, arriveAfter, arriveBefore, limit);
         var now = TimeZoneInfo.ConvertTime(time.GetUtcNow(), Belgium);
         var today = DateOnly.FromDateTime(now.DateTime);
         if (string.IsNullOrWhiteSpace(date))
         {
             if (string.IsNullOrWhiteSpace(departAfter) && string.IsNullOrWhiteSpace(departBefore) &&
                 string.IsNullOrWhiteSpace(arriveAfter) && string.IsNullOrWhiteSpace(arriveBefore))
-                return await FindNextJourney(from, to, searchKey, today, now.ToString("HH:mm:ss", CultureInfo.InvariantCulture), cancellationToken);
+                return await FindNextJourney(from, to, today, now.ToString("HH:mm:ss", CultureInfo.InvariantCulture), cancellationToken);
 
             date = Day(today);
         }
@@ -147,14 +143,13 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             day == today)
             departBefore = "23:59:59";
 
-        return await FetchJourneys(from, to, searchKey, date, departAfter, departBefore, arriveAfter, arriveBefore,
+        return await FetchJourneys(from, to, date, departAfter, departBefore, arriveAfter, arriveBefore,
             limit, cancellationToken);
     }
 
     private async Task<string> FetchJourneys(
         string from,
         string to,
-        string searchKey,
         string date,
         string? departAfter = null,
         string? departBefore = null,
@@ -163,6 +158,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         int limit = 10,
         CancellationToken cancellationToken = default)
     {
+        var searchKey = SearchKey(from, to, date, departAfter, departBefore, arriveAfter, arriveBefore);
         var query = $"api/journeys?from={Uri.EscapeDataString(from)}&to={Uri.EscapeDataString(to)}&date={Uri.EscapeDataString(date)}&limit={limit}";
         if (!string.IsNullOrWhiteSpace(departAfter)) query += $"&departAfter={Uri.EscapeDataString(departAfter)}";
         if (!string.IsNullOrWhiteSpace(departBefore)) query += $"&departBefore={Uri.EscapeDataString(departBefore)}";
@@ -211,20 +207,20 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         return body;
     }
 
-    private async Task<string> FindNextJourney(string from, string to, string searchKey, DateOnly today, string now, CancellationToken cancellationToken)
+    private async Task<string> FindNextJourney(string from, string to, DateOnly today, string now, CancellationToken cancellationToken)
     {
         // GTFS can put tomorrow's departures on today's service date; compare one calendar day at a time.
-        var result = await FetchJourneys(from, to, searchKey, Day(today), departAfter: now, departBefore: "23:59:59",
+        var result = await FetchJourneys(from, to, Day(today), departAfter: now, departBefore: "23:59:59",
             limit: 1, cancellationToken: cancellationToken);
         var todayEmpty = HasNoDepartures(result);
         if (!todayEmpty && !CoverageStartsOn(result, today.AddDays(1))) return result;
 
-        var tomorrow = await FetchJourneys(from, to, searchKey, Day(today.AddDays(1)), departAfter: "00:00", departBefore: "23:59:59",
+        var tomorrow = await FetchJourneys(from, to, Day(today.AddDays(1)), departAfter: "00:00", departBefore: "23:59:59",
             limit: 1, cancellationToken: cancellationToken);
         return todayEmpty ? tomorrow : $"{result}\n{tomorrow}";
     }
 
-    public string ShowJourney(string searchId, int number)
+    public string ShowJourney(string searchId, int number, bool fromEarlierCard = false)
     {
         if (_turn.Value is not { } turn)
             return "A journey can only be shown during a chat turn.";
@@ -234,10 +230,13 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             return "Choose a valid journey number from a findJourneys result in this turn.";
 
         JourneyDetails? selected;
-        if (turn.State is { Journeys: { } shown } && turn.State.SearchKey == search.Key)
+        if (fromEarlierCard)
         {
+            if (turn.State is not { Journeys: { } shown } || turn.State.SearchKey != search.Key)
+                return "This search does not match the earlier departures card; ask for clarification.";
+
             if (number > shown.Length)
-                return "Choose a valid journey number from a findJourneys result in this turn.";
+                return "Ask the traveller to choose a valid journey number from the earlier departures card.";
 
             selected = FindMatchingJourney(search.Journeys, shown[number - 1]);
             if (selected is null)
@@ -396,7 +395,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             var first = left.Legs[index];
             var second = right.Legs[index];
             if (first.From != second.From || first.To != second.To ||
-                first.TrainNumber != second.TrainNumber || first.IsBus != second.IsBus)
+                first.TrainNumber != second.TrainNumber || first.IsBus != second.IsBus ||
+                first.GtfsTripId != second.GtfsTripId || first.ServiceDate != second.ServiceDate)
                 return false;
         }
 
@@ -410,10 +410,35 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         string? departAfter,
         string? departBefore,
         string? arriveAfter,
-        string? arriveBefore,
-        int limit) =>
-        string.Join('\u001f', from, to, date ?? "", departAfter ?? "", departBefore ?? "",
-            arriveAfter ?? "", arriveBefore ?? "", limit.ToString(CultureInfo.InvariantCulture));
+        string? arriveBefore) =>
+        string.Join('\u001f', from.ToUpperInvariant(), to.ToUpperInvariant(), DateKey(date), TimeKey(departAfter),
+            TimeKey(departBefore), TimeKey(arriveAfter), TimeKey(arriveBefore));
+
+    private static string DateKey(string? date) =>
+        DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
+            ? Day(day)
+            : date ?? "";
+
+    // Mirrors TimetableController.TryParseTime so equivalent bounds share a key while different bounds stay distinct.
+    private static string TimeKey(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return "";
+
+        var parts = value.Split(':');
+        if (parts.Length is 2 or 3 &&
+            int.TryParse(parts[0], out var hours) &&
+            int.TryParse(parts[1], out var minutes) &&
+            hours is >= 0 and <= 46 &&
+            minutes is >= 0 and <= 59)
+        {
+            var seconds = 0;
+            if (parts.Length == 2 || (int.TryParse(parts[2], out seconds) && seconds is >= 0 and <= 59))
+                return new TimeSpan(hours, minutes, seconds).ToString();
+        }
+
+        return value.Trim();
+    }
 
     private static void Remember(TimetableSessionState state, string searchKey, JourneyDetails[] journeys)
     {
