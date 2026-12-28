@@ -61,6 +61,8 @@ public class ChatCardContractTests
     private const string CombinedRequest = "Toon de tweede reis en geef ook de eerste vertrektijd.";
     private const string DepartureAnswer = "De eerste trein vertrekt om 08:00.";
     private const string CardRequest = "Toon de gegevens nog eens maar dan in adaptive cards.";
+    private const string FreshDepartureRequest = "Toon de eerste reis volgens de nieuwste dienstregeling.";
+    private const string Clarification = "Welke vertrektijden bedoel je?";
 
     [Theory]
     [InlineData(CardRequest)]
@@ -245,6 +247,34 @@ public class ChatCardContractTests
             "Brugge",
             "Oostende"
         }, ReadCardLines(reply));
+    }
+
+    [Fact]
+    public async Task FreshSearchAfterShowingDepartures_UsesTheNewOrder()
+    {
+        using var model = new ScriptedModel(refreshSelection: true);
+        await using var app = await StartAsync(model, Journeys, RefreshedJourneys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Contains("1. Lommel → Oostende · 21/12 08:00 → 21/12 12:00 · Overstappen: 0",
+            ReadCardLines(await PostAsync(client, CardRequest)));
+
+        var reply = await PostAsync(client, FreshDepartureRequest);
+
+        Assert.Contains("Trein 2 · 21/12 09:00 → 21/12 10:00", ReadCardLines(reply));
+    }
+
+    [Fact]
+    public async Task SelectingFromAnEarlierCardWithDifferentSearchFilters_AsksForClarification()
+    {
+        using var model = new ScriptedModel(refreshSelection: true, firstDepartAfter: "08:00",
+            refreshDepartAfter: "09:00");
+        await using var app = await StartAsync(model, Journeys, RefreshedJourneys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Contains("Vertrektijden", ReadCardLines(await PostAsync(client, CardRequest)));
+
+        Assert.Equal(Clarification, await PostAsync(client, "Toon reis 2 van de vorige kaart."));
     }
 
     [Fact]
@@ -538,7 +568,8 @@ public class ChatCardContractTests
                     return Respond(new TextContent("Er zijn twee reizen."));
 
                 _searchId = results.RootElement.GetProperty("searchId").GetString();
-                return Show("show", request.Contains("eerste reis", StringComparison.Ordinal) ? 1 : 2);
+                var number = request.Contains("eerste reis", StringComparison.Ordinal) ? 1 : 2;
+                return Show("show", number, result.CallId == "refresh" && request != FreshDepartureRequest);
             }
 
             if (last.Role == ChatRole.User && last.Text == "Hergebruik")
@@ -560,6 +591,9 @@ public class ChatCardContractTests
 
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("no longer available") == true)
                 return Respond(new TextContent(cardOnlyReply));
+
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("ask for clarification") == true)
+                return Respond(new TextContent(Clarification));
 
             if (shown?.CallId == "show-invalid")
                 return Respond(new TextContent(cardOnlyReply));
@@ -592,8 +626,13 @@ public class ChatCardContractTests
             return Respond(new FunctionCallContent(callId, "findJourneys", arguments));
         }
 
-        private Task<ChatResponse> Show(string callId, int number = 2) => Respond(new FunctionCallContent(
-            callId, "showJourney", new Dictionary<string, object?> { ["searchId"] = _searchId, ["number"] = number }));
+        private Task<ChatResponse> Show(string callId, int number = 2, bool fromEarlierCard = false)
+        {
+            var arguments = new Dictionary<string, object?> { ["searchId"] = _searchId, ["number"] = number };
+            if (fromEarlierCard)
+                arguments["fromEarlierCard"] = true;
+            return Respond(new FunctionCallContent(callId, "showJourney", arguments));
+        }
 
         private static Task<ChatResponse> Respond(AIContent content) =>
             Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, [content])));

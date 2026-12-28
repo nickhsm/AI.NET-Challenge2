@@ -191,7 +191,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         return todayEmpty ? tomorrow : $"{result}\n{tomorrow}";
     }
 
-    public string ShowJourney(string searchId, int number)
+    public string ShowJourney(string searchId, int number, bool fromEarlierCard = false)
     {
         if (_turn.Value is not { } turn)
             return "A journey can only be shown during a chat turn.";
@@ -201,10 +201,13 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             return "Choose a valid journey number from a findJourneys result in this turn.";
 
         JourneyDetails? selected;
-        if (turn.State is { Journeys: { } shown } && turn.State.SearchKey == search.Key)
+        if (fromEarlierCard)
         {
+            if (turn.State is not { Journeys: { } shown } || turn.State.SearchKey != search.Key)
+                return "This search does not match the earlier departures card; ask for clarification.";
+
             if (number > shown.Length)
-                return "Choose a valid journey number from a findJourneys result in this turn.";
+                return "Ask the traveller to choose a valid journey number from the earlier departures card.";
 
             selected = FindMatchingJourney(search.Journeys, shown[number - 1]);
             if (selected is null)
