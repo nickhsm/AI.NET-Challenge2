@@ -138,7 +138,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
                           where serviceIds.Contains(trip.ServiceId)
                           select new
                           {
-                              trip.Id,
+                              trip.GtfsTripId,
                               trip.ServiceId,
                               trip.TrainNumber,
                               IsBus = route.Type == GtfsBusRouteType || route.Type == GtfsRailReplacementBusRouteType,
@@ -155,7 +155,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
             {
                 var offset = occurrence.Offset;
                 return new Call(
-                    new TripOccurrence(row.Id, occurrence.ServiceDate),
+                    new TripOccurrence(row.GtfsTripId, occurrence.ServiceDate),
                     row.TrainNumber,
                     row.IsBus,
                     row.StationId,
@@ -261,7 +261,9 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         At(date, leg.Alighting.Arrival),
         leg.Trip.Skip(leg.BoardIndex).Take(leg.Index - leg.BoardIndex + 1)
             .Select(stop => day.Names[stop.StationId]).ToArray(),
-        leg.Alighting.IsBus);
+        leg.Alighting.IsBus,
+        leg.Boarding.Trip.GtfsTripId,
+        leg.Boarding.Trip.ServiceDate);
 
     private static DateTime At(DateOnly date, TimeSpan time) => date.ToDateTime(TimeOnly.MinValue).Add(time);
 
@@ -301,7 +303,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         return folded.ToString();
     }
 
-    private readonly record struct TripOccurrence(int TripId, DateOnly ServiceDate);
+    private readonly record struct TripOccurrence(string GtfsTripId, DateOnly ServiceDate);
 
     private readonly record struct PendingLeg(
         List<Call> Trip,

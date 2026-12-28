@@ -332,7 +332,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             var first = left.Legs[index];
             var second = right.Legs[index];
             if (first.From != second.From || first.To != second.To ||
-                first.TrainNumber != second.TrainNumber || first.IsBus != second.IsBus)
+                first.TrainNumber != second.TrainNumber || first.IsBus != second.IsBus ||
+                first.GtfsTripId != second.GtfsTripId || first.ServiceDate != second.ServiceDate)
                 return false;
         }
 
@@ -347,8 +348,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         string? departBefore,
         string? arriveAfter,
         string? arriveBefore) =>
-        string.Join('\u001f', from, to, DateKey(date), TimeKey(departAfter), TimeKey(departBefore),
-            TimeKey(arriveAfter), TimeKey(arriveBefore));
+        string.Join('\u001f', from.ToUpperInvariant(), to.ToUpperInvariant(), DateKey(date), TimeKey(departAfter),
+            TimeKey(departBefore), TimeKey(arriveAfter), TimeKey(arriveBefore));
 
     private static string DateKey(string? date) =>
         DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)

@@ -33,13 +33,15 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
         var json = JsonSerializer.SerializeToElement(ok.Value, JsonSerializerOptions.Web);
         var journey = Assert.Single(json.GetProperty("journeys").EnumerateArray());
         Assert.Collection(journey.GetProperty("legs").EnumerateArray(),
-            leg => AssertLeg(leg, false, ["Lommel", "Antwerpen-Centraal", "Mol"]),
-            leg => AssertLeg(leg, true, ["Mol", "Brussel-Noord", "Gent-Sint-Pieters"]));
+            leg => AssertLeg(leg, false, ["Lommel", "Antwerpen-Centraal", "Mol"], "T100"),
+            leg => AssertLeg(leg, true, ["Mol", "Brussel-Noord", "Gent-Sint-Pieters"], "T200"));
 
-        static void AssertLeg(JsonElement leg, bool isBus, string[] stationNames)
+        static void AssertLeg(JsonElement leg, bool isBus, string[] stationNames, string gtfsTripId)
         {
             Assert.Equal(stationNames, leg.GetProperty("stationNames").EnumerateArray().Select(station => station.GetString()));
             Assert.Equal(isBus, leg.GetProperty("isBus").GetBoolean());
+            Assert.Equal(gtfsTripId, leg.GetProperty("gtfsTripId").GetString());
+            Assert.Equal("2026-12-21", leg.GetProperty("serviceDate").GetString());
         }
     }
 
@@ -168,6 +170,10 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
         Assert.Equal(new DateTime(2026, 12, 22, 1, 30, 0), journeys[0].Legs[0].Arrival);
         Assert.Equal(new DateTime(2026, 12, 23, 0, 30, 0), journeys[1].Legs[0].Departure);
         Assert.Equal(new DateTime(2026, 12, 23, 1, 30, 0), journeys[1].Legs[0].Arrival);
+        Assert.Equal("T410", journeys[0].Legs[0].GtfsTripId);
+        Assert.Equal(new DateOnly(2026, 12, 21), journeys[0].Legs[0].ServiceDate);
+        Assert.Equal("T410", journeys[1].Legs[0].GtfsTripId);
+        Assert.Equal(new DateOnly(2026, 12, 22), journeys[1].Legs[0].ServiceDate);
     }
 
     [Fact]
