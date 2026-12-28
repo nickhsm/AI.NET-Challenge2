@@ -5,14 +5,11 @@ namespace TicketServiceBot.Core.AdaptiveCardBuilders;
 
 internal static class JourneyCardBuilder
 {
-    public static string Build(JourneyDetails[] journeys, string companionText)
-    {
-        var body = journeys.Length == 1 ? Route(journeys[0]) : Departures(journeys);
-        return Serialize(body, companionText);
-    }
+    public static string Build(JourneyDetails journey, string companionText) =>
+        Serialize(Route(journey), companionText);
 
-    public static string BuildDepartures(JourneyDetails[] journeys, string companionText) =>
-        Serialize(Departures(journeys), companionText);
+    public static string BuildDepartures(JourneyDetails[] journeys, string companionText, int reference) =>
+        Serialize(Departures(journeys, reference), companionText);
 
     private static string Serialize(List<object> body, string companionText)
     {
@@ -50,9 +47,9 @@ internal static class JourneyCardBuilder
         return string.Join("\n", lines);
     }
 
-    public static string PlainTextDepartures(JourneyDetails[] journeys, string companionText)
+    public static string PlainTextDepartures(JourneyDetails[] journeys, string companionText, int reference)
     {
-        var lines = new List<string> { "Vertrektijden" };
+        var lines = new List<string> { "Vertrektijden", $"Kaart {reference}" };
         for (var index = 0; index < journeys.Length; index++)
             lines.Add(DepartureLine(journeys[index], index + 1));
         lines.Add("Kies een reisnummer om het traject te zien.");
@@ -91,11 +88,12 @@ internal static class JourneyCardBuilder
         return body;
     }
 
-    private static List<object> Departures(JourneyDetails[] journeys)
+    private static List<object> Departures(JourneyDetails[] journeys, int reference)
     {
         var body = new List<object>
         {
-            new { type = "TextBlock", text = "Vertrektijden", size = "Large", weight = "Bolder", wrap = true }
+            new { type = "TextBlock", text = "Vertrektijden", size = "Large", weight = "Bolder", wrap = true },
+            new { type = "TextBlock", text = $"Kaart {reference}", wrap = true }
         };
         for (var index = 0; index < journeys.Length; index++)
             body.Add(new { type = "TextBlock", text = DepartureLine(journeys[index], index + 1), wrap = true });
