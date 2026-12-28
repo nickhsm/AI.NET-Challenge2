@@ -271,7 +271,9 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         leg.Trip.Skip(leg.BoardIndex + 1).Take(leg.Index - leg.BoardIndex - 1)
             .Select(stop => At(date, stop.Arrival)).ToArray(),
         leg.Boarding.Trip.GtfsTripId,
-        leg.Boarding.Trip.ServiceDate);
+        leg.Boarding.Trip.ServiceDate,
+        leg.Boarding.StopSequence,
+        leg.Alighting.StopSequence);
 
     private static DateTime At(DateOnly date, TimeSpan time) => date.ToDateTime(TimeOnly.MinValue).Add(time);
 

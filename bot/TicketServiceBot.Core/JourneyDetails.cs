@@ -11,4 +11,5 @@ internal sealed record JourneyPhotoCredit(
 
 internal sealed record JourneyLeg(
     string From, string To, string TrainNumber, DateTime Departure, DateTime Arrival, string[] StationNames, bool IsBus,
-    DateTime[]? IntermediateArrivalTimes = null, string? GtfsTripId = null, DateOnly? ServiceDate = null);
+    DateTime[]? IntermediateArrivalTimes = null, string? GtfsTripId = null, DateOnly? ServiceDate = null,
+    int? BoardingStopSequence = null, int? AlightingStopSequence = null);
