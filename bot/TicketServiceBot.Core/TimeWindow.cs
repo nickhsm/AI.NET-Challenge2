@@ -15,6 +15,10 @@ internal sealed record TimeWindow(
         @"\b(?:(?<arrive>aankomst|aankomen|arrival|arrive)\s+|(?<depart>vertrekken|vertrek|departure|depart)\s+)?(?<bound>na|after|vanaf|voor|before|tot|om|at)\s+(?<time>\d{1,2}:\d{2})\b(?:\s+uur)?(?:\s+(?<arriveAfter>aan\s+te\s+komen|aankomen)|(?:\s+(?<departAfter>(?:te\s+)?(?:vertrekken|vertrek|depart))))?",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex RequestedRange = new(
+        @"\b(?:(?<arrive>aankomst|aankomen|arrival|arrive)\s+)?(?:tussen|between)\s+(?<from>\d{1,2}:\d{2})\b(?:\s+uur)?\s+(?:en|and)\s+(?<to>\d{1,2}:\d{2})\b(?:\s+uur)?(?:\s+(?<arriveAfter>aan\s+te\s+komen|aankomen)|(?:\s+(?<departAfter>(?:te\s+)?(?:vertrekken|vertrek|depart))))?",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     public bool HasTimeWindow => DepartAfter is not null || DepartBefore is not null ||
         ArriveAfter is not null || ArriveBefore is not null;
 
@@ -64,6 +68,30 @@ internal sealed record TimeWindow(
                         departBefore = time;
                     }
                     break;
+            }
+        }
+
+        foreach (Match match in RequestedRange.Matches(input))
+        {
+            if (Normalize(match.Groups["from"].Value) is not { } from ||
+                Normalize(match.Groups["to"].Value) is not { } to)
+                continue;
+            var arrive = match.Groups["arrive"].Success || match.Groups["arriveAfter"].Success;
+            var depart = match.Groups["departAfter"].Success;
+            if (arrive && depart)
+            {
+                ambiguous = true;
+                continue;
+            }
+            if (arrive)
+            {
+                arriveAfter = from;
+                arriveBefore = to;
+            }
+            else
+            {
+                departAfter = from;
+                departBefore = to;
             }
         }
 

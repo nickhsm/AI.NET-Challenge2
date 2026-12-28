@@ -428,6 +428,8 @@ public class ChatCardContractTests
     [InlineData(true, "Koop een dagticket van Lommel naar Oostende op 22 dec.", "Oostende", "2026-12-21")]
     [InlineData(false, "Koop een dagticket van Lommel naar Oostende op 22 dec.", "Oostende", "2026-12-21")]
     [InlineData(true, "Buy a day ticket from Lommel to Antwerpen on 21 December 2026.", "Oostende", "2026-12-21")]
+    [InlineData(true, "Buy a day ticket to Antwerpen from Lommel on 21 December 2026.", "Oostende", "2026-12-21")]
+    [InlineData(false, "Buy a day ticket to Antwerpen from Lommel on 21 December 2026.", "Oostende", "2026-12-21")]
     public async Task Purchase_WithUnverifiedSelectedSearch_IsNotPostedOrQueuedForLogin(bool loggedIn, string request,
         string searchTo, string searchDate)
     {
@@ -467,6 +469,63 @@ public class ChatCardContractTests
         Assert.StartsWith("Dagticket ticket-1 gekocht:", reply);
         using var purchase = JsonDocument.Parse(Assert.Single(purchases));
         Assert.Equal("Antwerpen-Centraal", purchase.RootElement.GetProperty("to").GetString());
+    }
+
+    [Fact]
+    public async Task Purchase_WithDestinationFirstWording_AcceptsMatchingSelectedSearch()
+    {
+        using var model = new ScriptedModel();
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        var reply = await PostAsync(client, "Buy a day ticket to Oostende from Lommel on 21 December 2026.");
+
+        Assert.StartsWith("Dagticket ticket-1 gekocht:", reply);
+        using var purchase = JsonDocument.Parse(Assert.Single(purchases));
+        Assert.Equal("Lommel", purchase.RootElement.GetProperty("from").GetString());
+        Assert.Equal("Oostende", purchase.RootElement.GetProperty("to").GetString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Purchase_WithTimeRange_RejectsSearchOutsideRange(bool loggedIn)
+    {
+        using var model = new ScriptedModel(departBeforeFilter: "08:00");
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        if (loggedIn)
+            await PostAsync(client, "$login user@example.com");
+
+        var reply = await PostAsync(client, "Koop een dagticket tussen 09:00 en 10:00.");
+
+        Assert.StartsWith("Geen reizen na die tijd.", reply);
+        Assert.Empty(purchases);
+        if (!loggedIn)
+        {
+            Assert.Equal("Je bent ingelogd.", await PostAsync(client, "$login user@example.com"));
+            Assert.Empty(purchases);
+        }
+    }
+
+    [Fact]
+    public async Task Purchase_WithTimeRange_SendsBothBoundsForMatchingSearch()
+    {
+        using var model = new ScriptedModel(departAfterFilter: "09:00", departBeforeFilter: "10:00");
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        var reply = await PostAsync(client, "Koop een dagticket tussen 09:00 en 10:00.");
+
+        Assert.Equal("Dagticket ticket-1 gekocht: Lommel → Oostende op 21/12/2026.", reply);
+        using var purchase = JsonDocument.Parse(Assert.Single(purchases));
+        Assert.Equal("09:00", purchase.RootElement.GetProperty("departAfter").GetString());
+        Assert.Equal("10:00", purchase.RootElement.GetProperty("departBefore").GetString());
     }
 
     [Theory]
@@ -730,7 +789,8 @@ public class ChatCardContractTests
         (string Name, string Value)? firstSearchFilter = null,
         (string Name, string Value)? retrySearchFilter = null,
         bool buyFromFirstSearchAfterRetry = false, bool refreshSelection = false, bool exactDeparture = false,
-        string searchTo = "Oostende", string searchDate = "2026-12-21") : IChatClient
+        string searchTo = "Oostende", string searchDate = "2026-12-21",
+        string? departAfterFilter = null, string? departBeforeFilter = null) : IChatClient
     {
         private string? _searchId;
         private int _refreshSearches;
@@ -874,6 +934,10 @@ public class ChatCardContractTests
                 arguments["departBefore"] = "08:00";
             if (departAfter is not null)
                 arguments["departAfter"] = departAfter;
+            if (departAfterFilter is not null)
+                arguments["departAfter"] = departAfterFilter;
+            if (departBeforeFilter is not null)
+                arguments["departBefore"] = departBeforeFilter;
             if (filter is { } extra)
                 arguments[extra.Name] = extra.Value;
             if (asCard is not null)

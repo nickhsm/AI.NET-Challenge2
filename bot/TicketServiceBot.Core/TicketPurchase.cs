@@ -47,8 +47,12 @@ internal sealed record TicketPurchase(
     public bool MatchesRequest(string input)
     {
         var route = RoutePattern.Match(input);
+        if (!route.Success)
+            route = ReverseRoutePattern.Match(input);
         if (route.Success &&
             (!StationMatches(route.Groups["from"].Value, From) || !StationMatches(route.Groups["to"].Value, To)))
+            return false;
+        if (!route.Success && RouteWords.IsMatch(input))
             return false;
 
         var dates = ParseDates(input);
@@ -131,9 +135,17 @@ internal sealed record TicketPurchase(
 
     private const RegexOptions IntentOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
+    private const string RouteEnd = @"(?=\s+(?:op|on|voor|for|na|after|vanaf|tot|om|at|tegen|by|rond|around)\b|[,.!?;]|$)";
+
     private static readonly Regex RoutePattern = new(
-        @"\b(?:van\s+(?<from>.+?)\s+naar|from\s+(?<from>.+?)\s+to)\s+(?<to>.+?)(?=\s+(?:op|on|voor|for|na|after|vanaf|tot|om|at|tegen|by|rond|around)\b|[,.!?;]|$)",
+        @"\b(?:van\s+(?<from>.+?)\s+naar|from\s+(?<from>.+?)\s+to)\s+(?<to>.+?)" + RouteEnd,
         IntentOptions);
+
+    private static readonly Regex ReverseRoutePattern = new(
+        @"\b(?:naar\s+(?<to>.+?)\s+(?:vanuit|van)|to\s+(?<to>.+?)\s+from)\s+(?<from>.+?)" + RouteEnd,
+        IntentOptions);
+
+    private static readonly Regex RouteWords = new(@"\b(?:van|naar|vanuit|from|to)\b", IntentOptions);
 
     private const string MonthNames = "januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december|january|february|march|may|june|july|august|october";
     private const string MonthAbbreviations = "jan|feb|mrt|mar|apr|jun|jul|aug|sept|sep|okt|oct|nov|dec";
