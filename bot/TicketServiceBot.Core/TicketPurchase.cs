@@ -17,6 +17,7 @@ internal sealed record TicketPurchase(
 {
     public const string ToolName = "buyTicket";
     public const string OptInPrompt = "Er is geen ticket gekocht. Begin je aankoopverzoek met ‘Koop een dagticket’ of ‘Buy a day ticket’.";
+    public const string ConfirmPurchase = "Bevestig aankoop";
     private const string MissingReceipt = "De ticketdienst bevestigde de aankoop, maar stuurde geen bruikbaar aankoopbewijs. Koop het ticket niet opnieuw zonder dit te controleren.";
     private const string UnknownOutcome = "De ticketdienst kon de aankoop niet bevestigen. Het ticket is mogelijk wel gekocht; koop het niet opnieuw zonder dit te controleren.";
     private const string FailedPurchase = "Het ticket is niet gekocht. De ticketdienst heeft de aankoop geweigerd.";
@@ -43,16 +44,27 @@ internal sealed record TicketPurchase(
         }
     }
 
+    public string ProposalPrompt()
+    {
+        var date = Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+        var times = string.Concat(
+            DepartAfter is null ? "" : $"; vertrek vanaf {DepartAfter}",
+            DepartBefore is null ? "" : $"; vertrek uiterlijk {DepartBefore}",
+            ArriveAfter is null ? "" : $"; aankomst vanaf {ArriveAfter}",
+            ArriveBefore is null ? "" : $"; aankomst uiterlijk {ArriveBefore}");
+        return $"Er is geen ticket gekocht. Dagticket: {From} → {To} op {date}{times}. " +
+               $"Zeg ‘{ConfirmPurchase}’ om dit ticket te kopen.";
+    }
+
     // shortcut: binds explicit Dutch/English route and date wording; unparsed phrasings fall back to the model's search.
     public bool MatchesRequest(string input)
     {
-        var route = RoutePattern.Match(input);
-        if (!route.Success)
-            route = ReverseRoutePattern.Match(input);
+        var routeText = TimeWindow.WithoutExpressions(input);
+        var route = MatchRoute(routeText);
         if (route.Success &&
             (!StationMatches(route.Groups["from"].Value, From) || !StationMatches(route.Groups["to"].Value, To)))
             return false;
-        if (!route.Success && RouteWords.IsMatch(input))
+        if (!route.Success && RouteWords.IsMatch(routeText))
             return false;
 
         var dates = ParseDates(input);
@@ -135,7 +147,7 @@ internal sealed record TicketPurchase(
 
     private const RegexOptions IntentOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
-    private const string RouteEnd = @"(?=\s+(?:(?:tussen|between)\s+\d{1,2}:|(?:op|on|voor|for|na|after|vanaf|tot|om|at|tegen|by|rond|around)\b)|[,.!?;]|$)";
+    private const string RouteEnd = @"(?=\s+(?:op|on|voor|for|na|after|vanaf|tot|om|at|tegen|by|rond|around)\b|[,.!?;]|\s*$)";
 
     private static readonly Regex RoutePattern = new(
         @"\b(?:van\s+(?<from>.+?)\s+naar|from\s+(?<from>.+?)\s+to)\s+(?<to>.+?)" + RouteEnd,
@@ -147,12 +159,18 @@ internal sealed record TicketPurchase(
 
     private static readonly Regex RouteWords = new(@"\b(?:van|naar|vanuit|from|to)\b", IntentOptions);
 
+    private static Match MatchRoute(string input)
+    {
+        var route = RoutePattern.Match(input);
+        return route.Success ? route : ReverseRoutePattern.Match(input);
+    }
+
     private const string MonthNames = "januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december|january|february|march|may|june|july|august|october";
     private const string MonthAbbreviations = "jan|feb|mrt|mar|apr|jun|jul|aug|sept|sep|okt|oct|nov|dec";
     private const string AnyMonth = MonthNames + "|" + MonthAbbreviations;
 
     private static readonly Regex DatePattern = new(
-        @"\b(?:(?<day>\d{1,2})\s+(?<month>" + MonthNames + @")\s+(?<year>\d{4})|(?<isoYear>\d{4})-(?<isoMonth>\d{2})-(?<isoDay>\d{2})|(?<numDay>\d{1,2})[/-](?<numMonth>\d{1,2})[/-](?<numYear>\d{4}))\b",
+        @"\b(?:(?<day>[0-9]{1,2})\s+(?<month>" + MonthNames + @")\s+(?<year>[0-9]{4})|(?<isoYear>[0-9]{4})-(?<isoMonth>[0-9]{2})-(?<isoDay>[0-9]{2})|(?<numDay>[0-9]{1,2})[/-](?<numMonth>[0-9]{1,2})[/-](?<numYear>[0-9]{4}))\b",
         IntentOptions);
 
     private static readonly Regex UnresolvedDatePattern = new(
@@ -164,16 +182,24 @@ internal sealed record TicketPurchase(
 
     private static readonly Dictionary<string, int> Months = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["januari"] = 1, ["january"] = 1,
-        ["februari"] = 2, ["february"] = 2,
-        ["maart"] = 3, ["march"] = 3,
+        ["januari"] = 1,
+        ["january"] = 1,
+        ["februari"] = 2,
+        ["february"] = 2,
+        ["maart"] = 3,
+        ["march"] = 3,
         ["april"] = 4,
-        ["mei"] = 5, ["may"] = 5,
-        ["juni"] = 6, ["june"] = 6,
-        ["juli"] = 7, ["july"] = 7,
-        ["augustus"] = 8, ["august"] = 8,
+        ["mei"] = 5,
+        ["may"] = 5,
+        ["juni"] = 6,
+        ["june"] = 6,
+        ["juli"] = 7,
+        ["july"] = 7,
+        ["augustus"] = 8,
+        ["august"] = 8,
         ["september"] = 9,
-        ["oktober"] = 10, ["october"] = 10,
+        ["oktober"] = 10,
+        ["october"] = 10,
         ["november"] = 11,
         ["december"] = 12
     };
@@ -221,8 +247,40 @@ internal sealed record TicketPurchase(
         return dates;
     }
 
-    // shortcut: recognize simple imperatives, not general intent; use a structured purchase action if broader phrasing is needed.
-    public static bool IsExplicitRequest(string input) =>
-        Regex.IsMatch(input, @"\A(?:koop\s+(?:(?:een|dit|dat|het)\s+)?(?:dag)?ticket|buy\s+(?:(?:a|this|that|the)\s+)?(?:day\s+)?ticket)\b", IntentOptions) &&
-        !Regex.IsMatch(input, @"[?,;\r\n]|[.!]\s+|\b(?:niet|geen|nooit|niets|zonder|tenzij|als|eerst|bekijk|toon|vergelijk|wacht|annuleer|grapje|zodra|wanneer|nadat|bevestig\w*|goedkeur\w*|not|never|no|without|unless|if|first|show|browse|compare|wait|cancel|kidding|don['’]t|once|when(?:ever)?|confirm\w*|approv\w*)\b", IntentOptions);
+    private static readonly Regex PurchaseInstruction = new(
+        @"\A(?:koop[ \t]+(?:(?:een|dit|dat|het)[ \t]+)?(?:dag)?ticket|buy[ \t]+(?:(?:a|this|that|the)[ \t]+)?(?:day[ \t]+)?ticket)\b",
+        IntentOptions);
+
+    public static bool StartsPurchaseInstruction(string input) => PurchaseInstruction.IsMatch(input);
+    public static bool HasStatedRoute(string input) => MatchRoute(input).Success;
+    public static string WithoutDates(string input) => DatePattern.Replace(input, " ");
+
+    // shortcut: handles a small command grammar; other wording requires a separate confirmation.
+    public bool IsDirectRequest(string input)
+    {
+        if (input.EndsWith('.') || input.EndsWith('!'))
+            input = input[..^1].TrimEnd();
+        if (input.Contains('\n') || input.Contains('\r') ||
+            PurchaseInstruction.Match(input) is not { Success: true } instruction)
+            return false;
+
+        var details = TimeWindow.TrimTrailingExpressions(input)[instruction.Length..].TrimStart();
+        if (details.Equals("voor vroeger", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        var route = MatchRoute(details);
+        if (route.Success && route.Index == 0)
+        {
+            if (!StationMatches(route.Groups["from"].Value, From) || !StationMatches(route.Groups["to"].Value, To))
+                return false;
+            details = details[route.Length..].TrimStart();
+        }
+
+        if (details.Length == 0)
+            return true;
+
+        var datePrefix = Regex.Match(details, @"\A(?:op|on|voor|for)\s+", IntentOptions);
+        return datePrefix.Success && DatePattern.Match(details, datePrefix.Length) is { Success: true } date &&
+               date.Index == datePrefix.Length && date.Index + date.Length == details.Length;
+    }
 }

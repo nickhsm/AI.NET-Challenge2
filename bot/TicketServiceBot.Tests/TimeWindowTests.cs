@@ -15,15 +15,25 @@ public class TimeWindowTests
     }
 
     [Theory]
+    [InlineData("Koop een dagticket na 9 uur.", "09:00", null)]
     [InlineData("Koop een dagticket tussen 09:00 en 10:00.", "09:00", "10:00")]
     [InlineData("Buy a day ticket between 09:00 and 10:00.", "09:00", "10:00")]
-    public void ParseRequested_RecognizesTimeRange(string input, string departAfter, string departBefore)
+    public void ParseRequested_RecognizesDepartureBounds(string input, string departAfter, string? departBefore)
     {
         var (window, ambiguous, invalid) = TimeWindow.ParseRequested(input);
 
         Assert.False(ambiguous);
         Assert.False(invalid);
         Assert.Equal(new TimeWindow(DepartAfter: departAfter, DepartBefore: departBefore), window);
+    }
+
+    [Fact]
+    public void ParseRequested_DoesNotAssumeDepartureForAnUnqualifiedBoundAfterAnArrivalBound()
+    {
+        var (_, ambiguous, invalid) = TimeWindow.ParseRequested("Buy a day ticket arriving after 09:00 and before 10:00.");
+
+        Assert.True(ambiguous);
+        Assert.False(invalid);
     }
 
     [Theory]

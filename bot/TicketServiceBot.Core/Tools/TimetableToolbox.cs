@@ -19,11 +19,11 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
 
     internal async Task<(string Text, JourneyDetails[]? CardJourneys, TicketPurchase? Purchase, bool ShowDepartures)> RunJourneyTurnAsync(
         Func<Task<string>> run, bool cardRequested, bool textOnly, bool purchaseAllowed,
-        TimetableSessionState state, TimeWindow? agreedWindow = null, string? request = null)
+        TimetableSessionState state, TimeWindow? agreedWindow = null, string? request = null, string? timePrompt = null)
     {
         var previous = _turn.Value;
         var turn = new JourneyTurn(purchaseAllowed, agreedWindow)
-            { TextOnly = textOnly, State = state, Request = request };
+        { TextOnly = textOnly, State = state, Request = request, TimePrompt = timePrompt };
         _turn.Value = turn;
         try
         {
@@ -32,7 +32,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             var preview = turn.SelectionAttempted || cardRequested;
             if (turn.PurchaseDenied)
                 text = TicketPurchase.OptInPrompt;
-            else if (turn.PurchaseRejected && turn.RejectedPurchasePrompt is { } rejected)
+            else if (turn.RejectedPurchasePrompt is { } rejected)
                 text = rejected;
             else if (preview && !turn.Purchases.IsEmpty)
                 text = "Er is geen ticket gekocht.";
@@ -56,9 +56,13 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
 
             var purchase = !preview && turn.Purchases.Count == 1 ? turn.Purchases.Keys.Single() : null;
             if (purchase is not null)
-                return turn.HasFailedDepartureCheck(purchase)
-                    ? ("Geen reizen na die tijd. Wil je vroeger vertrekken? Zeg dan ‘Koop het dagticket voor vroeger’.", null, null, false)
-                    : (text, null, purchase, false);
+            {
+                if (turn.HasFailedDepartureCheck(purchase))
+                    return ("Geen reizen na die tijd. Wil je vroeger vertrekken? Zeg dan ‘Koop het dagticket voor vroeger’.", null, null, false);
+                if (agreedWindow is not null && !purchase.IsWithin(agreedWindow))
+                    return (TimeWindow.InvalidTimePrompt, null, null, false);
+                return (text, null, purchase, false);
+            }
 
             if (textOnly)
                 return (text, null, null, false);
@@ -327,11 +331,11 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         return null;
     }
 
-    public string RequestTicketPurchase(string searchId)
+    public string RequestTicketPurchase(string searchId, bool proposeIfNeeded = false)
     {
         if (_turn.Value is not { } turn)
             return "No matching journey search in this turn. No ticket was bought.";
-        if (!turn.PurchaseAllowed)
+        if (!turn.PurchaseAllowed && !proposeIfNeeded)
         {
             turn.PurchaseDenied = true;
             return TicketPurchase.OptInPrompt;
@@ -339,11 +343,19 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         if (string.IsNullOrEmpty(searchId) || !turn.Searches.TryGetValue(searchId, out var search) ||
             search.Purchase is not { } purchase)
             return "No matching journey search in this turn. No ticket was bought.";
-        if (turn.Request is not null && !purchase.MatchesRequest(turn.Request))
+        var rejected = turn.TimePrompt;
+        if (rejected is null && turn.Request is { } input && !purchase.MatchesRequest(input))
+            rejected = turn.AgreedWindow is null ? purchase.ConfirmationPrompt : TimeWindow.InvalidTimePrompt;
+        if (rejected is not null)
         {
-            turn.RejectedPurchasePrompt ??= purchase.ConfirmationPrompt;
-            turn.PurchaseRejected = true;
-            return purchase.ConfirmationPrompt;
+            turn.RejectedPurchasePrompt ??= rejected;
+            return rejected;
+        }
+        if (turn.Request is { } request && !purchase.IsDirectRequest(request) &&
+            !proposeIfNeeded && !TicketPurchase.HasStatedRoute(request))
+        {
+            turn.PurchaseDenied = true;
+            return TicketPurchase.OptInPrompt;
         }
 
         turn.Purchases.TryAdd(purchase, 0);
@@ -421,9 +433,10 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     {
         public bool PurchaseAllowed { get; } = purchaseAllowed;
         public bool PurchaseDenied { get; set; }
-        public bool PurchaseRejected { get; set; }
         public string? RejectedPurchasePrompt { get; set; }
+        public TimeWindow? AgreedWindow { get; } = agreedWindow;
         public string? Request { get; init; }
+        public string? TimePrompt { get; init; }
         public ConcurrentDictionary<string, JourneySearch> Searches { get; } = new();
         public TimetableSessionState? State { get; init; }
         public ConcurrentDictionary<TicketPurchase, byte> Purchases { get; } = new();
@@ -439,9 +452,9 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         public bool HasFailedDepartureCheck(TicketPurchase purchase) =>
             NoDepartures.ContainsKey(purchase) ||
             (!purchase.HasTimeWindow && NoDepartures.Keys.Any(failed => failed.SameRouteAndDate(purchase))) ||
-            (agreedWindow is not null
-                ? !purchase.IsWithin(agreedWindow)
-                : NoDepartures.Keys.Any(failed => failed.SameRouteAndDate(purchase) && !purchase.IsWithin(failed)));
+            NoDepartures.Keys.Any(failed => failed.SameRouteAndDate(purchase) &&
+                (AgreedWindow is null ? !purchase.IsWithin(failed) :
+                    !purchase.IsWithin(AgreedWindow) && failed.IsWithin(AgreedWindow)));
     }
 
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

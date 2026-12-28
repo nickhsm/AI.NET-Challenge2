@@ -11,6 +11,7 @@ internal sealed class ChatSession(AgentSession agentSession)
     public Guid? AccountId { get; set; }
     public bool AwaitingEmail { get; set; }
     public PendingAction? PendingAction { get; set; }
+    public TicketPurchase? PurchaseProposal { get; set; }
     public TimetableSessionState Timetable { get; } = new();
 }
 

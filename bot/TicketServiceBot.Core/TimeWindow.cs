@@ -12,13 +12,21 @@ internal sealed record TimeWindow(
     public const string AmbiguousDirectionPrompt = "Er is geen ticket gekocht. Bedoel je een vertrektijd of een aankomsttijd? Zeg bijvoorbeeld ‘Koop een dagticket na 08:00’ of ‘Koop een dagticket om 08:00 aan te komen’.";
     public const string InvalidTimePrompt = "Er is geen ticket gekocht. De opgegeven tijd is ongeldig of kan niet worden gecontroleerd. Zeg bijvoorbeeld ‘Koop een dagticket om 09:00 te vertrekken’ of ‘Koop een dagticket tussen 09:00 en 10:00’.";
 
-    private static readonly Regex RequestedTime = new(
-        @"\b(?:(?<arrive>aankomst|aankomen|arrival|arrive)\s+|(?<depart>vertrekken|vertrek|departure|depart)\s+)?(?<bound>na|after|vanaf|voor|before|tot|om|at)\s+(?<time>\d{1,2}:\d{2}(?::\d{1,2})?)\b(?:\s+uur)?(?:\s+(?<arriveAfter>aan\s+te\s+komen|aankomen)|(?:\s+(?<departAfter>(?:te\s+)?(?:vertrekken|vertrek|depart))))?",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+    private const string Direction = @"(?:(?<arrive>aankomst|aankomen|arrival|(?:to\s+)?arrive|arriving)|(?<depart>vertrekken|vertrek|departure|(?:to\s+)?depart|departing))\s+";
+    private const string Time = @"(?:[0-9]{1,2}:[0-9]{2}(?::[0-9]{1,2})?(?![\w:]|[.,][0-9])(?:\s+uur\b)?|[0-9]{1,2}\s+uur\b)";
+    private const string DirectionSuffix = @"(?:\s+(?:(?<arriveAfter>aan\s+te\s+komen|aankomen|(?:to\s+)?arrive|arriving)|(?<departAfter>(?:te\s+)?(?:vertrekken|vertrek)|(?:to\s+)?depart|departing))\b)?";
 
-    private static readonly Regex RequestedRange = new(
-        @"\b(?:(?<arrive>aankomst|aankomen|arrival|arrive)\s+)?(?:tussen|between)\s+(?<from>\d{1,2}:\d{2}(?::\d{1,2})?)\b(?:\s+uur)?\s+(?:en|and)\s+(?<to>\d{1,2}:\d{2}(?::\d{1,2})?)\b(?:\s+uur)?(?:\s+(?<arriveAfter>aan\s+te\s+komen|aankomen)|(?:\s+(?<departAfter>(?:te\s+)?(?:vertrekken|vertrek|depart))))?",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex RequestedExpression = new(
+        $@"\b(?:{Direction})?(?:(?:tussen|between)\s+(?<from>{Time})\s+(?:en|and)\s+(?<to>{Time})|(?<bound>na|after|vanaf|voor|before|tot|om|at)\s+(?<time>{Time})){DirectionSuffix}",
+        Options);
+
+    private static readonly Regex UnparsedTime = new(
+        @"[0-9]:|\b(?:[0-9]{1,2}\s*(?:u|uur|am|pm|o['’]clock)|[0-9]{1,2}[uh][0-9]{2}|" +
+        @"(?:om|at|rond|around|vanaf|tegen|by|tussen|between|after|before|na|voor|tot)\s+(?:[0-9]{1,2}(?![0-9])|half\b|kwart\b)|" +
+        @"arriv(?:e|ing|al)|depart(?:ing|ure)?|aankomst|aankomen|aan\s+te\s+komen|vertrek(?:ken)?|" +
+        @"[ap]\.?m|uur|o['’]clock|noon|midnight|middernacht|in\s+(?:the\s+(?:morning|afternoon|evening)|de\s+(?:ochtend|middag|avond))|" +
+        @"'s\s+(?:ochtends|middags|avonds))\b", Options);
 
     public bool HasTimeWindow => DepartAfter is not null || DepartBefore is not null ||
         ArriveAfter is not null || ArriveBefore is not null;
@@ -30,81 +38,73 @@ internal sealed record TimeWindow(
         LowerBoundSatisfied(ArriveAfter, window.ArriveAfter) &&
         UpperBoundSatisfied(ArriveBefore, window.ArriveBefore);
 
-    // shortcut: recognizes explicit Dutch/English time bounds; unparsed phrasings use the stricter no-window rule.
+    // shortcut: supports explicit Dutch/English bounds and asks for clarification on unrecognized clock notation.
     public static (TimeWindow? Window, bool Ambiguous, bool Invalid) ParseRequested(string input)
     {
         string? departAfter = null, departBefore = null, arriveAfter = null, arriveBefore = null;
         var ambiguous = false;
-        var invalid = false;
-        foreach (Match match in RequestedTime.Matches(input))
+        var unqualified = false;
+        var invalid = UnparsedTime.IsMatch(WithoutExpressions(input));
+        foreach (Match match in RequestedExpression.Matches(input))
         {
-            if (Normalize(match.Groups["time"].Value) is not { } time)
-            {
-                invalid = true;
-                continue;
-            }
             var arrive = match.Groups["arrive"].Success || match.Groups["arriveAfter"].Success;
             var depart = match.Groups["depart"].Success || match.Groups["departAfter"].Success;
+            unqualified |= !arrive && !depart;
             var bound = match.Groups["bound"].Value.ToLowerInvariant();
             if ((arrive && depart) || (!arrive && !depart && bound is "om" or "at"))
             {
                 ambiguous = true;
                 continue;
             }
-            switch (bound)
-            {
-                case "na" or "after" or "vanaf":
-                    if (arrive) arriveAfter = time;
-                    else departAfter = time;
-                    break;
-                case "voor" or "before" or "tot":
-                    if (arrive) arriveBefore = time;
-                    else departBefore = time;
-                    break;
-                default:
-                    if (arrive)
-                    {
-                        arriveAfter = time;
-                        arriveBefore = time;
-                    }
-                    else
-                    {
-                        departAfter = time;
-                        departBefore = time;
-                    }
-                    break;
-            }
-        }
-
-        foreach (Match match in RequestedRange.Matches(input))
-        {
-            if (Normalize(match.Groups["from"].Value) is not { } from ||
-                Normalize(match.Groups["to"].Value) is not { } to)
-            {
-                invalid = true;
-                continue;
-            }
-            var arrive = match.Groups["arrive"].Success || match.Groups["arriveAfter"].Success;
-            var depart = match.Groups["departAfter"].Success;
-            if (arrive && depart)
-            {
-                ambiguous = true;
-                continue;
-            }
+            var lower = match.Groups["from"].Success ? match.Groups["from"].Value :
+                bound is "voor" or "before" or "tot" ? null : match.Groups["time"].Value;
+            var upper = match.Groups["to"].Success ? match.Groups["to"].Value :
+                bound is "na" or "after" or "vanaf" ? null : match.Groups["time"].Value;
             if (arrive)
             {
-                arriveAfter = from;
-                arriveBefore = to;
+                invalid |= !TrySetBound(ref arriveAfter, lower);
+                invalid |= !TrySetBound(ref arriveBefore, upper);
             }
             else
             {
-                departAfter = from;
-                departBefore = to;
+                invalid |= !TrySetBound(ref departAfter, lower);
+                invalid |= !TrySetBound(ref departBefore, upper);
             }
         }
 
+        invalid |= (departBefore is not null && !LowerBoundSatisfied(departBefore, departAfter)) ||
+                   (arriveBefore is not null && !LowerBoundSatisfied(arriveBefore, arriveAfter));
+        ambiguous |= unqualified && (arriveAfter is not null || arriveBefore is not null);
         var window = new TimeWindow(departAfter, departBefore, arriveAfter, arriveBefore);
         return (window.HasTimeWindow ? window : null, ambiguous, invalid);
+    }
+
+    public static string WithoutExpressions(string input) => RequestedExpression.Replace(input, " ");
+
+    public static string TrimTrailingExpressions(string input)
+    {
+        foreach (Match match in RequestedExpression.Matches(input).Reverse())
+        {
+            if (match.Index == 0 || !char.IsWhiteSpace(input[match.Index - 1]) ||
+                !input.AsSpan(match.Index + match.Length).Trim().IsEmpty)
+                break;
+            input = input[..match.Index].TrimEnd();
+        }
+        return input;
+    }
+
+    private static bool TrySetBound(ref string? bound, string? value)
+    {
+        if (value is null)
+            return true;
+
+        var clock = value.EndsWith("uur", StringComparison.OrdinalIgnoreCase) ? value[..^3].TrimEnd() : value;
+        var normalized = Normalize(clock.Contains(':') ? clock : clock + ":00");
+        if (normalized is null || (bound is not null && bound != normalized))
+            return false;
+
+        bound = normalized;
+        return true;
     }
 
     private static string? Normalize(string value) =>

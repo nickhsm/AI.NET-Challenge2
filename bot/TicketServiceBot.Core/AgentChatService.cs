@@ -42,28 +42,40 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             if (session.AwaitingEmail)
                 return LoginPrompt;
 
+            var proposal = session.PurchaseProposal;
+            session.PurchaseProposal = null;
+            if (input.Equals(TicketPurchase.ConfirmPurchase, StringComparison.OrdinalIgnoreCase))
+                return proposal is null
+                    ? TicketPurchase.OptInPrompt
+                    : await BuyAsync(session, proposal);
+
             async Task<string> RunAgentAsync()
             {
                 using var _ = guard.UseSession(session);
                 return (await agent.RunAsync(input, session.AgentSession)).Text;
             }
 
-            var purchaseRequested = TicketPurchase.IsExplicitRequest(input);
-            var (agreedWindow, ambiguousTime, invalidTime) = TimeWindow.ParseRequested(input);
-            if (purchaseRequested && invalidTime)
-                return TimeWindow.InvalidTimePrompt;
-            if (purchaseRequested && ambiguousTime)
-                return TimeWindow.AmbiguousDirectionPrompt;
+            var purchaseRequested = TicketPurchase.StartsPurchaseInstruction(input);
+            var (agreedWindow, ambiguousTime, invalidTime) = TimeWindow.ParseRequested(TicketPurchase.WithoutDates(input));
+            var timePrompt = invalidTime ? TimeWindow.InvalidTimePrompt :
+                ambiguousTime ? TimeWindow.AmbiguousDirectionPrompt : null;
+            if (purchaseRequested && timePrompt is not null)
+                return timePrompt;
 
             var (cardRequested, textOnly) = RequestsTimetableCard(input);
             var reply = await timetable.RunJourneyTurnAsync(
-                RunAgentAsync, cardRequested, textOnly, purchaseRequested, session.Timetable, agreedWindow, input);
+                RunAgentAsync, cardRequested, textOnly, purchaseRequested, session.Timetable, agreedWindow, input, timePrompt);
             if (session.AwaitingEmail)
                 return LoginPrompt;
 
             if (reply.Purchase is { } purchase)
-                return await RunAccountActionAsync(session, new PendingAction(TicketPurchase.ToolName,
-                    purchase.ToRequest(Guid.CreateVersion7())));
+            {
+                if (purchase.IsDirectRequest(input))
+                    return await BuyAsync(session, purchase);
+
+                session.PurchaseProposal = purchase;
+                return purchase.ProposalPrompt();
+            }
 
             if (reply.CardJourneys is not { } journeys)
                 return PlainText(reply.Text);
@@ -111,6 +123,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 session.AccountId = null;
                 session.AwaitingEmail = false;
                 session.PendingAction = null;
+                session.PurchaseProposal = null;
                 return LoggedOut;
 
             case "$cancel":
@@ -120,6 +133,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
                 session.AwaitingEmail = false;
                 session.PendingAction = null;
+                session.PurchaseProposal = null;
                 return Cancelled;
 
             default:
@@ -153,6 +167,9 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
         return BackendUnavailable;
     }
+
+    private Task<string> BuyAsync(ChatSession session, TicketPurchase purchase) =>
+        RunAccountActionAsync(session, new PendingAction(TicketPurchase.ToolName, purchase.ToRequest(Guid.CreateVersion7())));
 
     private async Task<string> RunAccountActionAsync(ChatSession session, PendingAction action)
     {

@@ -49,6 +49,8 @@ public class ChatCardContractTests
     private const string PickSecond = "Toon de tweede reis.";
     private const string CardRequest = "Toon de gegevens nog eens maar dan in adaptive cards.";
     private const string PurchaseWithSelection = "Koop een dagticket en geef het traject van reis 2.";
+    private const string ConditionalPurchase = "Buy a day ticket from Lommel to Oostende on 21 December 2026 provided I give the go-ahead";
+    private const string IndirectPurchase = "Could you buy a day ticket from Lommel to Oostende on 21 December 2026 after 08:00?";
 
     [Theory]
     [InlineData(CardRequest)]
@@ -502,7 +504,7 @@ public class ChatCardContractTests
 
         var reply = await PostAsync(client, "Koop een dagticket tussen 09:00 en 10:00.");
 
-        Assert.StartsWith("Geen reizen na die tijd.", reply);
+        Assert.Equal(TimeWindow.InvalidTimePrompt, reply);
         Assert.Empty(purchases);
         if (!loggedIn)
         {
@@ -532,6 +534,97 @@ public class ChatCardContractTests
     }
 
     [Theory]
+    [InlineData(true, "Koop een dagticket na 9 uur.")]
+    [InlineData(false, "Koop een dagticket na 9 uur.")]
+    [InlineData(true, "Buy a day ticket arriving between 09:00 and 10:00.")]
+    [InlineData(false, "Buy a day ticket arriving between 09:00 and 10:00.")]
+    public async Task Purchase_WithUnverifiedTime_IsNotPostedOrQueuedForLogin(bool loggedIn, string request)
+    {
+        using var model = new ScriptedModel(departAfterFilter: "08:00", departBeforeFilter: "09:00");
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        if (loggedIn)
+            await PostAsync(client, "$login user@example.com");
+
+        Assert.Equal(TimeWindow.InvalidTimePrompt, await PostAsync(client, request));
+        if (!loggedIn)
+            Assert.Equal("Je bent ingelogd.", await PostAsync(client, "$login user@example.com"));
+        Assert.Empty(purchases);
+    }
+
+    [Fact]
+    public async Task Purchase_WithMatchingArrivalRange_SendsBothArrivalBounds()
+    {
+        using var model = new ScriptedModel(arriveAfterFilter: "12:00", arriveBeforeFilter: "13:00");
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        var reply = await PostAsync(client,
+            "Buy a day ticket from Lommel to Oostende on 21 December 2026 arriving between 12:00 and 13:00.");
+
+        Assert.StartsWith("Dagticket ticket-1 gekocht:", reply);
+        using var purchase = JsonDocument.Parse(Assert.Single(purchases));
+        Assert.Equal("12:00", purchase.RootElement.GetProperty("arriveAfter").GetString());
+        Assert.Equal("13:00", purchase.RootElement.GetProperty("arriveBefore").GetString());
+        Assert.False(purchase.RootElement.TryGetProperty("departAfter", out _));
+    }
+
+    [Theory]
+    [InlineData(true, ConditionalPurchase, false)]
+    [InlineData(false, ConditionalPurchase, false)]
+    [InlineData(true, IndirectPurchase, true)]
+    public async Task NonDirectPurchase_RequiresConfirmationOfTheShownItinerary(bool loggedIn, string request, bool proposeIfNeeded)
+    {
+        using var model = new ScriptedModel(departAfterFilter: "08:00", proposeIfNeeded: proposeIfNeeded);
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        if (loggedIn)
+            await PostAsync(client, "$login user@example.com");
+
+        var reply = await PostAsync(client, request);
+
+        Assert.Empty(purchases);
+        Assert.Contains("Lommel → Oostende op 21/12/2026", reply);
+        Assert.Contains("08:00", reply);
+        Assert.Contains("Bevestig aankoop", reply);
+        if (!loggedIn)
+        {
+            Assert.Equal("Je bent ingelogd.", await PostAsync(client, "$login user@example.com"));
+            Assert.Empty(purchases);
+        }
+
+        Assert.DoesNotContain("gekocht:", await PostAsync(client, "Bevestig aankoop", "another-traveller"));
+        Assert.Empty(purchases);
+        Assert.StartsWith("Dagticket ticket-1 gekocht:", await PostAsync(client, "Bevestig aankoop"));
+        using var purchase = JsonDocument.Parse(Assert.Single(purchases));
+        Assert.Equal("Lommel", purchase.RootElement.GetProperty("from").GetString());
+        Assert.Equal("Oostende", purchase.RootElement.GetProperty("to").GetString());
+        Assert.Equal("2026-12-21", purchase.RootElement.GetProperty("date").GetString());
+        Assert.Equal("08:00", purchase.RootElement.GetProperty("departAfter").GetString());
+        await PostAsync(client, "Bevestig aankoop");
+        Assert.Single(purchases);
+    }
+
+    [Fact]
+    public async Task CancelledProposal_CannotBeConfirmedOrReplayedAtLogin()
+    {
+        using var model = new ScriptedModel();
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Contains("Bevestig aankoop", await PostAsync(client, ConditionalPurchase));
+        await PostAsync(client, "$cancel");
+        Assert.Equal(TicketPurchase.OptInPrompt, await PostAsync(client, "Bevestig aankoop"));
+        Assert.Equal("Je bent ingelogd.", await PostAsync(client, "$login user@example.com"));
+        Assert.Empty(purchases);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Purchase_WithSearchTruncatingExactSeconds_IsNotPostedOrQueuedForLogin(bool loggedIn)
@@ -546,7 +639,7 @@ public class ChatCardContractTests
         var reply = await PostAsync(client,
             "Koop een dagticket van Lommel naar Oostende op 21 december 2026 om 09:00:30 te vertrekken.");
 
-        Assert.Equal("Geen reizen na die tijd. Wil je vroeger vertrekken? Zeg dan ‘Koop het dagticket voor vroeger’.", reply);
+        Assert.Equal(TimeWindow.InvalidTimePrompt, reply);
         Assert.Empty(purchases);
         if (!loggedIn)
         {
@@ -557,11 +650,13 @@ public class ChatCardContractTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Purchase_WithInvalidStatedTime_IsNotPostedOrQueuedForLogin(bool loggedIn)
+    [InlineData(true, "09:90")]
+    [InlineData(false, "09:90")]
+    [InlineData(true, "09:00:300")]
+    [InlineData(false, "09:00:300")]
+    public async Task Purchase_WithInvalidStatedTime_IsNotPostedOrQueuedForLogin(bool loggedIn, string time)
     {
-        using var model = new ScriptedModel(departAfterFilter: "08:00");
+        using var model = new ScriptedModel(departAfterFilter: "09:00");
         var purchases = new List<string>();
         await using var app = await StartAsync(model, Journeys, purchases);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
@@ -569,10 +664,10 @@ public class ChatCardContractTests
             await PostAsync(client, "$login user@example.com");
 
         var reply = await PostAsync(client,
-            "Koop een dagticket van Lommel naar Oostende op 21 december 2026 na 09:90.");
+            $"Koop een dagticket van Lommel naar Oostende op 21 december 2026 na {time}.");
 
-        Assert.Equal(TimeWindow.InvalidTimePrompt, reply);
         Assert.Empty(purchases);
+        Assert.Equal(TimeWindow.InvalidTimePrompt, reply);
         if (!loggedIn)
         {
             Assert.DoesNotContain("e-mailadres", reply);
@@ -663,7 +758,7 @@ public class ChatCardContractTests
         var reply = await PostAsync(client, "Koop een dagticket om 08:00 aan te komen.");
 
         Assert.Empty(purchases);
-        Assert.StartsWith("Geen reizen na die tijd.", reply);
+        Assert.Equal(TimeWindow.InvalidTimePrompt, reply);
     }
 
     [Fact]
@@ -861,7 +956,8 @@ public class ChatCardContractTests
         (string Name, string Value)? retrySearchFilter = null,
         bool buyFromFirstSearchAfterRetry = false, bool refreshSelection = false, bool exactDeparture = false,
         string searchTo = "Oostende", string searchDate = "2026-12-21",
-        string? departAfterFilter = null, string? departBeforeFilter = null) : IChatClient
+        string? departAfterFilter = null, string? departBeforeFilter = null,
+        string? arriveAfterFilter = null, string? arriveBeforeFilter = null, bool proposeIfNeeded = false) : IChatClient
     {
         private string? _searchId;
         private int _refreshSearches;
@@ -875,7 +971,8 @@ public class ChatCardContractTests
             var last = messages.Last();
             SawPurchaseResult |= messages.Any(message => message.Text.Contains("ticket-1") || message.Text.Contains("private-ticket-result"));
             var input = messages.Last(message => message.Role == ChatRole.User).Text;
-            var buying = input.StartsWith("Koop", StringComparison.Ordinal) || input.StartsWith("Buy", StringComparison.Ordinal);
+            var buying = input.StartsWith("Koop", StringComparison.Ordinal) ||
+                         input.StartsWith("Buy", StringComparison.Ordinal) || input == IndirectPurchase;
             if (last.Role == ChatRole.User && input.Contains("ticket-1"))
                 return Respond(new TextContent("Dagticket ticket-1 gekocht."));
             if (strayBuy)
@@ -1009,6 +1106,10 @@ public class ChatCardContractTests
                 arguments["departAfter"] = departAfterFilter;
             if (departBeforeFilter is not null)
                 arguments["departBefore"] = departBeforeFilter;
+            if (arriveAfterFilter is not null)
+                arguments["arriveAfter"] = arriveAfterFilter;
+            if (arriveBeforeFilter is not null)
+                arguments["arriveBefore"] = arriveBeforeFilter;
             if (filter is { } extra)
                 arguments[extra.Name] = extra.Value;
             if (asCard is not null)
@@ -1024,8 +1125,12 @@ public class ChatCardContractTests
         private FunctionCallContent ShowCall(string callId) => new(
             callId, "showJourney", new Dictionary<string, object?> { ["searchId"] = _searchId, ["number"] = 2 });
 
-        private static FunctionCallContent Buy(string callId, string? searchId) => new(
-            callId, "buyTicket", new Dictionary<string, object?> { ["searchId"] = searchId });
+        private FunctionCallContent Buy(string callId, string? searchId) => new(
+            callId, "buyTicket", new Dictionary<string, object?>
+            {
+                ["searchId"] = searchId,
+                ["proposeIfNeeded"] = proposeIfNeeded
+            });
 
         private static Task<ChatResponse> Respond(params AIContent[] contents) =>
             Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, contents)));
