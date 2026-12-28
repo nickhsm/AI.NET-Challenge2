@@ -46,7 +46,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
 
             // shortcut: skip automatic cards for ambiguous multi-search turns; use showJourney to select explicitly.
             if ((cardRequested || turn.AsCard) && turn.SearchCount == 1 &&
-                turn.Searches.Values.SingleOrDefault() is { } search)
+                turn.Searches.Values.SingleOrDefault() is { Journeys.Count: > 0 } search)
             {
                 if (ReadJourneys(search.Journeys) is not { } journeys)
                     return (text, null, null);
@@ -148,8 +148,12 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
 
         try
         {
-            if (ParseJourneyResponse(body) is { } result && result["journeys"] is JsonArray { Count: > 0 } journeys)
+            if (ParseJourneyResponse(body) is { } result && result["journeys"] is JsonArray journeys)
             {
+                var total = ReadTotal(result);
+                if (journeys.Count == 0 && total != 0)
+                    return body;
+
                 var searchId = Guid.NewGuid().ToString("N");
                 var summaries = (JsonArray)journeys.DeepClone();
                 foreach (var journey in summaries.OfType<JsonObject>())
@@ -163,7 +167,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 result["matchingDeparturesCardReferences"] = JsonSerializer.SerializeToNode(
                     turn.State.Cards.Where(card => card.SearchKey == searchKey).Select(card => card.Reference));
                 var summary = result.ToJsonString();
-                turn.Searches[searchId] = new JourneySearch(searchKey, journeys, ReadTotal(result), query, timeFilters, limit);
+                turn.Searches[searchId] = new JourneySearch(searchKey, journeys, total, query, timeFilters, limit);
                 return summary;
             }
         }

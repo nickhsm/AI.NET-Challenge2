@@ -74,6 +74,7 @@ public class ChatCardContractTests
     private const string FreshDepartureRequest = "Toon de eerste reis volgens de nieuwste dienstregeling.";
     private const string Clarification = "Welke vertrektijden bedoel je?";
     private const string SelectionUnverified = "Ik kan de gekozen reis niet verifiëren.";
+    private const string NoDepartures = "De gekozen reis is niet meer beschikbaar en er zijn geen vertrektijden meer voor deze zoekopdracht.";
 
     [Theory]
     [InlineData(CardRequest)]
@@ -304,6 +305,21 @@ public class ChatCardContractTests
         {
             Assert.Contains("Trein 2 · 21/12 09:00 → 21/12 10:00", ReadCardLines(reply));
         }
+    }
+
+    [Fact]
+    public async Task SelectingAnEarlierDeparture_WhenTheRefreshIsEmpty_ConfirmsThatNoDeparturesRemain()
+    {
+        using var model = new ScriptedModel(refreshSelection: true, departuresCardReference: 1);
+        await using var app = await StartAsync(model, Journeys, """{"total":0,"journeys":[]}""");
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Contains("Kaart 1", ReadCardLines(await PostAsync(client, CardRequest)));
+
+        Assert.Equal(NoDepartures, await PostAsync(client, "Toon de tweede reis van kaart 1."));
+        using var search = JsonDocument.Parse(model.SearchResult!);
+        Assert.Equal(1, Assert.Single(search.RootElement.GetProperty("matchingDeparturesCardReferences")
+            .EnumerateArray()).GetInt32());
     }
 
     [Fact]
@@ -681,7 +697,7 @@ public class ChatCardContractTests
                 if (request == "Lijst van reizen")
                     return Respond(new TextContent("Er zijn twee reizen."));
 
-                _searchId = results.RootElement.GetProperty("searchId").GetString();
+                _searchId = results.RootElement.TryGetProperty("searchId", out var searchId) ? searchId.GetString() : null;
                 var number = request.Contains("eerste reis", StringComparison.Ordinal) ? 1 : 2;
                 return Show("show", number, result.CallId == "refresh" && request != FreshDepartureRequest);
             }
@@ -702,6 +718,9 @@ public class ChatCardContractTests
                     ? DepartureAnswer
                     : cardOnlyReply));
             }
+
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("no departures match") == true)
+                return Respond(new TextContent(NoDepartures));
 
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("no longer available") == true)
                 return Respond(new TextContent(cardOnlyReply));
