@@ -122,6 +122,10 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             day == today)
             departBefore = "23:59:59";
 
+        if (_turn.Value?.State is { Journeys: { } shown } state &&
+            state.SearchKey == SearchKey(from, to, date, departAfter, departBefore, arriveAfter, arriveBefore))
+            limit = Math.Max(limit, shown.Length);
+
         return await FetchJourneys(from, to, date, departAfter, departBefore, arriveAfter, arriveBefore,
             limit, cancellationToken);
     }
@@ -154,6 +158,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             if (JsonNode.Parse(body, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false })
                     is JsonObject result && result["journeys"] is JsonArray { Count: > 0 } journeys)
             {
+                var total = result["total"] is JsonValue value && value.TryGetValue<int>(out var count)
+                    ? count : journeys.Count;
                 var searchId = Guid.NewGuid().ToString("N");
                 var summaries = (JsonArray)journeys.DeepClone();
                 foreach (var journey in summaries.OfType<JsonObject>())
@@ -170,7 +176,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 result["journeys"] = summaries;
                 result["searchId"] = searchId;
                 var summary = result.ToJsonString();
-                turn.Searches[searchId] = new JourneySearch(searchKey, journeys);
+                turn.Searches[searchId] = new JourneySearch(searchKey, journeys, total);
                 return summary;
             }
         }
@@ -215,6 +221,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             {
                 if (ReadJourneys(search.Journeys) is not { } updated)
                     return "This journey has no valid station details. Explain that the route cannot be displayed.";
+                if (search.Journeys.Count < search.Total)
+                    return "The returned timetable results are incomplete, so the selected journey could not be verified. Tell the traveller it could not be verified from the returned results instead of saying it is gone.";
                 turn.UpdatedDepartures = updated;
                 turn.UpdatedSearchKey = search.Key;
                 return "That journey is no longer available. The bot will show the updated departures; ask the traveller to choose again.";
@@ -336,7 +344,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             var first = left.Legs[index];
             var second = right.Legs[index];
             if (first.From != second.From || first.To != second.To ||
-                first.TrainNumber != second.TrainNumber || first.IsBus != second.IsBus)
+                first.TrainNumber != second.TrainNumber || first.IsBus != second.IsBus ||
+                first.Departure.Date != second.Departure.Date)
                 return false;
         }
 
@@ -392,7 +401,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         state.Journeys = null;
     }
 
-    private sealed record JourneySearch(string Key, JsonArray Journeys);
+    private sealed record JourneySearch(string Key, JsonArray Journeys, int Total);
 
     private sealed class JourneyTurn
     {

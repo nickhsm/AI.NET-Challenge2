@@ -42,6 +42,22 @@ public class ChatCardContractTests
         ]}
         """;
 
+    private const string TruncatedJourneys = """
+        {"total":2,"journeys":[
+          {"date":"2026-12-21","changes":0,"legs":[
+            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-21T08:00:00","arrival":"2026-12-21T12:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false}]}
+        ]}
+        """;
+
+    private const string RecurringJourneys = """
+        {"total":2,"journeys":[
+          {"date":"2026-12-21","changes":0,"legs":[
+            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-21T00:30:00","arrival":"2026-12-21T04:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false}]},
+          {"date":"2026-12-22","changes":0,"legs":[
+            {"from":"Lommel","to":"Oostende","trainNumber":"1","departure":"2026-12-22T00:30:00","arrival":"2026-12-22T04:00:00","stationNames":["Lommel","Brecht","Oostende"],"isBus":false}]}
+        ]}
+        """;
+
     private const string ModelCard = "  {\"type\":\"AdaptiveCard\",\"version\":\"1.0\",\"body\":[]}";
     private const string CombinedRequest = "Toon de tweede reis en geef ook de eerste vertrektijd.";
     private const string DepartureAnswer = "De eerste trein vertrekt om 08:00.";
@@ -375,6 +391,65 @@ public class ChatCardContractTests
         }, ReadCardLines(reply));
     }
 
+    [Fact]
+    public async Task RefreshingWithSmallerLimit_StillSelectsDisplayedJourney()
+    {
+        using var model = new ScriptedModel(refreshSelection: true, refreshLimit: 1);
+        await using var app = await StartAsync(model, Journeys, Journeys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, CardRequest);
+        var reply = await PostAsync(client, CardRequest);
+
+        Assert.Equal(new[]
+        {
+            "Lommel → Oostende",
+            "● Lommel",
+            "Trein 2",
+            "○ Mol",
+            "○ Antwerpen-Centraal",
+            "● Overstap: Antwerpen-Centraal",
+            "Vervangbus",
+            "○ Brugge",
+            "● Oostende"
+        }, ReadCardLines(reply));
+    }
+
+    [Fact]
+    public async Task TruncatedRefresh_MissingJourneyIsNotReportedAsGone()
+    {
+        using var model = new ScriptedModel(refreshSelection: true);
+        await using var app = await StartAsync(model, Journeys, TruncatedJourneys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, CardRequest);
+        var reply = await PostAsync(client, CardRequest);
+
+        Assert.Equal("De reis kon niet geverifieerd worden.", reply);
+    }
+
+    [Fact]
+    public async Task RefreshingRecurringTrain_SelectsTheDisplayedDay()
+    {
+        using var model = new ScriptedModel(refreshSelection: true);
+        await using var app = await StartAsync(model, RecurringJourneys, RecurringJourneys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        var shown = await PostAsync(client, CardRequest);
+        Assert.Contains("2. Lommel → Oostende · 22/12 00:30 → 22/12 04:00 · Overstappen: 0", ReadCardLines(shown));
+
+        var reply = await PostAsync(client, "Toon de tweede reis van Lommel naar Oostende in gewone tekst.");
+
+        Assert.Equal(string.Join("\n", new[]
+        {
+            "Lommel → Oostende",
+            "Trein 1 · 22/12 00:30 → 22/12 04:00",
+            "Lommel",
+            "Brecht",
+            "Oostende"
+        }), reply);
+    }
+
     [Theory]
     [InlineData(null, null, false)]
     [InlineData("08:00", "08:00:00", false)]
@@ -540,7 +615,41 @@ public class ChatCardContractTests
             Assert.Equal("/api/journeys", request.RequestUri!.AbsolutePath);
             Assert.Null(request.Headers.Authorization);
             var body = _requests++ == 0 || secondJourneys is null ? journeys : secondJourneys;
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(LimitJourneys(body, QueryLimit(request.RequestUri.Query)))
+            });
+        }
+
+        private static string LimitJourneys(string body, int limit)
+        {
+            try
+            {
+                if (JsonNode.Parse(body) is JsonObject result && result["journeys"] is JsonArray journeys)
+                {
+                    while (journeys.Count > limit)
+                        journeys.RemoveAt(journeys.Count - 1);
+                    return result.ToJsonString();
+                }
+            }
+            catch (Exception exception) when (exception is JsonException or ArgumentException)
+            {
+                // Malformed fixtures pass through for the bot to reject.
+            }
+
+            return body;
+        }
+
+        private static int QueryLimit(string query)
+        {
+            foreach (var pair in query.TrimStart('?').Split('&'))
+            {
+                var parts = pair.Split('=', 2);
+                if (parts.Length == 2 && parts[0] == "limit" && int.TryParse(parts[1], out var limit))
+                    return limit;
+            }
+
+            return 10;
         }
     }
 
@@ -602,6 +711,9 @@ public class ChatCardContractTests
 
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("no longer available") == true)
                 return Respond(new TextContent(cardOnlyReply));
+
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("could not be verified") == true)
+                return Respond(new TextContent("De reis kon niet geverifieerd worden."));
 
             if (shown?.CallId == "show-invalid")
                 return Respond(new TextContent(cardOnlyReply));
