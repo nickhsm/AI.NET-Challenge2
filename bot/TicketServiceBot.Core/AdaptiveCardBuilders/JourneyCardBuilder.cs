@@ -77,7 +77,8 @@ internal static class JourneyCardBuilder
             var leg = journey.Legs[index];
             var mode = leg.IsBus ? "Vervangbus" : $"Trein {leg.TrainNumber}";
             var departure = index == 0 ? $"● {leg.From}" : $"● Overstap: {leg.From}";
-            body.Add(TimelineRow(leg.Departure, date, departure, mode, emphasis: true, separator: index > 0));
+            body.Add(TimelineRow(leg.Departure, date, departure, mode, emphasis: true, separator: index > 0,
+                showDate: index == 0));
             if (index == 0)
                 AddEndpointPhoto(body, journey.DeparturePhoto, $"Vertrek: {first.From}");
 
@@ -97,11 +98,11 @@ internal static class JourneyCardBuilder
     }
 
     private static object TimelineRow(DateTime? time, DateTime date, string station, string? service = null,
-        bool emphasis = false, bool separator = false)
+        bool emphasis = false, bool separator = false, bool showDate = false)
     {
         var weight = emphasis ? "bolder" : "default";
         var label = time is { } value
-            ? value.ToString(value.Date == date ? "HH:mm" : "dd/MM HH:mm", CultureInfo.InvariantCulture)
+            ? value.ToString(value.Date == date && !showDate ? "HH:mm" : "dd/MM HH:mm", CultureInfo.InvariantCulture)
             : "";
         var stationItems = new List<object> { new { type = "TextBlock", text = station, weight, wrap = true } };
         if (service is not null)

@@ -358,16 +358,18 @@ public class ChatCardContractTests
     }
 
     [Theory]
-    [InlineData(null, null, null, false)]
-    [InlineData(5, null, null, false)]
-    [InlineData(null, "08:00", "08:00:00", false)]
-    [InlineData(null, "08:00", "08:00", true)]
+    [InlineData(null, null, null, false, "Oostende")]
+    [InlineData(5, null, null, false, "Oostende")]
+    [InlineData(null, "08:00", "08:00:00", false, "Oostende")]
+    [InlineData(null, "08:00", "08:00", true, "Oostende")]
+    [InlineData(null, null, null, false, "oostende")]
     public async Task RefreshingShownDepartures_KeepsNumbersTiedToTheShownCard(
-        int? refreshLimit, string? firstDepartAfter, string? refreshDepartAfter, bool firstDateOmitted)
+        int? refreshLimit, string? firstDepartAfter, string? refreshDepartAfter, bool firstDateOmitted,
+        string refreshTo)
     {
         using var model = new ScriptedModel(refreshSelection: true, refreshLimit: refreshLimit,
             firstDepartAfter: firstDepartAfter, refreshDepartAfter: refreshDepartAfter,
-            firstDateOmitted: firstDateOmitted);
+            firstDateOmitted: firstDateOmitted, refreshTo: refreshTo);
         await using var app = await StartAsync(model, Journeys, RefreshedJourneys);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
@@ -448,6 +450,12 @@ public class ChatCardContractTests
             "Brecht",
             "Oostende"
         }), reply);
+
+        using var card = JsonDocument.Parse(await PostAsync(client, "Toon de tweede reis van Lommel naar Oostende."));
+        var firstRow = card.RootElement.GetProperty("body").EnumerateArray()
+            .First(item => item.GetProperty("type").GetString() == "ColumnSet");
+        Assert.Equal("22/12 00:30", firstRow.GetProperty("columns")[0].GetProperty("items")[0]
+            .GetProperty("text").GetString());
     }
 
     [Theory]
@@ -656,7 +664,8 @@ public class ChatCardContractTests
     private sealed class ScriptedModel(string greeting = "Hallo!", string cardOnlyReply = "",
         bool selectJourney = true, bool? asCard = null, bool searchTwice = false,
         bool invalidShowAfterValid = false, bool refreshSelection = false, int? refreshLimit = null,
-        string? firstDepartAfter = null, string? refreshDepartAfter = null, bool firstDateOmitted = false) : IChatClient
+        string? firstDepartAfter = null, string? refreshDepartAfter = null, bool firstDateOmitted = false,
+        string refreshTo = "Oostende") : IChatClient
     {
         private string? _searchId;
         private int _refreshSearches;
@@ -671,7 +680,7 @@ public class ChatCardContractTests
                 last.Text == "Lijst van reizen"))
             {
                 var callId = refreshSelection && _refreshSearches++ > 0 ? "refresh" : "search";
-                return Search(callId, "Oostende");
+                return Search(callId, callId == "refresh" ? refreshTo : "Oostende");
             }
 
             if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "search" or "refresh" } result)

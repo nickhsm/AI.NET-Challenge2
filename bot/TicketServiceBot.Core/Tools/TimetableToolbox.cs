@@ -360,8 +360,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         string? departBefore,
         string? arriveAfter,
         string? arriveBefore) =>
-        string.Join('\u001f', from, to, DateKey(date), TimeKey(departAfter), TimeKey(departBefore),
-            TimeKey(arriveAfter), TimeKey(arriveBefore));
+        string.Join('\u001f', from.ToUpperInvariant(), to.ToUpperInvariant(), DateKey(date),
+            TimeKey(departAfter), TimeKey(departBefore), TimeKey(arriveAfter), TimeKey(arriveBefore));
 
     private static string DateKey(string? date) =>
         DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
