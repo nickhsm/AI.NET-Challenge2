@@ -208,15 +208,19 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         {
             var cards = turn.State.Cards;
             var card = departuresCardReference is { } reference
-                ? cards.Find(candidate => candidate.Reference == reference)
+                ? cards.FirstOrDefault(candidate => candidate.Reference == reference)
                 : cards.Count == 1 ? cards[0] : null;
+            if (departuresCardReference is { } requested && cards.Count > 0 &&
+                requested > 0 && requested < cards[0].Reference)
+                return "The earlier departures card has expired. Ask the traveller to rerun the search.";
+
             if (card is null || card.SearchKey != search.Key)
                 return "The earlier departures card could not be identified for this search; ask for clarification.";
 
-            if (number > card.Journeys.Length)
+            if (number > card.JourneyIdentities.Length)
                 return "Ask the traveller to choose a valid journey number from the earlier departures card.";
 
-            var original = card.Journeys[number - 1];
+            var original = card.JourneyIdentities[number - 1];
             var journeys = search.Journeys;
             var total = search.Total;
             selected = FindMatchingJourney(journeys, original);
@@ -356,35 +360,16 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         return result;
     }
 
-    private static JourneyDetails? FindMatchingJourney(JsonArray journeys, JourneyDetails original)
+    private static JourneyDetails? FindMatchingJourney(JsonArray journeys, JourneyLegIdentity[] original)
     {
         foreach (var node in journeys)
         {
-            if (ReadJourney(node) is { } candidate && SameJourney(candidate, original))
+            if (ReadJourney(node) is { } candidate &&
+                candidate.Legs.Select(JourneyLegIdentity.FromLeg).SequenceEqual(original))
                 return candidate;
         }
 
         return null;
-    }
-
-    private static bool SameJourney(JourneyDetails left, JourneyDetails right)
-    {
-        if (left.Legs.Length != right.Legs.Length)
-            return false;
-
-        for (var index = 0; index < left.Legs.Length; index++)
-        {
-            var first = left.Legs[index];
-            var second = right.Legs[index];
-            if (first.From != second.From || first.To != second.To ||
-                first.TrainNumber != second.TrainNumber || first.IsBus != second.IsBus ||
-                first.GtfsTripId != second.GtfsTripId || first.ServiceDate != second.ServiceDate ||
-                first.BoardingStopSequence != second.BoardingStopSequence ||
-                first.AlightingStopSequence != second.AlightingStopSequence)
-                return false;
-        }
-
-        return true;
     }
 
     private static string SearchKey(
@@ -458,14 +443,31 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
 
 internal sealed class TimetableSessionState
 {
-    public List<DeparturesCard> Cards { get; } = [];
+    private const int MaxRememberedCards = 10;
+    private readonly List<DeparturesCard> _cards = [];
+    private int _lastReference;
+
+    public IReadOnlyList<DeparturesCard> Cards => _cards;
 
     public int Remember(string searchKey, JourneyDetails[] journeys)
     {
-        var reference = Cards.Count + 1;
-        Cards.Add(new DeparturesCard(reference, searchKey, journeys));
+        var reference = ++_lastReference;
+        var identities = journeys.Select(journey => journey.Legs.Select(JourneyLegIdentity.FromLeg).ToArray()).ToArray();
+        _cards.Add(new DeparturesCard(reference, searchKey, identities));
+        if (_cards.Count > MaxRememberedCards)
+            _cards.RemoveAt(0);
+
         return reference;
     }
 }
 
-internal sealed record DeparturesCard(int Reference, string SearchKey, JourneyDetails[] Journeys);
+internal sealed record DeparturesCard(int Reference, string SearchKey, JourneyLegIdentity[][] JourneyIdentities);
+
+internal readonly record struct JourneyLegIdentity(
+    string From, string To, string TrainNumber, bool IsBus,
+    string GtfsTripId, DateOnly ServiceDate, int BoardingStopSequence, int AlightingStopSequence)
+{
+    public static JourneyLegIdentity FromLeg(JourneyLeg leg) =>
+        new(leg.From, leg.To, leg.TrainNumber, leg.IsBus, leg.GtfsTripId, leg.ServiceDate,
+            leg.BoardingStopSequence, leg.AlightingStopSequence);
+}

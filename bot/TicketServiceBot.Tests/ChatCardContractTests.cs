@@ -73,6 +73,7 @@ public class ChatCardContractTests
     private const string CardRequest = "Toon de gegevens nog eens maar dan in adaptive cards.";
     private const string FreshDepartureRequest = "Toon de eerste reis volgens de nieuwste dienstregeling.";
     private const string Clarification = "Welke vertrektijden bedoel je?";
+    private const string CardExpired = "Deze kaart is verlopen. Zoek de vertrektijden opnieuw.";
     private const string SelectionUnverified = "Ik kan de gekozen reis niet verifiëren.";
     private const string NoDepartures = "De gekozen reis is niet meer beschikbaar en er zijn geen vertrektijden meer voor deze zoekopdracht.";
 
@@ -363,7 +364,7 @@ public class ChatCardContractTests
     [InlineData(null, null)]
     public async Task SelectingAfterTwoCardsWithTheSameFilters_UsesTheReferencedCard(int? reference, string? expectedLeg)
     {
-        using var model = new ScriptedModel(refreshSelection: true, showSecondDeparturesCard: true,
+        using var model = new ScriptedModel(refreshSelection: true, departureCardsBeforeSelection: 2,
             departuresCardReference: reference);
         await using var app = await StartAsync(model, Journeys, RefreshedJourneys);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
@@ -385,6 +386,32 @@ public class ChatCardContractTests
         using var search = JsonDocument.Parse(model.SearchResult!);
         Assert.Equal([1, 2], search.RootElement.GetProperty("matchingDeparturesCardReferences").EnumerateArray()
             .Select(card => card.GetInt32()));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task EarlierDepartureCardHistory_KeepsOnlyTheTenMostRecentCards(int reference)
+    {
+        using var model = new ScriptedModel(refreshSelection: true, departureCardsBeforeSelection: 11,
+            departuresCardReference: reference);
+        await using var app = await StartAsync(model, Journeys, RefreshedJourneys.Replace("Brecht", "Geel"),
+            refreshAfterRequests: 11);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        for (var card = 1; card <= 11; card++)
+            Assert.Contains($"Kaart {card}", ReadCardLines(await PostAsync(client, CardRequest)));
+
+        var reply = await PostAsync(client, $"Toon de eerste reis van kaart {reference}.");
+
+        if (reference == 1)
+            Assert.Equal(CardExpired, reply);
+        else
+            Assert.Contains("Geel", ReadCardLines(reply));
+
+        using var search = JsonDocument.Parse(model.SearchResult!);
+        Assert.Equal(Enumerable.Range(2, 10), search.RootElement.GetProperty("matchingDeparturesCardReferences")
+            .EnumerateArray().Select(card => card.GetInt32()));
     }
 
     [Fact]
@@ -516,6 +543,8 @@ public class ChatCardContractTests
     [InlineData("Toon de tweede reis van Lommel naar Oostende in platte tekst.", "")]
     [InlineData("Toon de tweede reis van Lommel naar Oostende niet in adaptive cards.", "")]
     [InlineData("Toon de tweede reis van Lommel naar Oostende zonder kaart.", "")]
+    [InlineData("Toon de tweede reis van Lommel naar Oostende zonder de kaart.", "")]
+    [InlineData("Toon de tweede reis van Lommel naar Oostende, without the card.", "")]
     [InlineData("Toon de tweede reis van Lommel naar Oostende in gewone tekst.", "Deze reis gaat via Antwerpen-Centraal.")]
     public async Task SelectedJourney_PlainTextRequestShowsRouteAsText(string message, string modelReply)
     {
@@ -618,7 +647,7 @@ public class ChatCardContractTests
     }
 
     private static async Task<WebApplication> StartAsync(ScriptedModel model, string journeys,
-        string? refreshedJourneys = null)
+        string? refreshedJourneys = null, int refreshAfterRequests = 1)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -626,7 +655,7 @@ public class ChatCardContractTests
         builder.Services.AddTicketServiceChatbot();
         builder.Services.AddSingleton<TimeProvider>(new FixedTimeProvider(DateTimeOffset.Parse("2026-12-21T10:00:00+01:00")));
         builder.Services.AddSingleton<IChatClient>(model);
-        builder.Services.AddSingleton(new HttpClient(new TimetableBackend(journeys, refreshedJourneys))
+        builder.Services.AddSingleton(new HttpClient(new TimetableBackend(journeys, refreshedJourneys, refreshAfterRequests))
         {
             BaseAddress = new Uri("http://timetable")
         });
@@ -649,7 +678,7 @@ public class ChatCardContractTests
         public override DateTimeOffset GetUtcNow() => now;
     }
 
-    private sealed class TimetableBackend(string journeys, string? refreshedJourneys = null) : HttpMessageHandler
+    private sealed class TimetableBackend(string journeys, string? refreshedJourneys, int refreshAfterRequests) : HttpMessageHandler
     {
         private int _requests;
 
@@ -657,7 +686,7 @@ public class ChatCardContractTests
         {
             Assert.Equal("/api/journeys", request.RequestUri!.AbsolutePath);
             Assert.Null(request.Headers.Authorization);
-            var body = _requests++ == 0 || refreshedJourneys is null ? journeys : refreshedJourneys;
+            var body = _requests++ < refreshAfterRequests || refreshedJourneys is null ? journeys : refreshedJourneys;
             var limit = int.Parse(QueryHelpers.ParseQuery(request.RequestUri.Query)["limit"].ToString());
             try
             {
@@ -683,7 +712,7 @@ public class ChatCardContractTests
         bool invalidShowAfterValid = false, bool refreshSelection = false, int? refreshLimit = null,
         string? firstDepartAfter = null, string? refreshDepartAfter = null, bool firstDateOmitted = false,
         bool lowercaseRefresh = false, string searchDate = "2026-12-21",
-        bool showSecondDeparturesCard = false, int? departuresCardReference = null) : IChatClient
+        int departureCardsBeforeSelection = 1, int? departuresCardReference = null) : IChatClient
     {
         private string? _searchId;
         private int _refreshSearches;
@@ -697,7 +726,7 @@ public class ChatCardContractTests
             if (last.Role == ChatRole.User && (last.Text.StartsWith("Toon") || last.Text.StartsWith("Waar stopt") ||
                 last.Text == "Lijst van reizen"))
             {
-                var callId = refreshSelection && _refreshSearches++ >= (showSecondDeparturesCard ? 2 : 1)
+                var callId = refreshSelection && _refreshSearches++ >= departureCardsBeforeSelection
                     ? "refresh"
                     : "search";
                 return Search(callId, "Oostende");
@@ -748,6 +777,9 @@ public class ChatCardContractTests
 
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("ask for clarification") == true)
                 return Respond(new TextContent(Clarification));
+
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("card has expired") == true)
+                return Respond(new TextContent(CardExpired));
 
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("could not be verified") == true)
                 return Respond(new TextContent(SelectionUnverified));
