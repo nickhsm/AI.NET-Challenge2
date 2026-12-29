@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Agents.AI;
+using TicketServiceBot.Core.Tools;
 
 namespace TicketServiceBot.Core;
 
@@ -10,6 +11,7 @@ internal sealed class ChatSession(AgentSession agentSession)
     public Guid? AccountId { get; set; }
     public bool AwaitingEmail { get; set; }
     public PendingAction? PendingAction { get; set; }
+    public TimetableSessionState Timetable { get; } = new();
 }
 
 internal sealed record PendingAction(string ToolName, JsonElement Arguments, bool OutcomeUnknown = false);

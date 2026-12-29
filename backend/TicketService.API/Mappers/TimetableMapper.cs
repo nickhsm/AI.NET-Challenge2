@@ -18,5 +18,11 @@ public static class TimetableMapper
         leg.To,
         leg.TrainNumber,
         leg.Departure,
-        leg.Arrival);
+        leg.Arrival,
+        leg.StationNames,
+        leg.IsBus,
+        leg.GtfsTripId,
+        leg.ServiceDate,
+        leg.BoardingStopSequence,
+        leg.AlightingStopSequence);
 }
