@@ -108,6 +108,27 @@ public class ChatCardContractTests
     }
 
     [Theory]
+    [InlineData(true, "2026-12-21", "21/12")]
+    [InlineData(false, "2026-12-22", "22/12")]
+    public async Task NextJourneyCard_ShowsTheFirstDayWithADeparture(
+        bool hasDepartureToday, string date, string cardDate)
+    {
+        using var model = new ScriptedModel(selectJourney: false, firstDateOmitted: true);
+        using var fixture = JsonDocument.Parse(Journeys);
+        var journey = fixture.RootElement.GetProperty("journeys")[0].GetRawText()
+            .Replace("2026-12-21", date).Replace("T08:00:00", "T11:00:00");
+        var departure = $$"""{"total":1,"journeys":[{{journey}}]}""";
+        const string empty = """{"total":0,"journeys":[]}""";
+        await using var app = await StartAsync(model,
+            hasDepartureToday ? departure : empty, refreshedJourneys: hasDepartureToday ? empty : departure);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        var reply = await PostAsync(client, "Toon de volgende trein in een adaptive card.");
+
+        Assert.Contains($"Trein 1 · {cardDate} 11:00 → {cardDate} 12:00", ReadCardLines(reply));
+    }
+
+    [Theory]
     [InlineData(CardRequest, null)]
     [InlineData("Waar stopt de trein?", null)]
     [InlineData("Lijst van reizen", true)]
