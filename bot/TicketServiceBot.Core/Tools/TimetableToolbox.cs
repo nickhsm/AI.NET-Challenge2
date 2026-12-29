@@ -46,7 +46,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
 
             // shortcut: skip automatic cards for ambiguous multi-search turns; use showJourney to select explicitly.
             if ((cardRequested || turn.AsCard) && turn.SearchCount == 1 &&
-                turn.Searches.Values.SingleOrDefault() is { Journeys.Count: > 0 } search)
+                turn.Searches.Values.Where(candidate => candidate.Journeys.Count > 0)
+                    .Take(2).ToArray() is [var search])
             {
                 if (ReadJourneys(search.Journeys) is not { } journeys)
                     return (text, null, null);
