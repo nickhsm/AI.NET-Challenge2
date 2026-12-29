@@ -1082,6 +1082,33 @@ public class ChatCardContractTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task PendingPurchase_OnlyReplaysAtLoginWhenNotInterrupted(bool interrupted)
+    {
+        using var model = new ScriptedModel();
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Contains("e-mailadres", await PostAsync(client, "Koop een dagticket van Lommel naar Oostende op 21 december 2026."));
+        if (interrupted)
+            await PostAsync(client, "Cancel the purchase. Do not buy the ticket.");
+
+        var reply = await PostAsync(client, "$login user@example.com");
+        if (interrupted)
+        {
+            Assert.Equal("Je bent ingelogd.", reply);
+            Assert.Empty(purchases);
+        }
+        else
+        {
+            Assert.StartsWith("Dagticket ticket-1 gekocht:", reply);
+            Assert.Single(purchases);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task Purchase_WithSearchTruncatingExactSeconds_IsNotPostedOrQueuedForLogin(bool loggedIn)
     {
         using var model = new ScriptedModel(departAfterFilter: "09:00", departBeforeFilter: "09:00");
@@ -1375,6 +1402,21 @@ public class ChatCardContractTests
         using var newPurchase = JsonDocument.Parse(purchases[^1]);
         Assert.NotEqual(first.RootElement.GetProperty("operationId").GetGuid(),
             newPurchase.RootElement.GetProperty("operationId").GetGuid());
+    }
+
+    [Fact]
+    public async Task Purchase_InitialTimeout_RetriesWithTheSamePayload()
+    {
+        using var model = new ScriptedModel();
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases, purchaseFailures: [HttpStatusCode.RequestTimeout]);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        Assert.Contains("$retry", await PostAsync(client, "Koop een dagticket van Lommel naar Oostende op 21 december 2026."));
+        Assert.StartsWith("Dagticket ticket-1 gekocht:", await PostAsync(client, "$retry"));
+        Assert.Equal(2, purchases.Count);
+        Assert.Equal(purchases[0], purchases[1]);
     }
 
     private static string CardReference(string reply) => ReadCardLines(reply)[1]["Kaart ".Length..];

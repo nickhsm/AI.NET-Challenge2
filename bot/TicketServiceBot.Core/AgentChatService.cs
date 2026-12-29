@@ -41,7 +41,11 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return await HandleCommandAsync(session, command, argument);
 
             if (session.AwaitingEmail)
+            {
+                if (session.PendingAction is { ToolName: TicketPurchase.ToolName, OutcomeUnknown: false })
+                    session.PendingAction = null;
                 return LoginPrompt;
+            }
 
             var proposal = session.PurchaseProposal;
             session.PurchaseProposal = null;

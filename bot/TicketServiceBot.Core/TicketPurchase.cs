@@ -95,8 +95,8 @@ internal sealed record TicketPurchase(
     public static string FormatResult(AccountGuard.ToolResult result, bool retryPurchase, out bool retryable)
     {
         retryable = true;
-        if ((int?)result.StatusCode is >= 500 ||
-            (retryPurchase && result.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests))
+        if ((int?)result.StatusCode is >= 500 || result.StatusCode is HttpStatusCode.RequestTimeout ||
+            (retryPurchase && result.StatusCode is HttpStatusCode.TooManyRequests))
             return UnknownOutcome;
 
         try
