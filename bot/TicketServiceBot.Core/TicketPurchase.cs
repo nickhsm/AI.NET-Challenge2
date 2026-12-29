@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -91,10 +92,11 @@ internal sealed record TicketPurchase(
         operationId
     }, RequestJson);
 
-    public static string FormatResult(AccountGuard.ToolResult result, out bool retryable)
+    public static string FormatResult(AccountGuard.ToolResult result, bool retryPurchase, out bool retryable)
     {
         retryable = true;
-        if ((int?)result.StatusCode is >= 500)
+        if ((int?)result.StatusCode is >= 500 ||
+            (retryPurchase && result.StatusCode == HttpStatusCode.TooManyRequests))
             return UnknownOutcome;
 
         try

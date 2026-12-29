@@ -1195,14 +1195,18 @@ public class ChatCardContractTests
         Assert.False(model.SawPurchaseResult);
     }
 
-    [Fact]
-    public async Task Purchase_WithLostReceipt_RetriesTheSamePayloadOnlyForTheOriginalAccount()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Purchase_WithLostReceipt_RetriesTheSamePayloadOnlyForTheOriginalAccount(bool rateLimitRetry)
     {
         const string request = "Buy a day ticket from Lommel to Oostende on 21 December 2026 after 08:00.";
         using var model = new ScriptedModel();
         var purchases = new List<string>();
-        await using var app = await StartAsync(model, Journeys, purchases,
-            purchaseResponse: (HttpStatusCode.BadGateway, "{}"), failFirstPurchaseOnly: true);
+        HttpStatusCode[] purchaseFailures = rateLimitRetry
+            ? [HttpStatusCode.BadGateway, HttpStatusCode.TooManyRequests]
+            : [HttpStatusCode.BadGateway];
+        await using var app = await StartAsync(model, Journeys, purchases, purchaseFailures: purchaseFailures);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
         await PostAsync(client, "$login user@example.com");
 
@@ -1215,16 +1219,20 @@ public class ChatCardContractTests
 
         await PostAsync(client, "$login user@example.com");
         Assert.Single(purchases);
+        if (rateLimitRetry)
+            Assert.Contains("$retry", await PostAsync(client, "$retry"));
+
         Assert.StartsWith("Dagticket ticket-1 gekocht:", await PostAsync(client, "$retry"));
-        Assert.Equal(2, purchases.Count);
-        Assert.Equal(purchases[0], purchases[1]);
+        var attempts = purchaseFailures.Length + 1;
+        Assert.Equal(attempts, purchases.Count);
+        Assert.All(purchases, payload => Assert.Equal(purchases[0], payload));
 
         await PostAsync(client, "$retry");
-        Assert.Equal(2, purchases.Count);
+        Assert.Equal(attempts, purchases.Count);
         Assert.StartsWith("Dagticket ticket-1 gekocht:", await PostAsync(client, request));
-        Assert.Equal(3, purchases.Count);
+        Assert.Equal(attempts + 1, purchases.Count);
         using var first = JsonDocument.Parse(purchases[0]);
-        using var newPurchase = JsonDocument.Parse(purchases[2]);
+        using var newPurchase = JsonDocument.Parse(purchases[^1]);
         Assert.NotEqual(first.RootElement.GetProperty("operationId").GetGuid(),
             newPurchase.RootElement.GetProperty("operationId").GetGuid());
     }
@@ -1233,7 +1241,7 @@ public class ChatCardContractTests
         List<string>? purchases = null, bool noLateDepartures = false,
         (HttpStatusCode Status, string Body)? purchaseResponse = null, bool filteredOnly = false,
         bool emptyAfter23 = false, string? emptyQuery = null, string? refreshedJourneys = null,
-        bool exactQuery = false, bool failFirstPurchaseOnly = false)
+        bool exactQuery = false, IReadOnlyList<HttpStatusCode>? purchaseFailures = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -1242,7 +1250,7 @@ public class ChatCardContractTests
         builder.Services.AddSingleton<TimeProvider>(new FixedTimeProvider(DateTimeOffset.Parse("2026-12-21T10:00:00+01:00")));
         builder.Services.AddSingleton<IChatClient>(model);
         builder.Services.AddSingleton(new HttpClient(new TimetableBackend(journeys, purchases, noLateDepartures,
-            purchaseResponse, filteredOnly, emptyAfter23, emptyQuery, refreshedJourneys, exactQuery, failFirstPurchaseOnly))
+            purchaseResponse, filteredOnly, emptyAfter23, emptyQuery, refreshedJourneys, exactQuery, purchaseFailures))
         {
             BaseAddress = new Uri("http://timetable")
         });
@@ -1267,7 +1275,7 @@ public class ChatCardContractTests
 
     private sealed class TimetableBackend(string journeys, List<string>? purchases, bool noLateDepartures,
         (HttpStatusCode Status, string Body)? purchaseResponse, bool filteredOnly, bool emptyAfter23,
-        string? emptyQuery, string? refreshedJourneys, bool exactQuery, bool failFirstPurchaseOnly) : HttpMessageHandler
+        string? emptyQuery, string? refreshedJourneys, bool exactQuery, IReadOnlyList<HttpStatusCode>? purchaseFailures) : HttpMessageHandler
     {
         private int _requests;
 
@@ -1317,7 +1325,9 @@ public class ChatCardContractTests
                     Assert.Equal(HttpMethod.Post, request.Method);
                     Assert.Equal("Bearer " + accountId, request.Headers.Authorization?.ToString());
                     purchases.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
-                    if (purchaseResponse is { } result && (!failFirstPurchaseOnly || purchases.Count == 1))
+                    if (purchaseFailures is not null && purchases.Count <= purchaseFailures.Count)
+                        return new HttpResponseMessage(purchaseFailures[purchases.Count - 1]) { Content = new StringContent("{}") };
+                    if (purchaseResponse is { } result)
                         return new HttpResponseMessage(result.Status) { Content = new StringContent(result.Body) };
                     return new HttpResponseMessage(HttpStatusCode.Created)
                     { Content = new StringContent("""{"id":"ticket-1","from":"Lommel","to":"Oostende","date":"2026-12-21"}""") };

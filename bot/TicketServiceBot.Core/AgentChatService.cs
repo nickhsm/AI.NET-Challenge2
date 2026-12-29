@@ -221,7 +221,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
         if (buyer is { } ticketBuyer)
         {
-            var message = TicketPurchase.FormatResult(result, out var retryable);
+            var message = TicketPurchase.FormatResult(result, retryPurchase, out var retryable);
             if (retryable)
             {
                 session.UnresolvedPurchases[ticketBuyer] = action;
