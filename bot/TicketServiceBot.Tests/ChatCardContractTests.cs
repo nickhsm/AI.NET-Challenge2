@@ -632,7 +632,7 @@ public class ChatCardContractTests
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
         await PostAsync(client, CardRequest);
-        Assert.Equal("Er zijn geen vertrektijden gevonden bij deze zoekopdracht.",
+        Assert.Equal("Ik kon de gekozen reis niet bevestigen omdat de bijgewerkte zoekopdracht geen passende vertrektijden opleverde.",
             await PostAsync(client, "Toon reis 2"));
     }
 
@@ -1010,7 +1010,7 @@ public class ChatCardContractTests
                 return Respond(new TextContent(cardOnlyReply));
 
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("No departures match this refreshed search") == true)
-                return Respond(new TextContent("Er zijn geen vertrektijden gevonden bij deze zoekopdracht."));
+                return Respond(new TextContent(cardOnlyReply));
 
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("could not be verified") == true)
                 return Respond(new TextContent("De reis kon niet geverifieerd worden."));

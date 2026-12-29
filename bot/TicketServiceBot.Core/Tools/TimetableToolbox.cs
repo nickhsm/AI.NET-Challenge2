@@ -40,6 +40,9 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                     return (text, updated.Journeys,
                         (updated.SearchId, updated.Query, updated.Journeys.Length, SelectionUnconfirmed: true), textOnly);
 
+                if (turn.EmptyRefresh)
+                    return ("Ik kon de gekozen reis niet bevestigen omdat de bijgewerkte zoekopdracht geen passende vertrektijden opleverde.", null, null, textOnly);
+
                 return (text, null, null, textOnly);
             }
 
@@ -250,7 +253,10 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 if (total != journeys.Count)
                     return SelectionUnverified;
                 if (journeys.Count == 0)
+                {
+                    turn.EmptyRefresh = true;
                     return "No departures match this refreshed search. Tell the traveller that the selected journey could not be confirmed.";
+                }
                 if (ReadJourneys(journeys) is not { } updated)
                     return "This journey has no valid station details. Explain that the route cannot be displayed.";
                 if (original.Legs.Any(MissingTripIdentity) ||
@@ -446,6 +452,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         public JourneyDetails? Selected { get; set; }
         public (string SearchId, JourneyQuery Query, JourneyDetails[] Journeys)? UpdatedDepartures { get; set; }
         public bool SelectionAttempted { get; set; }
+        public bool EmptyRefresh { get; set; }
         public bool PlainTextRequested { get; set; }
         public bool TextOnly { get; init; }
     }
