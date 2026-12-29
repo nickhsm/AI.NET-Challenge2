@@ -572,6 +572,70 @@ public class ChatCardContractTests
     }
 
     [Theory]
+    [InlineData(true, "2026-12-21", "21/12")]
+    [InlineData(false, "2026-12-22", "22/12")]
+    public async Task NextJourneyCard_ShowsTheFirstDayWithADeparture(
+        bool hasDepartureToday, string date, string cardDate)
+    {
+        using var model = new ScriptedModel(selectJourney: false, firstDateOmitted: true);
+        using var fixture = JsonDocument.Parse(Journeys);
+        var journey = fixture.RootElement.GetProperty("journeys")[0].GetRawText()
+            .Replace("2026-12-21", date).Replace("T08:00:00", "T11:00:00");
+        var departure = $$"""{"total":1,"journeys":[{{journey}}]}""";
+        const string empty = """{"total":0,"journeys":[]}""";
+        await using var app = await StartAsync(model,
+            hasDepartureToday ? departure : empty, hasDepartureToday ? empty : departure);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        using var card = JsonDocument.Parse(await PostAsync(client, "Toon de volgende trein in een adaptive card."));
+        var firstRow = card.RootElement.GetProperty("body").EnumerateArray()
+            .First(item => item.GetProperty("type").GetString() == "ColumnSet");
+        Assert.Equal($"{cardDate} 11:00", firstRow.GetProperty("columns")[0].GetProperty("items")[0]
+            .GetProperty("text").GetString());
+        Assert.Equal("Trein 1", firstRow.GetProperty("columns")[1].GetProperty("items")[1]
+            .GetProperty("text").GetString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TruncatedRefresh_RetriesToFindTheSelectedJourney(bool retryFindsJourney)
+    {
+        using var model = new ScriptedModel(refreshSelection: true, refreshLimit: 2);
+        var refreshed = JsonNode.Parse(UpdatedJourneysWithoutSecond)!.AsObject();
+        refreshed["total"] = 3;
+        if (retryFindsJourney)
+            refreshed["journeys"]!.AsArray().Add(JsonNode.Parse(Journeys)!["journeys"]![1]!.DeepClone());
+        var queries = new List<string>();
+        await using var app = await StartAsync(model, Journeys, refreshed.ToJsonString(),
+            inspectJourneyRequest: uri => queries.Add(uri.Query));
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, CardRequest);
+        var reply = await PostAsync(client, "Toon reis 2");
+
+        if (retryFindsJourney)
+            Assert.Contains("Trein 2", ReadCardLines(reply));
+        else
+            Assert.Equal("De reis kon niet geverifieerd worden.", reply);
+        Assert.Equal(3, queries.Count);
+        Assert.Contains("&limit=2", queries[1]);
+        Assert.Contains("&limit=3", queries[2]);
+    }
+
+    [Fact]
+    public async Task EmptyRefresh_ReportsNoMatchingDepartures()
+    {
+        using var model = new ScriptedModel(refreshSelection: true);
+        await using var app = await StartAsync(model, Journeys, """{"total":0,"journeys":[]}""");
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, CardRequest);
+        Assert.Equal("Er zijn geen vertrektijden gevonden bij deze zoekopdracht.",
+            await PostAsync(client, "Toon reis 2"));
+    }
+
+    [Theory]
     [InlineData(TruncatedJourneys)]
     [InlineData("""
         {"total":1,"journeys":[{"date":"2026-12-21","changes":0,"legs":[
@@ -681,6 +745,7 @@ public class ChatCardContractTests
 
     [Theory]
     [InlineData("Toon de tweede reis van Lommel naar Oostende in gewone tekst.", "")]
+    [InlineData("Toon de tweede reis van Lommel naar Oostende in platte tekst.", "")]
     [InlineData("Toon de tweede reis van Lommel naar Oostende niet in adaptive cards.", "")]
     [InlineData("Toon de tweede reis van Lommel naar Oostende zonder kaart.", "")]
     [InlineData("Toon de tweede reis van Lommel naar Oostende in gewone tekst.", "Deze reis gaat via Antwerpen-Centraal.")]
@@ -927,6 +992,9 @@ public class ChatCardContractTests
 
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("could not be confirmed from the refreshed results") == true)
                 return Respond(new TextContent(cardOnlyReply));
+
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("No departures match this refreshed search") == true)
+                return Respond(new TextContent("Er zijn geen vertrektijden gevonden bij deze zoekopdracht."));
 
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("could not be verified") == true)
                 return Respond(new TextContent("De reis kon niet geverifieerd worden."));

@@ -78,15 +78,17 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
         var json = JsonSerializer.SerializeToElement(ok.Value, JsonSerializerOptions.Web);
         var journey = Assert.Single(json.GetProperty("journeys").EnumerateArray());
         Assert.Collection(journey.GetProperty("legs").EnumerateArray(),
-            leg => AssertLeg(leg, false, ["Lommel", "Antwerpen-Centraal", "Mol"], Monday.ToDateTime(new TimeOnly(8, 10)), 2, 4),
-            leg => AssertLeg(leg, true, ["Mol", "Brussel-Noord", "Gent-Sint-Pieters"], Monday.ToDateTime(new TimeOnly(9, 0)), 1, 3));
+            leg => AssertLeg(leg, false, ["Lommel", "Antwerpen-Centraal", "Mol"], Monday.ToDateTime(new TimeOnly(8, 10)), "T100", 2, 4),
+            leg => AssertLeg(leg, true, ["Mol", "Brussel-Noord", "Gent-Sint-Pieters"], Monday.ToDateTime(new TimeOnly(9, 0)), "T200", 1, 3));
 
         static void AssertLeg(JsonElement leg, bool isBus, string[] stationNames, DateTime intermediateArrival,
-            int boardingStopSequence, int alightingStopSequence)
+            string tripId, int boardingStopSequence, int alightingStopSequence)
         {
             Assert.Equal(stationNames, leg.GetProperty("stationNames").EnumerateArray().Select(station => station.GetString()));
             Assert.Equal(isBus, leg.GetProperty("isBus").GetBoolean());
             Assert.Equal(intermediateArrival, Assert.Single(leg.GetProperty("intermediateArrivalTimes").EnumerateArray()).GetDateTime());
+            Assert.Equal(tripId, leg.GetProperty("gtfsTripId").GetString());
+            Assert.Equal("2026-12-21", leg.GetProperty("serviceDate").GetString());
             Assert.Equal(boardingStopSequence, leg.GetProperty("boardingStopSequence").GetInt32());
             Assert.Equal(alightingStopSequence, leg.GetProperty("alightingStopSequence").GetInt32());
         }

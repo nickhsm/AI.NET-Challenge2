@@ -7,6 +7,9 @@ namespace TicketServiceBot.Core.Tools;
 
 public class TimetableToolbox(HttpClient http, TimeProvider time)
 {
+    private const int MaxJourneyLimit = 500; // Matches TimetableController.MaxLimit.
+    private const string SelectionUnverified =
+        "The returned timetable results are incomplete, so the selected journey could not be verified. Tell the traveller it could not be verified from the returned results instead of saying it is gone.";
     private static readonly CultureInfo Dutch = CultureInfo.GetCultureInfo("nl-BE");
     private static readonly TimeZoneInfo Belgium = TimeZoneInfo.FindSystemTimeZoneById("Europe/Brussels");
 
@@ -138,25 +141,19 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         CancellationToken cancellationToken,
         string? departuresCardId = null)
     {
-        var (from, to, date, departAfter, departBefore, arriveAfter, arriveBefore, _) = filters;
-        var query = $"api/journeys?from={Uri.EscapeDataString(from)}&to={Uri.EscapeDataString(to)}&date={Uri.EscapeDataString(date)}&limit={limit}";
-        if (!string.IsNullOrWhiteSpace(departAfter)) query += $"&departAfter={Uri.EscapeDataString(departAfter)}";
-        if (!string.IsNullOrWhiteSpace(departBefore)) query += $"&departBefore={Uri.EscapeDataString(departBefore)}";
-        if (!string.IsNullOrWhiteSpace(arriveAfter)) query += $"&arriveAfter={Uri.EscapeDataString(arriveAfter)}";
-        if (!string.IsNullOrWhiteSpace(arriveBefore)) query += $"&arriveBefore={Uri.EscapeDataString(arriveBefore)}";
-
-        var body = await Get(query, cancellationToken);
+        var body = await Get(JourneyUrl(filters, limit), cancellationToken);
         var turn = _turn.Value;
         if (turn is null || !body.TrimStart().StartsWith('{'))
             return body;
 
         try
         {
-            if (JsonNode.Parse(body, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false })
-                    is JsonObject result && result["journeys"] is JsonArray { Count: > 0 } journeys)
+            if (ParseJourneyResponse(body) is { } result && result["journeys"] is JsonArray journeys)
             {
-                var total = result["total"] is JsonValue value && value.TryGetValue<int>(out var count)
-                    ? count : journeys.Count;
+                var reportedTotal = ReadTotal(result);
+                if (journeys.Count == 0 && (departuresCardId is null || reportedTotal != 0))
+                    return body;
+
                 var searchId = Guid.NewGuid().ToString("N");
                 var summaries = (JsonArray)journeys.DeepClone();
                 foreach (var journey in summaries.OfType<JsonObject>())
@@ -177,7 +174,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 result["journeys"] = summaries;
                 result["searchId"] = searchId;
                 var summary = result.ToJsonString();
-                turn.Searches[searchId] = new JourneySearch(filters, journeys, total, departuresCardId);
+                turn.Searches[searchId] = new JourneySearch(filters, journeys, reportedTotal ?? journeys.Count,
+                    limit, departuresCardId);
                 return summary;
             }
         }
@@ -202,7 +200,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         return todayEmpty ? tomorrow : $"{result}\n{tomorrow}";
     }
 
-    public string ShowJourney(string searchId, int number, bool fromEarlierCard = false)
+    public async Task<string> ShowJourney(string searchId, int number, bool fromEarlierCard = false,
+        CancellationToken cancellationToken = default)
     {
         if (_turn.Value is not { } turn)
             return "A journey can only be shown during a chat turn.";
@@ -221,14 +220,39 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 return "Ask the traveller to choose a valid journey number from the earlier departures card.";
 
             var original = shown[number - 1];
-            selected = FindMatchingJourney(search.Journeys, original);
+            var journeys = search.Journeys;
+            int? total = search.Total;
+            selected = FindMatchingJourney(journeys, original);
+            var retryLimit = Math.Min(search.Total, MaxJourneyLimit);
+            if (selected is null && search.Total > journeys.Count && retryLimit > search.Limit)
+            {
+                var body = await Get(JourneyUrl(search.Query, retryLimit), cancellationToken);
+                try
+                {
+                    if (ParseJourneyResponse(body) is not { } result || result["journeys"] is not JsonArray retried)
+                        return SelectionUnverified;
+
+                    journeys = retried;
+                    total = ReadTotal(result);
+                    selected = FindMatchingJourney(journeys, original);
+                }
+                catch (JsonException)
+                {
+                    return SelectionUnverified;
+                }
+            }
+
             if (selected is null)
             {
-                if (ReadJourneys(search.Journeys) is not { } updated)
+                if (total != journeys.Count)
+                    return SelectionUnverified;
+                if (journeys.Count == 0)
+                    return "No departures match this refreshed search. Tell the traveller that the selected journey could not be confirmed.";
+                if (ReadJourneys(journeys) is not { } updated)
                     return "This journey has no valid station details. Explain that the route cannot be displayed.";
-                if (search.Journeys.Count < search.Total || original.Legs.Any(MissingTripIdentity) ||
+                if (original.Legs.Any(MissingTripIdentity) ||
                     updated.Any(journey => journey.Legs.Any(MissingTripIdentity)))
-                    return "The returned timetable results are incomplete, so the selected journey could not be verified. Tell the traveller it could not be verified from the returned results instead of saying it is gone.";
+                    return SelectionUnverified;
                 turn.UpdatedDepartures = (searchId, search.Query, updated);
                 return "The selected journey could not be confirmed from the refreshed results. Tell the traveller this without making a claim about whether it still runs. The bot will show the updated departures; ask the traveller to choose again.";
             }
@@ -248,6 +272,23 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             ? "The bot will show the selected journey as plain text."
             : "The bot will show the selected journey as a card.";
     }
+
+    private static string JourneyUrl(JourneyQuery filters, int limit)
+    {
+        var (from, to, date, departAfter, departBefore, arriveAfter, arriveBefore, _) = filters;
+        var query = $"api/journeys?from={Uri.EscapeDataString(from)}&to={Uri.EscapeDataString(to)}&date={Uri.EscapeDataString(date)}&limit={limit}";
+        if (!string.IsNullOrWhiteSpace(departAfter)) query += $"&departAfter={Uri.EscapeDataString(departAfter)}";
+        if (!string.IsNullOrWhiteSpace(departBefore)) query += $"&departBefore={Uri.EscapeDataString(departBefore)}";
+        if (!string.IsNullOrWhiteSpace(arriveAfter)) query += $"&arriveAfter={Uri.EscapeDataString(arriveAfter)}";
+        if (!string.IsNullOrWhiteSpace(arriveBefore)) query += $"&arriveBefore={Uri.EscapeDataString(arriveBefore)}";
+        return query;
+    }
+
+    private static JsonObject? ParseJourneyResponse(string body) =>
+        JsonNode.Parse(body, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false }) as JsonObject;
+
+    private static int? ReadTotal(JsonObject result) =>
+        result["total"] is JsonValue value && value.TryGetValue<int>(out var total) ? total : null;
 
     private static bool CoverageStartsOn(string result, DateOnly date)
     {
@@ -393,7 +434,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         return value.Trim();
     }
 
-    private sealed record JourneySearch(JourneyQuery Query, JsonArray Journeys, int Total, string? DeparturesCardId);
+    private sealed record JourneySearch(JourneyQuery Query, JsonArray Journeys, int Total, int Limit, string? DeparturesCardId);
 
     private sealed class JourneyTurn
     {

@@ -188,7 +188,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
     {
         const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
         const string negation = @"\b(?:niet|geen|not|no|zonder|without)\s+(?:(?:in|als|as|using|een|an?)\s+)*";
-        const string plainText = @"\b(?:plain[ -]?text|text[ -]?only|gewone\s+tekst|als\s+tekst|in\s+tekst|(?:alleen|enkel|only)\s+(?:gewone\s+|plain\s+)?(?:tekst|text)|(?:tekst|text)\s+only)\b";
+        const string plainText = @"\b(?:plain[ -]?text|text[ -]?only|(?:gewone|platte)\s+tekst|als\s+tekst|in\s+tekst|(?:alleen|enkel|only)\s+(?:gewone\s+|plain\s+)?(?:tekst|text)|(?:tekst|text)\s+only)\b";
         var negatedPlainText = $@"{negation}{plainText}";
 
         return Regex.IsMatch(input, $@"{negation}(?:adaptive[ -]cards?|kaart(?:en)?|cards?)\b", options)
