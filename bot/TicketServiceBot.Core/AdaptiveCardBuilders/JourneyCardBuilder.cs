@@ -8,7 +8,7 @@ internal static class JourneyCardBuilder
     public static string Build(JourneyDetails journey, string companionText) =>
         Serialize(Route(journey), companionText);
 
-    public static string BuildDepartures(JourneyDetails[] journeys, string companionText, int reference) =>
+    public static string BuildDepartures(JourneyDetails[] journeys, string companionText, string reference) =>
         Serialize(Departures(journeys, reference), companionText);
 
     private static string Serialize(List<object> body, string companionText)
@@ -47,7 +47,7 @@ internal static class JourneyCardBuilder
         return string.Join("\n", lines);
     }
 
-    public static string PlainTextDepartures(JourneyDetails[] journeys, string companionText, int reference)
+    public static string PlainTextDepartures(JourneyDetails[] journeys, string companionText, string reference)
     {
         var lines = new List<string> { "Vertrektijden", $"Kaart {reference}" };
         for (var index = 0; index < journeys.Length; index++)
@@ -88,7 +88,7 @@ internal static class JourneyCardBuilder
         return body;
     }
 
-    private static List<object> Departures(JourneyDetails[] journeys, int reference)
+    private static List<object> Departures(JourneyDetails[] journeys, string reference)
     {
         var body = new List<object>
         {
