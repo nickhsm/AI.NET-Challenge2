@@ -15,5 +15,6 @@ public interface ITimetableRepository
         TimeSpan? departBefore = null,
         TimeSpan? arriveAfter = null,
         TimeSpan? arriveBefore = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        bool requireSameDayDeparture = false);
 }

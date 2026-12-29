@@ -14,6 +14,7 @@ public class TicketServiceDbContext(DbContextOptions<TicketServiceDbContext> opt
     public DbSet<StopTime> StopTimes => Set<StopTime>();
     public DbSet<Transfer> Transfers => Set<Transfer>();
     public DbSet<Account> Accounts => Set<Account>();
+    public DbSet<Ticket> Tickets => Set<Ticket>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -83,6 +84,14 @@ public class TicketServiceDbContext(DbContextOptions<TicketServiceDbContext> opt
         {
             e.ToTable("Accounts");
             e.HasIndex(a => a.Email).IsUnique();
+        });
+
+        modelBuilder.Entity<Ticket>(e =>
+        {
+            e.ToTable("Tickets");
+            // Station names are snapshots: the timetable reseed replaces its station rows.
+            e.HasOne<Account>().WithMany().HasForeignKey(ticket => ticket.AccountId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(ticket => new { ticket.AccountId, ticket.OperationId }).IsUnique();
         });
     }
 }
