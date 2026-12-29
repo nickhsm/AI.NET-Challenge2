@@ -39,6 +39,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 text = rejected;
             else if (preview && !turn.Purchases.IsEmpty)
                 text = "Er is geen ticket gekocht.";
+            else if (turn.Purchases.Count > 1)
+                text = "Er is geen ticket gekocht. Voor welke reis wil je een dagticket kopen?";
 
             if (turn.SelectionAttempted)
             {

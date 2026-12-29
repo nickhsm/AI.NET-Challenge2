@@ -96,7 +96,7 @@ internal sealed record TicketPurchase(
     {
         retryable = true;
         if ((int?)result.StatusCode is >= 500 ||
-            (retryPurchase && result.StatusCode == HttpStatusCode.TooManyRequests))
+            (retryPurchase && result.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests))
             return UnknownOutcome;
 
         try

@@ -678,6 +678,21 @@ public class ChatCardContractTests
         Assert.True(Guid.TryParse(purchase.RootElement.GetProperty("operationId").GetString(), out _));
     }
 
+    [Fact]
+    public async Task Purchase_WithTwoDifferentTimeWindows_AsksForClarificationWithoutBuying()
+    {
+        using var model = new ScriptedModel(secondPurchaseDepartAfter: "09:00");
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        var reply = await PostAsync(client, "Koop een dagticket van Lommel naar Oostende op 21 december 2026 na 08:00.");
+
+        Assert.Empty(purchases);
+        Assert.Equal("Er is geen ticket gekocht. Voor welke reis wil je een dagticket kopen?", reply);
+    }
+
     [Theory]
     [InlineData("om 08:00 te vertrekken", true)]
     [InlineData("vanaf 08:00 maar voor 08:00", false)]
@@ -1217,15 +1232,16 @@ public class ChatCardContractTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Purchase_WithLostReceipt_RetriesTheSamePayloadOnlyForTheOriginalAccount(bool rateLimitRetry)
+    [InlineData(null)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.RequestTimeout)]
+    public async Task Purchase_WithLostReceipt_RetriesTheSamePayloadOnlyForTheOriginalAccount(HttpStatusCode? retryStatus)
     {
         const string request = "Buy a day ticket from Lommel to Oostende on 21 December 2026 after 08:00.";
         using var model = new ScriptedModel();
         var purchases = new List<string>();
-        HttpStatusCode[] purchaseFailures = rateLimitRetry
-            ? [HttpStatusCode.BadGateway, HttpStatusCode.TooManyRequests]
+        HttpStatusCode[] purchaseFailures = retryStatus is { } status
+            ? [HttpStatusCode.BadGateway, status]
             : [HttpStatusCode.BadGateway];
         await using var app = await StartAsync(model, Journeys, purchases, purchaseFailures: purchaseFailures);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
@@ -1240,7 +1256,7 @@ public class ChatCardContractTests
 
         await PostAsync(client, "$login user@example.com");
         Assert.Single(purchases);
-        if (rateLimitRetry)
+        if (retryStatus is not null)
             Assert.Contains("$retry", await PostAsync(client, "$retry"));
 
         Assert.StartsWith("Dagticket ticket-1 gekocht:", await PostAsync(client, "$retry"));
@@ -1370,7 +1386,8 @@ public class ChatCardContractTests
         int? refreshLimit = null,
         string? firstDepartAfter = null, string? refreshDepartAfter = null, bool firstDateOmitted = false,
         bool lowercaseRefresh = false,
-        bool showSecondDeparturesCard = false, int? departuresCardReference = null) : IChatClient
+        bool showSecondDeparturesCard = false, int? departuresCardReference = null,
+        string? secondPurchaseDepartAfter = null) : IChatClient
     {
         private string? _searchId;
         private int _refreshSearches;
@@ -1425,8 +1442,9 @@ public class ChatCardContractTests
             if (last.Role == ChatRole.User && input is FilteredBrowse or PickSecond)
                 return Search("search", filtered: messages.Any(message => message.Role == ChatRole.User && message.Text == FilteredBrowse));
             if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "first-buy" })
-                return Search("mixed", mixedCase: true, filtered: buying && input.Contains("08:00"));
-            if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "earlier-buy" or "late-buy" or "retry-buy" })
+                return Search("mixed", mixedCase: true, filtered: buying && input.Contains("08:00"),
+                    departAfter: secondPurchaseDepartAfter);
+            if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "earlier-buy" or "late-buy" or "retry-buy" or "second-buy" })
                 return Respond(new TextContent("Dagticket ticket-1 gekocht."));
             if (last.Role == ChatRole.User && (input.StartsWith("Toon") || input.StartsWith("Waar stopt") ||
                 input == "Lijst van reizen" || buying))
@@ -1459,7 +1477,7 @@ public class ChatCardContractTests
                             ? Respond(new TextContent("Geen reizen na die tijd. Wil je vroeger vertrekken?"))
                             : Search("earlier", mixedCase: true);
                     if (result.CallId == "mixed")
-                        return Respond(Buy("duplicate", _searchId));
+                        return Respond(Buy(secondPurchaseDepartAfter is null ? "duplicate" : "second-buy", _searchId));
                     if (unrelatedEmptySearch && result.CallId == "search")
                         return Search("late", departAfter: "23:00");
                     return result.CallId == "earlier"
