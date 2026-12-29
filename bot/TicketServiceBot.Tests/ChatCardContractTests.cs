@@ -14,6 +14,7 @@ namespace TicketServiceBot.Tests;
 
 public class ChatCardContractTests
 {
+    private const string SelectionUnconfirmed = "Ik kon de gekozen reis niet bevestigen op basis van de bijgewerkte vertrektijden.";
     private const string Journeys = """
         {"total":2,"journeys":[
           {"date":"2026-12-21","changes":0,"legs":[
@@ -711,36 +712,51 @@ public class ChatCardContractTests
         Assert.Equal(new[]
         {
             "Vertrektijden",
+            SelectionUnconfirmed,
             "1. Lommel → Oostende · 21/12 08:00 → 21/12 12:00 · Overstappen: 0",
             "2. Lommel → Oostende · 21/12 09:30 → 21/12 13:30 · Overstappen: 0",
             "Kies een reisnummer om het traject te zien."
         }, ReadCardLines(reply));
     }
 
-    [Fact]
-    public async Task RefreshWithOnlyDirectJourneys_DoesNotReportTheSelectedConnectionAsGone()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task RefreshWithOnlyDirectJourneys_DoesNotReportTheSelectedConnectionAsGone(
+        bool textOnly, bool shortenCard)
     {
-        const string unconfirmed = "Ik kon de gekozen reis niet bevestigen op basis van de bijgewerkte vertrektijden.";
-        using var model = new ScriptedModel(refreshSelection: true, cardOnlyReply: unconfirmed);
+        using var model = new ScriptedModel(refreshSelection: true, cardOnlyReply: "");
         using var fixture = JsonDocument.Parse(Journeys);
         var connection = fixture.RootElement.GetProperty("journeys")[1].GetRawText();
         var earlierConnection = connection.Replace("T09:00:00", "T08:30:00").Replace("\"T2\"", "\"T5\"");
         var initial = $$"""{"total":2,"journeys":[{{earlierConnection}},{{connection}}]}""";
-        var refreshed = TruncatedJourneys.Replace("\"total\":2", "\"total\":1");
+        var direct = fixture.RootElement.GetProperty("journeys")[0].GetRawText();
+        var longDirect = direct.Replace("Lommel", new string('é', 7000)).Replace("\"T1\"", "\"T6\"");
+        var refreshed = shortenCard
+            ? $$"""{"total":2,"journeys":[{{direct}},{{longDirect}}]}"""
+            : $$"""{"total":1,"journeys":[{{direct}}]}""";
         await using var app = await StartAsync(model, initial, refreshed);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
         var shown = ReadCardLines(await PostAsync(client, CardRequest));
         Assert.Contains("2. Lommel → Oostende · 21/12 09:00 → 21/12 13:00 · Overstappen: 1", shown);
 
-        var reply = await PostAsync(client, "Toon reis 2");
-        Assert.Equal(new[]
+        var message = textOnly ? "Toon de tweede reis in gewone tekst." : "Toon reis 2";
+        var reply = await PostAsync(client, message);
+        var expected = new List<string>
         {
             "Vertrektijden",
-            "1. Lommel → Oostende · 21/12 08:00 → 21/12 12:00 · Overstappen: 0",
-            "Kies een reisnummer om het traject te zien.",
-            unconfirmed
-        }, ReadCardLines(reply));
+            SelectionUnconfirmed,
+            "1. Lommel → Oostende · 21/12 08:00 → 21/12 12:00 · Overstappen: 0"
+        };
+        if (shortenCard)
+        {
+            Assert.InRange(Encoding.Unicode.GetByteCount(reply), 1, 80 * 1024);
+            expected.Add("1 departures omitted. Narrow the search to see other departures.");
+        }
+        expected.Add("Kies een reisnummer om het traject te zien.");
+        Assert.Equal(expected, textOnly ? reply.Split('\n') : ReadCardLines(reply));
     }
 
     [Theory]

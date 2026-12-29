@@ -58,8 +58,8 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                     : JourneyCardBuilder.BuildRoute(journeys[0], companion);
 
             var (response, shown) = reply.TextOnly
-                ? (PlainText(JourneyCardBuilder.PlainTextDepartures(journeys, companion)), journeys.Length)
-                : JourneyCardBuilder.BuildDepartures(journeys, departures.Total, companion);
+                ? (PlainText(JourneyCardBuilder.PlainTextDepartures(journeys, departures.SelectionUnconfirmed, companion)), journeys.Length)
+                : JourneyCardBuilder.BuildDepartures(journeys, departures.Total, departures.SelectionUnconfirmed, companion);
             session.Timetable.Query = departures.Query;
             session.Timetable.SearchId = departures.SearchId;
             session.Timetable.Journeys = journeys[..shown];

@@ -20,7 +20,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     };
     private readonly AsyncLocal<JourneyTurn?> _turn = new();
 
-    internal async Task<(string Text, JourneyDetails[]? CardJourneys, (string SearchId, JourneyQuery Query, int Total)? Departures, bool TextOnly)> RunJourneyTurnAsync(
+    internal async Task<(string Text, JourneyDetails[]? CardJourneys,
+        (string SearchId, JourneyQuery Query, int Total, bool SelectionUnconfirmed)? Departures, bool TextOnly)> RunJourneyTurnAsync(
         bool plainTextRequested, TimetableSessionState state, Func<Task<string>> run)
     {
         var previous = _turn.Value;
@@ -36,7 +37,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                     return (text, [selected], null, textOnly);
 
                 if (turn.UpdatedDepartures is { } updated)
-                    return (text, updated.Journeys, (updated.SearchId, updated.Query, updated.Journeys.Length), textOnly);
+                    return (text, updated.Journeys,
+                        (updated.SearchId, updated.Query, updated.Journeys.Length, SelectionUnconfirmed: true), textOnly);
 
                 return (text, null, null, textOnly);
             }
@@ -51,7 +53,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 if (ReadJourneys(search.Journeys) is not { } journeys)
                     return (text, null, null, false);
 
-                return (text, journeys, journeys.Length > 1 ? (searchId, search.Query, search.Total) : null, false);
+                return (text, journeys,
+                    journeys.Length > 1 ? (searchId, search.Query, search.Total, SelectionUnconfirmed: false) : null, false);
             }
 
             return (text, null, null, textOnly);
@@ -254,7 +257,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                     updated.Any(journey => journey.Legs.Any(MissingTripIdentity)))
                     return SelectionUnverified;
                 turn.UpdatedDepartures = (searchId, search.Query, updated);
-                return "The selected journey could not be confirmed from the refreshed results. Tell the traveller this without making a claim about whether it still runs. The bot will show the updated departures; ask the traveller to choose again.";
+                return "The selected journey could not be confirmed from the refreshed results. The bot will explain this, show the updated departures, and ask the traveller to choose again. Do not make a claim about whether the selected journey still runs.";
             }
         }
         else
