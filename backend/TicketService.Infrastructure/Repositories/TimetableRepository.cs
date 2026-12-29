@@ -43,7 +43,8 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         TimeSpan? departBefore = null,
         TimeSpan? arriveAfter = null,
         TimeSpan? arriveBefore = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool requireSameDayDeparture = false)
     {
         var stations = await db.Stations.AsNoTracking().ToListAsync(cancellationToken);
         var byName = stations.ToDictionary(station => station.NameNl, StringComparer.OrdinalIgnoreCase);
@@ -65,7 +66,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         if (fromStation.Id == toStation.Id) return [];
 
         var day = afterLastServiceDate ?? await LoadDayAsync(date, stations, cancellationToken);
-        var filters = new Filters(departAfter, departBefore, arriveAfter, arriveBefore);
+        var filters = new Filters(departAfter, departBefore, arriveAfter, arriveBefore, requireSameDayDeparture);
 
         // Only widen the search when nothing shallower matches, except when a departure time is
         // given: then keep connections that leave before the earliest journey found so far.
@@ -179,6 +180,8 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
 
         foreach (var boarding in boardings)
         {
+            if (filters.RequireSameDayDeparture &&
+                (boarding.Departure < TimeSpan.Zero || boarding.Departure >= TimeSpan.FromDays(1))) continue;
             if (filters.DepartAfter is { } departAfter && boarding.Departure < departAfter) continue;
             // Equal bounds explicitly request an exact departure; other upper bounds are exclusive.
             if (filters.DepartBefore is { } departBefore &&
@@ -337,5 +340,6 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         TimeSpan? DepartBefore,
         TimeSpan? ArriveAfter,
         TimeSpan? ArriveBefore,
+        bool RequireSameDayDeparture,
         TimeSpan? StrictBefore = null);
 }

@@ -40,7 +40,8 @@ public class TicketRepository(TicketServiceDbContext db, ITimetableRepository ti
         // The reseed truncates StopTimes first; hold a read lock so it can't change the timetable during purchase.
         await db.Database.ExecuteSqlRawAsync("LOCK TABLE \"StopTimes\" IN ACCESS SHARE MODE", cancellationToken);
         var journeys = await timetable.FindJourneysAsync(
-            from, to, date, departAfter, departBefore, arriveAfter, arriveBefore, cancellationToken);
+            from, to, date, departAfter, departBefore, arriveAfter, arriveBefore, cancellationToken,
+            requireSameDayDeparture: true);
         if (journeys.Count == 0) return null;
 
         var legs = journeys[0].Legs;

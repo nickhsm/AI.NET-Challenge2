@@ -230,6 +230,34 @@ public class TicketsApiTests(TestDatabase database) : IClassFixture<TestDatabase
             await AssertRejectedAsync(purchase, HttpStatusCode.UnprocessableEntity, "no-journey");
     }
 
+    [Theory]
+    [InlineData("23:59:59", true)]
+    [InlineData("24:00:00", false)]
+    public async Task Purchase_RequiresTheFirstDepartureToBeOnTheTicketDate(string departure, bool available)
+    {
+        await database.ResetAsync();
+        var db = database.Context;
+        TimetableRepositoryTests.SeedNetwork(db);
+        TimetableRepositoryTests.AddTrip(db, 100, "100", ("Lommel", departure), ("Antwerpen-Centraal", "24:30:00"));
+        await db.SaveChangesAsync();
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+
+        var journeys = await client.GetFromJsonAsync<JsonElement>(
+            $"/api/journeys?from=Lommel&to=Antwerpen-Centraal&date={TravelDate:yyyy-MM-dd}");
+        Assert.Single(journeys.GetProperty("journeys").EnumerateArray());
+
+        var buyer = await LoginAsync(client, "buyer@example.com");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", buyer.ToString());
+        using var purchase = await client.PostAsJsonAsync("/api/tickets",
+            new { from = "Lommel", to = "Antwerpen-Centraal", date = TravelDate, operationId = Guid.NewGuid() });
+
+        if (available)
+            Assert.Equal(HttpStatusCode.Created, purchase.StatusCode);
+        else
+            await AssertRejectedAsync(purchase, HttpStatusCode.UnprocessableEntity, "no-journey");
+    }
+
     [Fact]
     public async Task Purchase_AcceptsTheRequestedDepartureWindowAndRejectsMalformedTimes()
     {
