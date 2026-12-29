@@ -9,7 +9,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
 {
     private const int MaxJourneyLimit = 500; // Matches TimetableController.MaxLimit.
     private const string SelectionUnverified =
-        "The returned timetable results are incomplete, so the selected journey could not be verified. Tell the traveller it could not be verified from the returned results instead of saying it is gone.";
+        "The selected journey could not be verified. Tell the traveller and suggest trying again.";
     private static readonly CultureInfo Dutch = CultureInfo.GetCultureInfo("nl-BE");
     private static readonly TimeZoneInfo Belgium = TimeZoneInfo.FindSystemTimeZoneById("Europe/Brussels");
 
@@ -20,59 +20,76 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     };
     private readonly AsyncLocal<JourneyTurn?> _turn = new();
 
-    internal async Task<(string Text, JourneyDetails[]? CardJourneys,
-        (string SearchId, JourneyQuery Query, int Total, bool SelectionUnconfirmed)? Departures, bool TextOnly)> RunJourneyTurnAsync(
-        bool plainTextRequested, TimetableSessionState state, Func<Task<string>> run)
+    internal async Task<(string Text, JourneyDetails[]? CardJourneys, TicketPurchase? Purchase,
+        JourneySearch? Departures, bool TextOnly, bool SelectionUnconfirmed)> RunJourneyTurnAsync(
+        Func<Task<string>> run, bool cardRequested, bool textOnly, bool purchaseAllowed,
+        TimetableSessionState state, TimeWindow? agreedWindow = null, string? request = null, string? timePrompt = null)
     {
         var previous = _turn.Value;
-        var turn = new JourneyTurn { TextOnly = plainTextRequested, State = state };
+        var turn = new JourneyTurn(purchaseAllowed, agreedWindow)
+        { TextOnly = textOnly, State = state, Request = request, TimePrompt = timePrompt };
         _turn.Value = turn;
         try
         {
             var text = await run();
-            var textOnly = turn.TextOnly || turn.PlainTextRequested;
+            // A user-requested preview vetoes purchase; the model's asCard hint cannot replace a receipt.
+            var preview = turn.SelectionAttempted || cardRequested;
+            if (turn.PurchaseDenied)
+                text = TicketPurchase.OptInPrompt;
+            else if (turn.RejectedPurchasePrompt is { } rejected)
+                text = rejected;
+            else if (turn.InvalidPurchase && turn.Purchases.IsEmpty)
+                text = "Er is geen ticket gekocht.";
+            else if (preview && !turn.Purchases.IsEmpty)
+                text = "Er is geen ticket gekocht.";
+            else if (turn.Purchases.Count > 1)
+                text = "Er is geen ticket gekocht. Voor welke reis wil je een dagticket kopen?";
+
             if (turn.SelectionAttempted)
             {
                 if (turn.Selected is { } selected)
-                    return (text, [selected], null, textOnly);
+                    return (text, [selected], null, null, turn.TextOnly, false);
 
                 if (turn.UpdatedDepartures is { } updated)
-                    return (text, updated.Journeys,
-                        (updated.SearchId, updated.Query, updated.Journeys.Length, SelectionUnconfirmed: true), textOnly);
+                    return (text, updated, null, turn.UpdatedSearch, turn.TextOnly, true);
 
-                if (turn.EmptyRefresh)
-                    return (WithNotice("Ik kon de gekozen reis niet bevestigen omdat de bijgewerkte zoekopdracht geen passende vertrektijden opleverde.", text), null, null, textOnly);
-
-                if (turn.SelectionUnverified)
-                    return (WithNotice("Ik kon de gekozen reis niet verifiëren op basis van de bijgewerkte resultaten.", text), null, null, textOnly);
-
-                return (text, null, null, textOnly);
+                var notice = turn.SelectionNotice;
+                if (notice is not null)
+                    text = string.IsNullOrWhiteSpace(text) ? notice : $"{notice}\n{text}";
+                return (text, null, null, null, turn.TextOnly, false);
             }
 
-            if (textOnly)
-                return (text, null, null, true);
+            var purchase = !preview && turn.Purchases.Count == 1 ? turn.Purchases.Keys.Single() : null;
+            if (purchase is not null)
+            {
+                if (turn.HasFailedDepartureCheck(purchase))
+                    return ("Geen reizen na die tijd. Wil je vroeger vertrekken? Zeg dan ‘Koop het dagticket voor vroeger’.", null, null, null, turn.TextOnly, false);
+                if (agreedWindow is not null && !purchase.IsWithin(agreedWindow))
+                    return (TimeWindow.InvalidTimePrompt, null, null, null, turn.TextOnly, false);
+                return (text, null, purchase, null, turn.TextOnly, false);
+            }
+
+            if (turn.TextOnly)
+                return (text, null, null, null, true, false);
 
             // shortcut: skip automatic cards for ambiguous multi-search turns; use showJourney to select explicitly.
-            if (turn.Searches.Count == 1)
+            if ((cardRequested || turn.AsCard || !turn.PurchaseAttempted && !purchaseAllowed) &&
+                turn.Searches.Values.Where(candidate => candidate.Journeys.Count > 0)
+                    .Take(2).ToArray() is [var search])
             {
-                var (searchId, search) = turn.Searches.Single();
-                if (ReadJourneys(search.Journeys) is not { } journeys)
-                    return (text, null, null, false);
+                if (ReadJourneys(search.Journeys) is not { } journeys || journeys.Any(MissingIdentity))
+                    return (text, null, null, null, false, false);
 
-                return (text, journeys,
-                    journeys.Length > 1 ? (searchId, search.Query, search.Total, SelectionUnconfirmed: false) : null, false);
+                return (text, journeys, null, journeys.Length > 1 ? search : null, false, false);
             }
 
-            return (text, null, null, textOnly);
+            return (text, null, null, null, false, false);
         }
         finally
         {
             _turn.Value = previous;
         }
     }
-
-    private static string WithNotice(string notice, string text) =>
-        string.IsNullOrWhiteSpace(text) ? notice : $"{notice}\n{text}";
 
     // Includes the time and the next Monday, so the model never has to add days or hours itself.
     public string CurrentDateTime()
@@ -100,27 +117,17 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         string? arriveBefore = null,
         int limit = 10,
         bool? asCard = null,
-        CancellationToken cancellationToken = default,
-        string? departuresCardId = null)
+        CancellationToken cancellationToken = default)
     {
         var turn = _turn.Value;
-        if (turn is not null && asCard == false)
-            turn.PlainTextRequested = true;
-
-        if (departuresCardId is not null)
+        if (turn is not null)
         {
-            if (turn is not null)
-                turn.SelectionAttempted = true;
-            if (turn?.State is not { Journeys: { } shown, Query: { } original } state || state.SearchId != departuresCardId)
-                return "This departures card is no longer available; ask for the departure time.";
-
-            var requested = new JourneyQuery(from, to, string.IsNullOrWhiteSpace(date) ? original.Date : date,
-                departAfter, original.DefaultedDepartBefore && string.IsNullOrWhiteSpace(departBefore)
-                    ? original.DepartBefore : departBefore, arriveAfter, arriveBefore);
-            if (SearchKey(original) != SearchKey(requested))
-                return "This search does not match the earlier departures card; ask for clarification.";
-
-            return await FetchJourneys(original, Math.Max(limit, shown.Length), cancellationToken, departuresCardId);
+            if (asCard == true)
+                turn.AsCard = true;
+            if (asCard == false)
+                turn.TextOnly = true;
+            if (turn.AgreedWindow is { } window && turn.TimePrompt is null)
+                arriveBefore = window.ConstrainArrivalBefore(arriveAfter, arriveBefore);
         }
 
         var now = TimeZoneInfo.ConvertTime(time.GetUtcNow(), Belgium);
@@ -134,26 +141,41 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             date = Day(today);
         }
 
-        // A service date keeps after-midnight trips, so a search for today stops at 23:59:59.
-        var defaultedDepartBefore = !IsAfterMidnight(departAfter) &&
+        var inputKey = SearchKey(from, to, date, departAfter, departBefore, arriveAfter, arriveBefore);
+        // A service date keeps after-midnight trips, so a search for today stops before 24:00.
+        if (!IsAfterMidnight(departAfter) &&
             !IsAfterMidnight(arriveAfter) &&
             !IsAfterMidnight(arriveBefore) &&
             string.IsNullOrWhiteSpace(departBefore) &&
             DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) &&
-            day == today;
+            day == today)
+            departBefore = "24:00";
 
-        var query = new JourneyQuery(from, to, date, departAfter, defaultedDepartBefore ? "23:59:59" : departBefore,
-            arriveAfter, arriveBefore, defaultedDepartBefore);
-        return await FetchJourneys(query, limit, cancellationToken);
+        return await FetchJourneys(from, to, date, departAfter, departBefore, arriveAfter, arriveBefore,
+            limit, cancellationToken, inputKey);
     }
 
     private async Task<string> FetchJourneys(
-        JourneyQuery filters,
-        int limit,
-        CancellationToken cancellationToken,
-        string? departuresCardId = null)
+        string from,
+        string to,
+        string date,
+        string? departAfter = null,
+        string? departBefore = null,
+        string? arriveAfter = null,
+        string? arriveBefore = null,
+        int limit = 10,
+        CancellationToken cancellationToken = default,
+        string? inputKey = null)
     {
-        var body = await Get(JourneyUrl(filters, limit), cancellationToken);
+        var searchKey = SearchKey(from, to, date, departAfter, departBefore, arriveAfter, arriveBefore);
+        var query = $"api/journeys?from={Uri.EscapeDataString(from)}&to={Uri.EscapeDataString(to)}&date={Uri.EscapeDataString(date)}";
+        var timeFilters = "";
+        if (!string.IsNullOrWhiteSpace(departAfter)) timeFilters += $"&departAfter={Uri.EscapeDataString(departAfter)}";
+        if (!string.IsNullOrWhiteSpace(departBefore)) timeFilters += $"&departBefore={Uri.EscapeDataString(departBefore)}";
+        if (!string.IsNullOrWhiteSpace(arriveAfter)) timeFilters += $"&arriveAfter={Uri.EscapeDataString(arriveAfter)}";
+        if (!string.IsNullOrWhiteSpace(arriveBefore)) timeFilters += $"&arriveBefore={Uri.EscapeDataString(arriveBefore)}";
+
+        var body = await Get($"{query}&limit={limit}{timeFilters}", cancellationToken);
         var turn = _turn.Value;
         if (turn is null || !body.TrimStart().StartsWith('{'))
             return body;
@@ -162,9 +184,20 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         {
             if (ParseJourneyResponse(body) is { } result && result["journeys"] is JsonArray journeys)
             {
-                var reportedTotal = ReadTotal(result);
-                if (journeys.Count == 0 && (departuresCardId is null || reportedTotal != 0))
+                var total = ReadTotal(result);
+                if (journeys.Count == 0 && total != 0)
                     return body;
+
+                var purchase = !string.IsNullOrWhiteSpace(from) && !string.IsNullOrWhiteSpace(to) &&
+                    DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
+                    ? new TicketPurchase(from, to, day,
+                        Clean(departAfter), Clean(departBefore), Clean(arriveAfter), Clean(arriveBefore)) : null;
+                if (journeys.Count == 0)
+                {
+                    if (purchase is { HasTimeWindow: true })
+                        turn.NoDepartures.TryAdd(purchase, 0);
+                    purchase = null;
+                }
 
                 var searchId = Guid.NewGuid().ToString("N");
                 var summaries = (JsonArray)journeys.DeepClone();
@@ -185,9 +218,11 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 }
                 result["journeys"] = summaries;
                 result["searchId"] = searchId;
+                result["matchingDeparturesCardReferences"] = JsonSerializer.SerializeToNode(
+                    turn.State.Cards.Where(card => card.Search.Key == searchKey || card.Search.InputKey == inputKey)
+                        .Select(card => card.Reference));
                 var summary = result.ToJsonString();
-                turn.Searches[searchId] = new JourneySearch(filters, journeys, reportedTotal ?? journeys.Count,
-                    limit, departuresCardId);
+                turn.Searches[searchId] = new JourneySearch(searchKey, inputKey ?? searchKey, journeys, total, query, timeFilters, limit, purchase);
                 return summary;
             }
         }
@@ -202,18 +237,18 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     private async Task<string> FindNextJourney(string from, string to, DateOnly today, string now, CancellationToken cancellationToken)
     {
         // GTFS can put tomorrow's departures on today's service date; compare one calendar day at a time.
-        var result = await FetchJourneys(new JourneyQuery(from, to, Day(today), now, "23:59:59"),
+        var result = await FetchJourneys(from, to, Day(today), departAfter: now, departBefore: "24:00",
             limit: 1, cancellationToken: cancellationToken);
         var todayEmpty = HasNoDepartures(result);
         if (!todayEmpty && !CoverageStartsOn(result, today.AddDays(1))) return result;
 
-        var tomorrow = await FetchJourneys(new JourneyQuery(from, to, Day(today.AddDays(1)), "00:00", "23:59:59"),
+        var tomorrow = await FetchJourneys(from, to, Day(today.AddDays(1)), departAfter: "00:00", departBefore: "24:00",
             limit: 1, cancellationToken: cancellationToken);
         return todayEmpty ? tomorrow : $"{result}\n{tomorrow}";
     }
 
     public async Task<string> ShowJourney(string searchId, int number, bool fromEarlierCard = false,
-        CancellationToken cancellationToken = default)
+        string? departuresCardReference = null, CancellationToken cancellationToken = default)
     {
         if (_turn.Value is not { } turn)
             return "A journey can only be shown during a chat turn.";
@@ -223,34 +258,62 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             return "Choose a valid journey number from a findJourneys result in this turn.";
 
         JourneyDetails? selected;
-        if (fromEarlierCard || search.DeparturesCardId is not null)
+        if (fromEarlierCard || departuresCardReference is not null)
         {
-            if (turn.State is not { Journeys: { } shown } state || state.SearchId != search.DeparturesCardId)
-                return "This search does not identify the earlier departures card; ask for the departure time.";
+            var cards = turn.State.Cards;
+            var card = departuresCardReference is { } reference
+                ? cards.FirstOrDefault(candidate => candidate.Reference == reference)
+                : cards.Count == 1 ? cards[0] : null;
+            if (departuresCardReference is not null && card is null)
+                return "The earlier departures card has expired. Ask the traveller to rerun the search.";
 
-            if (number > shown.Length)
-                return "Ask the traveller to choose a valid journey number from the earlier departures card.";
+            if (card is null)
+                return "The earlier departures card could not be identified for this search; ask for clarification.";
 
-            var original = shown[number - 1];
-            var journeys = search.Journeys;
-            int? total = search.Total;
-            selected = FindMatchingJourney(journeys, original);
-            var retryLimit = Math.Min(search.Total, MaxJourneyLimit);
-            if (selected is null && search.Total > journeys.Count && retryLimit > search.Limit)
+            if (card.Search.Key != search.Key)
             {
-                var body = await Get(JourneyUrl(search.Query, retryLimit), cancellationToken);
+                if (card.Search.InputKey != search.InputKey)
+                    return "The earlier departures card could not be identified for this search; ask for clarification.";
+
+                var body = await Get($"{card.Search.Query}&limit={search.Limit}{card.Search.TimeFilters}", cancellationToken);
                 try
                 {
-                    if (ParseJourneyResponse(body) is not { } result || result["journeys"] is not JsonArray retried)
+                    if (ParseJourneyResponse(body) is not { } result || result["journeys"] is not JsonArray refreshed)
                         return Unverified();
-
-                    journeys = retried;
-                    total = ReadTotal(result);
-                    selected = FindMatchingJourney(journeys, original);
+                    search = card.Search with { Journeys = refreshed, Total = ReadTotal(result), Limit = search.Limit };
                 }
                 catch (JsonException)
                 {
                     return Unverified();
+                }
+            }
+
+            if (number > card.JourneyIdentities.Length)
+                return "Ask the traveller to choose a valid journey number from the earlier departures card.";
+
+            var original = card.JourneyIdentities[number - 1];
+            var journeys = search.Journeys;
+            var total = search.Total;
+            selected = FindMatchingJourney(journeys, original);
+            if (selected is null && total > journeys.Count)
+            {
+                var retryLimit = Math.Min(total.Value, MaxJourneyLimit);
+                if (retryLimit > search.Limit)
+                {
+                    var body = await Get($"{search.Query}&limit={retryLimit}{search.TimeFilters}", cancellationToken);
+                    try
+                    {
+                        if (ParseJourneyResponse(body) is not { } result || result["journeys"] is not JsonArray retried)
+                            return Unverified();
+
+                        journeys = retried;
+                        total = ReadTotal(result);
+                        selected = FindMatchingJourney(journeys, original);
+                    }
+                    catch (JsonException)
+                    {
+                        return Unverified();
+                    }
                 }
             }
 
@@ -260,16 +323,17 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                     return Unverified();
                 if (journeys.Count == 0)
                 {
-                    turn.EmptyRefresh = true;
+                    turn.SelectionNotice = "Ik kon de gekozen reis niet bevestigen omdat de bijgewerkte zoekopdracht geen passende vertrektijden opleverde.";
                     return "No departures match this refreshed search. Tell the traveller that the selected journey could not be confirmed.";
                 }
                 if (ReadJourneys(journeys) is not { } updated)
                     return "This journey has no valid station details. Explain that the route cannot be displayed.";
-                if (original.Legs.Any(MissingTripIdentity) ||
-                    updated.Any(journey => journey.Legs.Any(MissingTripIdentity)))
+                if (original.Any(leg => !leg.HasIdentity) ||
+                    updated.Any(MissingIdentity))
                     return Unverified();
-                turn.UpdatedDepartures = (searchId, search.Query, updated);
-                return "The selected journey could not be confirmed from the refreshed results. The bot will explain this, show the updated departures, and ask the traveller to choose again. Do not make a claim about whether the selected journey still runs.";
+                turn.UpdatedDepartures = updated;
+                turn.UpdatedSearch = search with { Total = total };
+                return "The selected journey could not be confirmed from the refreshed results. The bot will show the updated departures; ask the traveller to choose again without claiming that the journey no longer runs.";
             }
         }
         else
@@ -279,30 +343,19 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             selected = ReadJourney(search.Journeys[number - 1]);
         }
 
-        if (selected is null)
+        if (selected is null || MissingIdentity(selected))
             return "This journey has no valid station details. Explain that the route cannot be displayed.";
 
         turn.Selected = selected;
-        return turn.TextOnly || turn.PlainTextRequested
+        return turn.TextOnly
             ? "The bot will show the selected journey as plain text."
             : "The bot will show the selected journey as a card.";
 
         string Unverified()
         {
-            turn.SelectionUnverified = true;
+            turn.SelectionNotice = "Ik kon de gekozen reis niet verifiëren op basis van de bijgewerkte resultaten.";
             return SelectionUnverified;
         }
-    }
-
-    private static string JourneyUrl(JourneyQuery filters, int limit)
-    {
-        var (from, to, date, departAfter, departBefore, arriveAfter, arriveBefore, _) = filters;
-        var query = $"api/journeys?from={Uri.EscapeDataString(from)}&to={Uri.EscapeDataString(to)}&date={Uri.EscapeDataString(date)}&limit={limit}";
-        if (!string.IsNullOrWhiteSpace(departAfter)) query += $"&departAfter={Uri.EscapeDataString(departAfter)}";
-        if (!string.IsNullOrWhiteSpace(departBefore)) query += $"&departBefore={Uri.EscapeDataString(departBefore)}";
-        if (!string.IsNullOrWhiteSpace(arriveAfter)) query += $"&arriveAfter={Uri.EscapeDataString(arriveAfter)}";
-        if (!string.IsNullOrWhiteSpace(arriveBefore)) query += $"&arriveBefore={Uri.EscapeDataString(arriveBefore)}";
-        return query;
     }
 
     private static JsonObject? ParseJourneyResponse(string body) =>
@@ -377,6 +430,40 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         return null;
     }
 
+    public string RequestTicketPurchase(string searchId, bool proposeIfNeeded = false)
+    {
+        if (_turn.Value is not { } turn)
+            return "No matching journey search in this turn. No ticket was bought.";
+        if (!turn.PurchaseAllowed && !proposeIfNeeded)
+        {
+            turn.PurchaseDenied = true;
+            return TicketPurchase.OptInPrompt;
+        }
+        if (string.IsNullOrEmpty(searchId) || !turn.Searches.TryGetValue(searchId, out var search) ||
+            search.Purchase is not { } purchase)
+        {
+            turn.InvalidPurchase = true;
+            return "No matching journey search in this turn. No ticket was bought.";
+        }
+        var rejected = turn.TimePrompt;
+        if (rejected is null && turn.Request is { } input && !purchase.MatchesRequest(input))
+            rejected = turn.AgreedWindow is null ? purchase.ConfirmationPrompt : TimeWindow.InvalidTimePrompt;
+        if (rejected is not null)
+        {
+            turn.RejectedPurchasePrompt ??= rejected;
+            return rejected;
+        }
+        if (turn.Request is { } request && !proposeIfNeeded && !TicketPurchase.HasStatedRoute(request) &&
+            !purchase.IsPurchaseCommand(request, requireExactItinerary: false))
+        {
+            turn.PurchaseDenied = true;
+            return TicketPurchase.OptInPrompt;
+        }
+
+        turn.Purchases.TryAdd(purchase, 0);
+        return "Purchase requested, not yet executed. Do not say that the ticket was bought.";
+    }
+
     private static JourneyDetails[]? ReadJourneys(JsonArray journeys)
     {
         var result = new JourneyDetails[journeys.Count];
@@ -390,44 +477,34 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         return result;
     }
 
-    private static JourneyDetails? FindMatchingJourney(JsonArray journeys, JourneyDetails original)
+    private static JourneyDetails? FindMatchingJourney(JsonArray journeys, JourneyLegIdentity[] original)
     {
+        if (original.Any(leg => !leg.HasIdentity))
+            return null;
+
         foreach (var node in journeys)
         {
-            if (ReadJourney(node) is { } candidate && SameJourney(candidate, original))
+            if (ReadJourney(node) is { } candidate &&
+                candidate.Legs.Select(JourneyLegIdentity.FromLeg).SequenceEqual(original))
                 return candidate;
         }
 
         return null;
     }
 
-    private static bool SameJourney(JourneyDetails left, JourneyDetails right)
-    {
-        if (left.Legs.Length != right.Legs.Length)
-            return false;
+    private static bool MissingIdentity(JourneyDetails journey) =>
+        journey.Legs.Any(leg => !JourneyLegIdentity.FromLeg(leg).HasIdentity);
 
-        for (var index = 0; index < left.Legs.Length; index++)
-        {
-            var first = left.Legs[index];
-            var second = right.Legs[index];
-            if (first.From != second.From || first.To != second.To ||
-                MissingTripIdentity(first) ||
-                first.GtfsTripId != second.GtfsTripId || first.ServiceDate != second.ServiceDate ||
-                first.BoardingStopSequence != second.BoardingStopSequence ||
-                first.AlightingStopSequence != second.AlightingStopSequence)
-                return false;
-        }
-
-        return true;
-    }
-
-    private static bool MissingTripIdentity(JourneyLeg leg) =>
-        string.IsNullOrWhiteSpace(leg.GtfsTripId) || leg.ServiceDate is null ||
-        leg.BoardingStopSequence is null || leg.AlightingStopSequence is null;
-
-    private static string SearchKey(JourneyQuery query) =>
-        string.Join('\u001f', query.From.ToUpperInvariant(), query.To.ToUpperInvariant(), DateKey(query.Date),
-            TimeKey(query.DepartAfter), TimeKey(query.DepartBefore), TimeKey(query.ArriveAfter), TimeKey(query.ArriveBefore));
+    private static string SearchKey(
+        string from,
+        string to,
+        string? date,
+        string? departAfter,
+        string? departBefore,
+        string? arriveAfter,
+        string? arriveBefore) =>
+        string.Join('\u001f', from.ToUpperInvariant(), to.ToUpperInvariant(), DateKey(date), TimeKey(departAfter),
+            TimeKey(departBefore), TimeKey(arriveAfter), TimeKey(arriveBefore));
 
     private static string DateKey(string? date) =>
         DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
@@ -455,20 +532,37 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         return value.Trim();
     }
 
-    private sealed record JourneySearch(JourneyQuery Query, JsonArray Journeys, int Total, int Limit, string? DeparturesCardId);
-
-    private sealed class JourneyTurn
+    private sealed class JourneyTurn(bool purchaseAllowed, TimeWindow? agreedWindow)
     {
+        public bool PurchaseAllowed { get; } = purchaseAllowed;
+        public bool PurchaseDenied { get; set; }
+        public bool InvalidPurchase { get; set; }
+        public bool PurchaseAttempted => PurchaseDenied || InvalidPurchase || RejectedPurchasePrompt is not null || !Purchases.IsEmpty;
+        public string? RejectedPurchasePrompt { get; set; }
+        public TimeWindow? AgreedWindow { get; } = agreedWindow;
+        public string? Request { get; init; }
+        public string? TimePrompt { get; init; }
         public ConcurrentDictionary<string, JourneySearch> Searches { get; } = new();
-        public TimetableSessionState? State { get; init; }
+        public required TimetableSessionState State { get; init; }
+        public ConcurrentDictionary<TicketPurchase, byte> Purchases { get; } = new();
+        public ConcurrentDictionary<TicketPurchase, byte> NoDepartures { get; } = new();
         public JourneyDetails? Selected { get; set; }
-        public (string SearchId, JourneyQuery Query, JourneyDetails[] Journeys)? UpdatedDepartures { get; set; }
+        public JourneyDetails[]? UpdatedDepartures { get; set; }
+        public JourneySearch? UpdatedSearch { get; set; }
         public bool SelectionAttempted { get; set; }
-        public bool EmptyRefresh { get; set; }
-        public bool SelectionUnverified { get; set; }
-        public bool PlainTextRequested { get; set; }
-        public bool TextOnly { get; init; }
+        public bool AsCard { get; set; }
+        public bool TextOnly { get; set; }
+        public string? SelectionNotice { get; set; }
+
+        public bool HasFailedDepartureCheck(TicketPurchase purchase) =>
+            NoDepartures.ContainsKey(purchase) ||
+            (!purchase.HasTimeWindow && NoDepartures.Keys.Any(failed => failed.SameRouteAndDate(purchase))) ||
+            NoDepartures.Keys.Any(failed => failed.SameRouteAndDate(purchase) &&
+                (AgreedWindow is null ? !purchase.IsWithin(failed) :
+                    !purchase.IsWithin(AgreedWindow) && failed.IsWithin(AgreedWindow)));
     }
+
+    private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static string Day(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
@@ -487,13 +581,36 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     }
 }
 
-internal sealed record JourneyQuery(string From, string To, string Date, string? DepartAfter = null,
-    string? DepartBefore = null, string? ArriveAfter = null, string? ArriveBefore = null, bool DefaultedDepartBefore = false);
-
 internal sealed class TimetableSessionState
 {
-    // shortcut: retain only the latest departures card; ask for a departure time for older cards.
-    public string? SearchId { get; set; }
-    public JourneyQuery? Query { get; set; }
-    public JourneyDetails[]? Journeys { get; set; }
+    private const int MaxRememberedCards = 10;
+    private readonly List<DeparturesCard> _cards = [];
+
+    public IReadOnlyList<DeparturesCard> Cards => _cards;
+
+    public void Remember(string reference, JourneySearch search, ReadOnlySpan<JourneyDetails> journeys)
+    {
+        var identities = new JourneyLegIdentity[journeys.Length][];
+        for (var index = 0; index < journeys.Length; index++)
+            identities[index] = journeys[index].Legs.Select(JourneyLegIdentity.FromLeg).ToArray();
+        _cards.Add(new DeparturesCard(reference, search with { Journeys = new JsonArray(), Total = null }, identities));
+        if (_cards.Count > MaxRememberedCards)
+            _cards.RemoveAt(0);
+    }
+}
+
+internal sealed record JourneySearch(string Key, string InputKey, JsonArray Journeys, int? Total, string Query, string TimeFilters, int Limit, TicketPurchase? Purchase);
+
+internal sealed record DeparturesCard(string Reference, JourneySearch Search, JourneyLegIdentity[][] JourneyIdentities);
+
+internal readonly record struct JourneyLegIdentity(
+    string From, string To,
+    string? GtfsTripId, DateOnly? ServiceDate, int? BoardingStopSequence, int? AlightingStopSequence)
+{
+    public bool HasIdentity => !string.IsNullOrWhiteSpace(GtfsTripId) &&
+        ServiceDate is not null && BoardingStopSequence is not null && AlightingStopSequence is not null;
+
+    public static JourneyLegIdentity FromLeg(JourneyLeg leg) =>
+        new(leg.From, leg.To, leg.GtfsTripId, leg.ServiceDate,
+            leg.BoardingStopSequence, leg.AlightingStopSequence);
 }

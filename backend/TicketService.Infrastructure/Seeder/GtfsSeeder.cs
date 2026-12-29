@@ -85,7 +85,6 @@ public class GtfsSeeder(TicketServiceDbContext db, ILogger<GtfsSeeder> logger)
             await connection.OpenAsync(cancellationToken);
 
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        await EnsureNoTicketDataAsync(connection, transaction, cancellationToken);
         await TruncateTimetableAsync(connection, transaction, cancellationToken);
 
         var stationCount = 0;
@@ -255,24 +254,20 @@ public class GtfsSeeder(TicketServiceDbContext db, ILogger<GtfsSeeder> logger)
         return DefaultChangeTime;
     }
 
-    private static async Task EnsureNoTicketDataAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken cancellationToken)
+    internal static async Task TruncateTimetableAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken cancellationToken)
     {
-        // The Tickets table does not exist yet; this guards the reseed once ticket data lands.
-        await using var exists = new NpgsqlCommand("SELECT to_regclass('\"Tickets\"') IS NOT NULL", connection, transaction);
-        if (await exists.ExecuteScalarAsync(cancellationToken) is not true) return;
-
-        await using var count = new NpgsqlCommand("SELECT COUNT(*) FROM \"Tickets\"", connection, transaction);
-        if ((long)(await count.ExecuteScalarAsync(cancellationToken))! > 0)
-            throw new GtfsSeedConflictException("Ticket data exists; refusing to truncate the timetable.");
-    }
-
-    private static async Task TruncateTimetableAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken cancellationToken)
-    {
-        await using var command = new NpgsqlCommand(
-            "TRUNCATE \"StopTimes\", \"ServiceDates\", \"Transfers\", \"Trips\", \"Services\", \"Platforms\", \"Routes\", \"Stations\" RESTART IDENTITY CASCADE",
+        using var command = new NpgsqlCommand(
+            "TRUNCATE \"StopTimes\", \"ServiceDates\", \"Transfers\", \"Trips\", \"Services\", \"Platforms\", \"Routes\", \"Stations\" RESTART IDENTITY RESTRICT",
             connection,
             transaction);
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        try
+        {
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.FeatureNotSupported)
+        {
+            throw new GtfsSeedConflictException("Other data depends on the timetable; refusing to truncate it.", exception);
+        }
     }
 
     private static async Task Copy(

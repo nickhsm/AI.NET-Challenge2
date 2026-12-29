@@ -13,49 +13,7 @@ namespace TicketService.Tests;
 
 public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<TestDatabase>
 {
-    private static readonly DateOnly Monday = new(2026, 12, 21);
-
-    [Fact]
-    public async Task Journeys_UsesTheReviewedPhotoStatusOfEachEndpoint()
-    {
-        await SeedAsync();
-        var db = database.Context;
-        (await db.Stations.FindAsync(1))!.GtfsStopId = "gs:nmbssncb:S8832565";
-        (await db.Stations.FindAsync(2))!.GtfsStopId = "gs:nmbssncb:S8832409";
-        (await db.Stations.FindAsync(4))!.GtfsStopId = "gs:nmbssncb:S8812005";
-        var placeholderStation = (await db.Stations.FindAsync(3))!;
-        (placeholderStation.GtfsStopId, placeholderStation.NameNl, placeholderStation.NameFr) =
-            ("gs:nmbssncb:S8821311", "Kontich-Lint", "Kontich-Lint");
-        var foreignStation = (await db.Stations.FindAsync(5))!;
-        (foreignStation.GtfsStopId, foreignStation.NameNl, foreignStation.NameFr) =
-            ("nmbssncb:s-aixlachapelleouest", "Aken West", "Aix-la-Chapelle Ouest");
-        await db.SaveChangesAsync();
-        var controller = new TimetableController(Repository(), new StationPhotoCatalog());
-
-        var result = await controller.Journeys("Lommel", "Brussel-Noord", Monday, limit: 1);
-        var journey = Assert.Single(Assert.IsType<JourneysDto>(Assert.IsType<OkObjectResult>(result.Result).Value).Journeys);
-        Assert.Equal(2, journey.Legs.Count);
-        Assert.Equal(new StationPhotoDto(
-            "https://nhticketservicebot.blob.core.windows.net/images/S8832565.jpg",
-            new("Lommel - Station Lommel.jpg", "Sonuwe", null,
-                "https://commons.wikimedia.org/wiki/File:Lommel_-_Station_Lommel.jpg",
-                "CC BY-SA 3.0", "https://creativecommons.org/licenses/by-sa/3.0", "none")), journey.DeparturePhoto);
-        Assert.Equal(new StationPhotoDto(
-            "https://nhticketservicebot.blob.core.windows.net/images/S8812005.jpg",
-            new("Brussels North station (DSCF7427).jpg", "Trougnouf (Benoit Brummer)", null,
-                "https://commons.wikimedia.org/wiki/File:Brussels_North_station_(DSCF7427).jpg",
-                "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0", "none")), journey.ArrivalPhoto);
-
-        result = await controller.Journeys("Lommel", "Kontich-Lint", Monday, limit: 1);
-        var eligible = Assert.Single(Assert.IsType<JourneysDto>(Assert.IsType<OkObjectResult>(result.Result).Value).Journeys);
-        var placeholder = Assert.IsType<StationPhotoDto>(eligible.ArrivalPhoto);
-        Assert.Equal("https://nhticketservicebot.blob.core.windows.net/images/belgian-station-placeholder.png", placeholder.ImageUrl);
-        Assert.Null(placeholder.Credit);
-
-        result = await controller.Journeys("Lommel", "Aken West", Monday);
-        var outside = Assert.Single(Assert.IsType<JourneysDto>(Assert.IsType<OkObjectResult>(result.Result).Value).Journeys);
-        Assert.Null(outside.ArrivalPhoto);
-    }
+    internal static readonly DateOnly Monday = new(2026, 12, 21);
 
     [Fact]
     public async Task Journeys_ReturnsOrderedStationNamesAndTransportForEachLeg()
@@ -107,6 +65,48 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
             "Lommel", "Antwerpen-Centraal", Monday, departBefore: TimeSpan.FromHours(8.5)));
 
         Assert.True(journey.Legs[0].IsBus);
+    }
+
+    [Fact]
+    public async Task Journeys_UsesTheReviewedPhotoStatusOfEachEndpoint()
+    {
+        await SeedAsync();
+        var db = database.Context;
+        (await db.Stations.FindAsync(1))!.GtfsStopId = "gs:nmbssncb:S8832565";
+        (await db.Stations.FindAsync(2))!.GtfsStopId = "gs:nmbssncb:S8832409";
+        (await db.Stations.FindAsync(4))!.GtfsStopId = "gs:nmbssncb:S8812005";
+        var placeholderStation = (await db.Stations.FindAsync(3))!;
+        (placeholderStation.GtfsStopId, placeholderStation.NameNl, placeholderStation.NameFr) =
+            ("gs:nmbssncb:S8821311", "Kontich-Lint", "Kontich-Lint");
+        var foreignStation = (await db.Stations.FindAsync(5))!;
+        (foreignStation.GtfsStopId, foreignStation.NameNl, foreignStation.NameFr) =
+            ("nmbssncb:s-aixlachapelleouest", "Aken West", "Aix-la-Chapelle Ouest");
+        await db.SaveChangesAsync();
+        var controller = new TimetableController(Repository(), new StationPhotoCatalog());
+
+        var result = await controller.Journeys("Lommel", "Brussel-Noord", Monday, limit: 1);
+        var journey = Assert.Single(Assert.IsType<JourneysDto>(Assert.IsType<OkObjectResult>(result.Result).Value).Journeys);
+        Assert.Equal(2, journey.Legs.Count);
+        Assert.Equal(new StationPhotoDto(
+            "https://nhticketservicebot.blob.core.windows.net/images/S8832565.jpg",
+            new("Lommel - Station Lommel.jpg", "Sonuwe", null,
+                "https://commons.wikimedia.org/wiki/File:Lommel_-_Station_Lommel.jpg",
+                "CC BY-SA 3.0", "https://creativecommons.org/licenses/by-sa/3.0", "none")), journey.DeparturePhoto);
+        Assert.Equal(new StationPhotoDto(
+            "https://nhticketservicebot.blob.core.windows.net/images/S8812005.jpg",
+            new("Brussels North station (DSCF7427).jpg", "Trougnouf (Benoit Brummer)", null,
+                "https://commons.wikimedia.org/wiki/File:Brussels_North_station_(DSCF7427).jpg",
+                "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0", "none")), journey.ArrivalPhoto);
+
+        result = await controller.Journeys("Lommel", "Kontich-Lint", Monday, limit: 1);
+        var eligible = Assert.Single(Assert.IsType<JourneysDto>(Assert.IsType<OkObjectResult>(result.Result).Value).Journeys);
+        var placeholder = Assert.IsType<StationPhotoDto>(eligible.ArrivalPhoto);
+        Assert.Equal("https://nhticketservicebot.blob.core.windows.net/images/belgian-station-placeholder.png", placeholder.ImageUrl);
+        Assert.Null(placeholder.Credit);
+
+        result = await controller.Journeys("Lommel", "Aken West", Monday);
+        var outside = Assert.Single(Assert.IsType<JourneysDto>(Assert.IsType<OkObjectResult>(result.Result).Value).Journeys);
+        Assert.Null(outside.ArrivalPhoto);
     }
 
     [Fact]
@@ -272,18 +272,18 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
         await SeedAsync();
         var db = database.Context;
         AddTrip(db, 410, "410", ("Lommel", "13:04:00"), ("Antwerpen-Centraal", "13:30:00"));
-        AddTrip(db, 420, "420", ("Lommel", "23:59:30"), ("Antwerpen-Centraal", "24:30:00"));
+        AddTrip(db, 420, "420", ("Lommel", "23:59:59"), ("Antwerpen-Centraal", "24:30:00"));
         AddTrip(db, 430, "430", ("Lommel", "24:00:00"), ("Antwerpen-Centraal", "24:30:00"));
         await db.SaveChangesAsync();
 
         var atTheMinute = await Repository().FindJourneysAsync(
             "Lommel", "Antwerpen-Centraal", Monday,
-            departAfter: new TimeSpan(13, 4, 0), departBefore: new TimeSpan(23, 59, 59));
+            departAfter: new TimeSpan(13, 4, 0), departBefore: TimeSpan.FromDays(1));
         Assert.Equal(["410", "420"], atTheMinute.Select(journey => journey.Legs[0].TrainNumber));
 
         var afterItLeft = await Repository().FindJourneysAsync(
             "Lommel", "Antwerpen-Centraal", Monday,
-            departAfter: new TimeSpan(13, 4, 59), departBefore: new TimeSpan(23, 59, 59));
+            departAfter: new TimeSpan(13, 4, 59), departBefore: TimeSpan.FromDays(1));
         var journey = Assert.Single(afterItLeft);
         Assert.Equal("420", journey.Legs[0].TrainNumber);
     }
@@ -393,7 +393,7 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
         await db.SaveChangesAsync();
     }
 
-    private static void SeedNetwork(TicketServiceDbContext db)
+    internal static void SeedNetwork(TicketServiceDbContext db)
     {
         db.Stations.AddRange(
             new Station { Id = 1, GtfsStopId = "S1", NameNl = "Lommel", NameFr = "Lommel", MinChangeTime = TimeSpan.FromMinutes(5) },
@@ -416,7 +416,7 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
             new ServiceDate { ServiceId = 1, Date = new DateOnly(2026, 12, 28) });
     }
 
-    private static void AddTrip(
+    internal static void AddTrip(
         TicketServiceDbContext db,
         int id,
         string trainNumber,

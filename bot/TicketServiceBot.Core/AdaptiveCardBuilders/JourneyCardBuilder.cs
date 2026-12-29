@@ -14,10 +14,10 @@ internal static class JourneyCardBuilder
         Serialize(Route(journey), companionText);
 
     public static (string Card, int Shown) BuildDepartures(
-        JourneyDetails[] journeys, int total, bool selectionUnconfirmed, string companionText)
+        JourneyDetails[] journeys, int total, bool selectionUnconfirmed, string companionText, string reference)
     {
         total = Math.Max(total, journeys.Length);
-        string Page(int shown) => Serialize(Departures(journeys, shown, total - shown, selectionUnconfirmed), companionText);
+        string Page(int shown) => Serialize(Departures(journeys, shown, total - shown, selectionUnconfirmed, reference), companionText);
 
         if (Page(1).Length > MaxDeparturesCardLength)
             companionText = "";
@@ -83,9 +83,9 @@ internal static class JourneyCardBuilder
         return string.Join("\n", lines);
     }
 
-    public static string PlainTextDepartures(JourneyDetails[] journeys, bool selectionUnconfirmed, string companionText)
+    public static string PlainTextDepartures(JourneyDetails[] journeys, bool selectionUnconfirmed, string companionText, string reference)
     {
-        var lines = new List<string> { "Vertrektijden" };
+        var lines = new List<string> { "Vertrektijden", $"Kaart {reference}" };
         if (selectionUnconfirmed)
             lines.Add(SelectionUnconfirmed);
         for (var index = 0; index < journeys.Length; index++)
@@ -184,12 +184,14 @@ internal static class JourneyCardBuilder
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && uri.UserInfo.Length == 0
             ? uri.AbsoluteUri : null;
 
-    private static List<object> Departures(JourneyDetails[] journeys, int shown, int omitted, bool selectionUnconfirmed)
+    private static List<object> Departures(JourneyDetails[] journeys, int shown, int omitted, bool selectionUnconfirmed, string reference)
     {
         var body = new List<object>
         {
             new { type = "TextBlock", text = "Vertrektijden", size = "Large", weight = "Bolder", wrap = true }
         };
+        if (shown > 0)
+            body.Add(new { type = "TextBlock", text = $"Kaart {reference}", isSubtle = true, wrap = true });
         if (selectionUnconfirmed)
             body.Add(new { type = "TextBlock", text = SelectionUnconfirmed, wrap = true });
         for (var index = 0; index < shown; index++)

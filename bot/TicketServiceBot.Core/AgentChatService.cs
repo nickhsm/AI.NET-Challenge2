@@ -16,6 +16,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
     private const string InvalidEmailPrompt = "Ongeldig e-mailadres. Geef een geldig e-mailadres op om in te loggen.";
     private const string BackendUnavailable = "De accountdienst is momenteel niet bereikbaar. Probeer het later opnieuw.";
     private const string ActionOutcomeUnknown = "De ticketdienst antwoordde niet op tijd. De actie is mogelijk wel uitgevoerd; controleer dat voordat je het opnieuw probeert.";
+    private const string RetryInstructions = "Gebruik $retry om dezelfde aankoop opnieuw op te vragen.";
     private const string LoggedOut = "Je bent uitgelogd.";
     private const string Cancelled = "De actie is geannuleerd.";
     private const string LoginUsage = "Gebruik: $login <e-mailadres>.";
@@ -40,30 +41,66 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return await HandleCommandAsync(session, command, argument);
 
             if (session.AwaitingEmail)
+            {
+                if (session.PendingAction is { ToolName: TicketPurchase.ToolName, OutcomeUnknown: false })
+                    session.PendingAction = null;
                 return LoginPrompt;
+            }
 
-            using var _ = guard.UseSession(session);
-            var reply = await timetable.RunJourneyTurnAsync(RequestsPlainText(input), session.Timetable, async () =>
-                (await agent.RunAsync(input, session.AgentSession)).Text);
+            var proposal = session.PurchaseProposal;
+            session.PurchaseProposal = null;
+            if (input.Equals(TicketPurchase.ConfirmPurchase, StringComparison.OrdinalIgnoreCase))
+                return proposal is null
+                    ? TicketPurchase.OptInPrompt
+                    : await BuyAsync(session, proposal);
+
+            async Task<string> RunAgentAsync()
+            {
+                using var _ = guard.UseSession(session);
+                return (await agent.RunAsync(input, session.AgentSession)).Text;
+            }
+
+            var purchaseRequested = TicketPurchase.StartsPurchaseInstruction(input);
+            var (agreedWindow, ambiguousTime, invalidTime) = TimeWindow.ParseRequested(TicketPurchase.WithoutDates(input));
+            var timePrompt = invalidTime ? TimeWindow.InvalidTimePrompt :
+                ambiguousTime ? TimeWindow.AmbiguousDirectionPrompt : null;
+            if (purchaseRequested && timePrompt is not null)
+                return timePrompt;
+
+            var (cardRequested, textOnly) = RequestsTimetableCard(input);
+            var reply = await timetable.RunJourneyTurnAsync(
+                RunAgentAsync, cardRequested, textOnly, purchaseRequested, session.Timetable, agreedWindow, input, timePrompt);
             if (session.AwaitingEmail)
                 return LoginPrompt;
+
+            if (reply.Purchase is { } purchase)
+            {
+                if (purchase.IsPurchaseCommand(input, requireExactItinerary: true))
+                    return await BuyAsync(session, purchase);
+
+                session.PurchaseProposal = purchase;
+                return purchase.ProposalPrompt();
+            }
 
             if (reply.CardJourneys is not { } journeys)
                 return PlainText(reply.Text);
 
             var companion = IsAdaptiveCard(reply.Text) ? "" : reply.Text;
-            if (reply.Departures is not { } departures)
-                return reply.TextOnly
-                    ? PlainText(JourneyCardBuilder.PlainText(journeys[0], companion))
-                    : JourneyCardBuilder.BuildRoute(journeys[0], companion);
+            if (reply.Departures is { } departures)
+            {
+                var reference = Guid.NewGuid().ToString("N");
+                var (response, shown) = reply.TextOnly
+                    ? (PlainText(JourneyCardBuilder.PlainTextDepartures(journeys, reply.SelectionUnconfirmed, companion, reference)), journeys.Length)
+                    : JourneyCardBuilder.BuildDepartures(journeys, departures.Total ?? journeys.Length,
+                        reply.SelectionUnconfirmed, companion, reference);
+                if (shown > 0)
+                    session.Timetable.Remember(reference, departures, journeys.AsSpan(0, shown));
+                return response;
+            }
 
-            var (response, shown) = reply.TextOnly
-                ? (PlainText(JourneyCardBuilder.PlainTextDepartures(journeys, departures.SelectionUnconfirmed, companion)), journeys.Length)
-                : JourneyCardBuilder.BuildDepartures(journeys, departures.Total, departures.SelectionUnconfirmed, companion);
-            session.Timetable.Query = departures.Query;
-            session.Timetable.SearchId = departures.SearchId;
-            session.Timetable.Journeys = journeys[..shown];
-            return response;
+            if (reply.TextOnly)
+                return PlainText(JourneyCardBuilder.PlainText(journeys[0], companion));
+            return JourneyCardBuilder.BuildRoute(journeys[0], companion);
         }
         finally
         {
@@ -99,6 +136,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 session.AccountId = null;
                 session.AwaitingEmail = false;
                 session.PendingAction = null;
+                session.PurchaseProposal = null;
                 return LoggedOut;
 
             case "$cancel":
@@ -108,7 +146,19 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
                 session.AwaitingEmail = false;
                 session.PendingAction = null;
+                session.PurchaseProposal = null;
                 return Cancelled;
+
+            case "$retry":
+                if (hasArgument)
+                    return "Gebruik: $retry zonder argumenten.";
+                if (session.AccountId is not Guid accountId || session.AwaitingEmail)
+                    return LoginPrompt;
+                if (!session.UnresolvedPurchases.TryGetValue(accountId, out var purchase))
+                    return "Er is geen aankoop voor dit account om opnieuw op te vragen.";
+
+                session.PurchaseProposal = null;
+                return await RunAccountActionAsync(session, purchase, retryPurchase: true);
 
             default:
                 return UnknownCommand;
@@ -119,7 +169,6 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
     {
         var wasAwaiting = session.AwaitingEmail;
         var result = await accounts.LoginAsync(email);
-
         if (result.Status == AccountToolbox.LoginStatus.Success)
         {
             session.AccountId = result.AccountId;
@@ -132,39 +181,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             }
 
             if (session.PendingAction is { } pending)
-            {
-                AccountGuard.ToolResult replay;
-                try
-                {
-                    using var _ = guard.UseSession(session);
-                    replay = await guard.CallAsync(pending.ToolName, pending.Arguments);
-                }
-                catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
-                {
-                    session.PendingAction = pending with { OutcomeUnknown = true };
-                    return ActionOutcomeUnknown;
-                }
-
-                if (session.AwaitingEmail)
-                    return LoginPrompt;
-
-                var outcome = replay.IsSuccess
-                    ? $"De actie '{pending.ToolName}' is al uitgevoerd en gaf dit resultaat: {replay.Body}."
-                    : $"De actie '{pending.ToolName}' is mislukt en gaf dit resultaat: {replay.Body}.";
-
-                try
-                {
-                    var response = await agent.RunAsync(
-                        outcome + " Vat het resultaat in het Nederlands samen voor de gebruiker en voer de actie niet opnieuw uit.",
-                        session.AgentSession,
-                        new ChatClientAgentRunOptions(new ChatOptions { ToolMode = ChatToolMode.None }));
-                    return PlainText(response.Text);
-                }
-                catch (Exception)
-                {
-                    return outcome;
-                }
-            }
+                return await RunAccountActionAsync(session, pending);
 
             return LoginSucceeded;
         }
@@ -173,6 +190,75 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             return wasAwaiting ? InvalidEmailPrompt : InvalidEmail;
 
         return BackendUnavailable;
+    }
+
+    private Task<string> BuyAsync(ChatSession session, TicketPurchase purchase) =>
+        RunAccountActionAsync(session, new PendingAction(TicketPurchase.ToolName, purchase.ToRequest(Guid.CreateVersion7())));
+
+    private async Task<string> RunAccountActionAsync(ChatSession session, PendingAction action, bool retryPurchase = false)
+    {
+        var buyer = action.ToolName == TicketPurchase.ToolName ? session.AccountId : null;
+        if (buyer is { } accountId && !retryPurchase && session.UnresolvedPurchases.ContainsKey(accountId))
+        {
+            session.PendingAction = null;
+            return RetryInstructions;
+        }
+
+        AccountGuard.ToolResult result;
+        try
+        {
+            using var _ = guard.UseSession(session);
+            result = await guard.CallAsync(action.ToolName, action.Arguments);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
+        {
+            if (buyer is { } uncertainBuyer)
+            {
+                session.UnresolvedPurchases[uncertainBuyer] = action;
+                return $"{ActionOutcomeUnknown} {RetryInstructions}";
+            }
+
+            session.PendingAction = action with { OutcomeUnknown = true };
+            return ActionOutcomeUnknown;
+        }
+
+        if (session.AwaitingEmail)
+        {
+            // A retry can only be sent explicitly by the account that made the original purchase.
+            if (retryPurchase)
+                session.PendingAction = null;
+            return LoginPrompt;
+        }
+
+        if (buyer is { } ticketBuyer)
+        {
+            var message = TicketPurchase.FormatResult(result, retryPurchase, out var retryable);
+            if (retryable)
+            {
+                session.UnresolvedPurchases[ticketBuyer] = action;
+                return $"{message} {RetryInstructions}";
+            }
+
+            session.UnresolvedPurchases.Remove(ticketBuyer);
+            return message;
+        }
+
+        var outcome = result.IsSuccess
+            ? $"De actie '{action.ToolName}' is al uitgevoerd en gaf dit resultaat: {result.Body}."
+            : $"De actie '{action.ToolName}' is mislukt en gaf dit resultaat: {result.Body}.";
+
+        try
+        {
+            var response = await agent.RunAsync(
+                outcome + " Vat het resultaat in het Nederlands samen voor de gebruiker en voer de actie niet opnieuw uit.",
+                session.AgentSession,
+                new ChatClientAgentRunOptions(new ChatOptions { ToolMode = ChatToolMode.None }));
+            return PlainText(response.Text);
+        }
+        catch (Exception)
+        {
+            return outcome;
+        }
     }
 
     private Task<ChatSession> GetOrCreateSessionAsync(string sessionId)
@@ -184,15 +270,24 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
     }
 
     // shortcut: match explicit Dutch and English wording; use the model's asCard for other phrasings.
-    private static bool RequestsPlainText(string input)
+    private static (bool CardRequested, bool TextOnly) RequestsTimetableCard(string input)
     {
         const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-        const string negation = @"\b(?:niet|geen|not|no|zonder|without)\s+(?:(?:in|als|as|using|een|an?)\s+)*";
+        const string negation = @"\b(?:niet|geen|not|no|zonder|without)\s+(?:(?:in|als|as|using|een|de|het|an?|the)\s+)*";
         const string plainText = @"\b(?:plain[ -]?text|text[ -]?only|(?:gewone|platte)\s+tekst|als\s+tekst|in\s+tekst|(?:alleen|enkel|only)\s+(?:gewone\s+|plain\s+)?(?:tekst|text)|(?:tekst|text)\s+only)\b";
         var negatedPlainText = $@"{negation}{plainText}";
+        var ruledOutPlainText = Regex.IsMatch(input, negatedPlainText, options);
 
-        return Regex.IsMatch(input, $@"{negation}(?:adaptive[ -]cards?|kaart(?:en)?|cards?)\b", options)
-            || Regex.IsMatch(Regex.Replace(input, negatedPlainText, "", options), plainText, options);
+        if (Regex.IsMatch(input, $@"{negation}(?:adaptive[ -]cards?|kaart(?:en)?|cards?)\b", options)
+            || Regex.IsMatch(Regex.Replace(input, negatedPlainText, "", options), plainText, options))
+            return (false, true);
+
+        return (ruledOutPlainText
+                || Regex.IsMatch(input,
+                    @"\b(?:tussenstops|(?:waar|welke stations)\s+[^.!?]*\b(?:stopt|stoppen|halt houdt)|(?:where|which stations)\s+[^.!?]*\bstops?)\b", options)
+                || Regex.IsMatch(input,
+                    @"\b(?:in|als|as|using|met|with|into|toon|show|maak|make|create|geef|give)\s+(?:(?:een|de|an?|the)\s+)?adaptive[ -]cards?\b", options),
+                false);
     }
 
     // GatewayBot can interpret a JSON object in Reply as a card; model text must not take that path.
