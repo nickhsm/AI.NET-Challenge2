@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using TicketService.API.Mappers;
+using TicketService.API.StationPhotos;
 using TicketService.Contracts.Timetable;
 using TicketService.Infrastructure.Exceptions;
 using TicketService.Infrastructure.Repositories;
@@ -8,7 +9,7 @@ namespace TicketService.API.Controllers;
 
 [ApiController]
 [Route("api")]
-public class TimetableController(ITimetableRepository timetable) : ControllerBase
+public class TimetableController(ITimetableRepository timetable, StationPhotoCatalog photos) : ControllerBase
 {
     private const int DefaultLimit = 10;
     private const int MaxLimit = 500;
@@ -45,7 +46,7 @@ public class TimetableController(ITimetableRepository timetable) : ControllerBas
 
             return Ok(new JourneysDto(
                 journeys.Count,
-                journeys.Take(Math.Clamp(limit, 1, MaxLimit)).Select(journey => journey.ToJourneyDto()).ToList()));
+                journeys.Take(Math.Clamp(limit, 1, MaxLimit)).Select(journey => journey.ToJourneyDto(photos)).ToList()));
         }
         catch (UnknownStationException exception)
         {
