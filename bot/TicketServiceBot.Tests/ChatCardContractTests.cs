@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.WebUtilities;
@@ -81,7 +83,8 @@ public class ChatCardContractTests
     private const string Clarification = "Welke vertrektijden bedoel je?";
     private const string CardExpired = "Deze kaart is verlopen. Zoek de vertrektijden opnieuw.";
     private const string SelectionUnverified = "Ik kan de gekozen reis niet verifiëren.";
-    private const string NoDepartures = "De gekozen reis is niet meer beschikbaar en er zijn geen vertrektijden meer voor deze zoekopdracht.";
+    private const string NoDepartures = "Ik kon de gekozen reis niet bevestigen omdat de bijgewerkte zoekopdracht geen passende vertrektijden opleverde.";
+    private const string SelectionUnconfirmed = "Ik kon de gekozen reis niet bevestigen op basis van de bijgewerkte vertrektijden.";
 
     [Fact]
     public async Task Purchase_WithNoDepartures_DoesNotDisplayModelReceipt()
@@ -111,7 +114,7 @@ public class ChatCardContractTests
         await using var app = await StartAsync(model, single);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
-        Assert.Equal(DepartureAnswer, await PostAsync(client, "Lijst van reizen"));
+        Assert.Equal("Lommel → Oostende", ReadCardLines(await PostAsync(client, "Lijst van reizen"))[0]);
         using var priorSearch = JsonDocument.Parse(model.SearchResult!);
         var reply = await PostAsync(client, message);
         using var freshSearch = JsonDocument.Parse(model.SearchResult!);
@@ -119,7 +122,7 @@ public class ChatCardContractTests
             freshSearch.RootElement.GetProperty("searchId").GetString());
         Assert.Equal(new[]
         {
-            "Lommel → Oostende", "Trein 1 · 21/12 08:00 → 21/12 12:00", "Lommel", "Brecht", "Oostende", DepartureAnswer
+            "Lommel → Oostende", "● Lommel", "Trein 1", "○ Brecht", "● Oostende", DepartureAnswer
         }, ReadCardLines(reply));
     }
 
@@ -141,7 +144,9 @@ public class ChatCardContractTests
 
         var reply = await PostAsync(client, "Toon de volgende trein in een adaptive card.");
 
-        Assert.Contains($"Trein 1 · {cardDate} 11:00 → {cardDate} 12:00", ReadCardLines(reply));
+        using var card = JsonDocument.Parse(reply);
+        Assert.Equal($"{cardDate} 11:00", card.RootElement.GetProperty("body")[1]
+            .GetProperty("columns")[0].GetProperty("items")[0].GetProperty("text").GetString());
     }
 
     [Theory]
@@ -193,7 +198,7 @@ public class ChatCardContractTests
     }
 
     [Theory]
-    [InlineData("Lijst van reizen", false)]
+    [InlineData("Toon in gewone tekst zonder adaptive cards.", false)]
     [InlineData("Toon de gegevens niet in adaptive cards.", false)]
     [InlineData(CardRequest, true)]
     public async Task NoUnambiguousCardRequestOrResult_KeepsText(string message, bool searchTwice)
@@ -205,13 +210,215 @@ public class ChatCardContractTests
         Assert.Equal(DepartureAnswer, await PostAsync(client, message));
     }
 
+    [Fact]
+    public async Task OrdinaryJourneySearch_ReturnsDeparturesCardWithoutAskingForOne()
+    {
+        using var model = new ScriptedModel(selectJourney: false);
+        await using var app = await StartAsync(model, Journeys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Equal("Vertrektijden", ReadCardLines(await PostAsync(client, "Lijst van reizen"))[0]);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(DepartureAnswer)]
+    public async Task SelectedJourney_ModelTextOnlyRequestShowsRouteAsText(string modelReply)
+    {
+        using var model = new ScriptedModel(asCard: false, cardOnlyReply: modelReply);
+        await using var app = await StartAsync(model, Journeys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        var expected = string.Join("\n", new[]
+        {
+            "Lommel → Oostende",
+            "Trein 2 · 21/12 09:00 → 21/12 10:00",
+            "Lommel",
+            "Mol",
+            "Antwerpen-Centraal",
+            "Overstap: Antwerpen-Centraal",
+            "Vervangbus · 21/12 10:10 → 21/12 13:00",
+            "Antwerpen-Centraal",
+            "Brugge",
+            "Oostende"
+        });
+        if (modelReply.Length > 0)
+            expected += "\n" + modelReply;
+        Assert.Equal(expected, await PostAsync(client, "Toon de tweede reis van Lommel naar Oostende."));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SelectedJourney_ShowsApprovedCreditAndOnlyEligibleEndpointImages(
+        bool departureApproved)
+    {
+        const string approved = """
+            {"imageUrl":"https://images.example.com/station.jpg","credit":{
+              "title":"Station photo","author":"Photographer","preferredAttribution":"Photographer on Commons",
+              "license":"CC BY 4.0","licenseUrl":"https://creativecommons.org/licenses/by/4.0/",
+              "sourceUrl":"https://commons.wikimedia.org/wiki/File:Station_(photo).jpg","changes":"cropped"}}
+            """;
+        const string placeholder = """{"imageUrl":"https://images.example.com/placeholder.png","credit":null}""";
+        var response = JsonNode.Parse(Journeys)!;
+        var selected = response["journeys"]![1]!;
+        selected["departurePhoto"] = JsonNode.Parse(departureApproved ? approved : placeholder);
+        selected["arrivalPhoto"] = departureApproved ? JsonNode.Parse(placeholder) : null;
+        if (!departureApproved)
+        {
+            var last = selected["legs"]![1]!;
+            last["to"] = "Aken West";
+            last["stationNames"]![2] = "Aken West";
+        }
+
+        using var model = new ScriptedModel();
+        await using var app = await StartAsync(model, response.ToJsonString());
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        using var card = JsonDocument.Parse(await PostAsync(client, "Toon de tweede reis."));
+        var body = card.RootElement.GetProperty("body").EnumerateArray().ToArray();
+        var images = body.Where(block => block.GetProperty("type").GetString() == "Image").ToArray();
+        var texts = CardLines(body).ToArray();
+        Assert.Contains("● Overstap: Antwerpen-Centraal", texts);
+        Assert.Equal(departureApproved ? 2 : 1, images.Length);
+        if (departureApproved)
+        {
+            Assert.Equal("https://images.example.com/station.jpg", images[0].GetProperty("url").GetString());
+            Assert.Contains("Lommel", images[0].GetProperty("altText").GetString());
+            Assert.Contains("Oostende", images[1].GetProperty("altText").GetString());
+            var credit = Assert.Single(texts, text => text.Contains("Photographer on Commons"));
+            Assert.Contains("Station photo", credit);
+            Assert.Contains("https://commons.wikimedia.org/wiki/File:Station_%28photo%29.jpg", credit);
+            Assert.Contains("[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)", credit);
+            Assert.Contains("cropped", credit);
+        }
+        else
+        {
+            Assert.Contains("Lommel", images[0].GetProperty("altText").GetString());
+            Assert.DoesNotContain(texts, text => text.Contains("Photographer"));
+        }
+        Assert.Equal("https://images.example.com/placeholder.png", images[^1].GetProperty("url").GetString());
+        Assert.DoesNotContain("images.example.com", model.SearchResult);
+    }
+
+    [Fact]
+    public async Task Departures_DoNotRenderEndpointPhotos()
+    {
+        var response = JsonNode.Parse(Journeys)!;
+        response["journeys"]![0]!["arrivalPhoto"] = JsonNode.Parse(
+            """{"imageUrl":"https://images.example.com/placeholder.png","credit":null}""");
+        using var model = new ScriptedModel(selectJourney: false, asCard: true);
+        await using var app = await StartAsync(model, response.ToJsonString());
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        var reply = await PostAsync(client, CardRequest);
+
+        Assert.Equal("Vertrektijden", ReadCardLines(reply)[0]);
+        Assert.DoesNotContain("images.example.com", reply);
+    }
+
+    [Fact]
+    public async Task SelectedJourney_PutsIntermediateArrivalTimeBesideItsStation()
+    {
+        var response = JsonNode.Parse(Journeys)!;
+        response["journeys"]![1]!["legs"]![0]!["intermediateArrivalTimes"] =
+            JsonNode.Parse("""["2026-12-21T09:18:00"]""");
+        using var model = new ScriptedModel();
+        await using var app = await StartAsync(model, response.ToJsonString());
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        using var card = JsonDocument.Parse(await PostAsync(client, "Toon de tweede reis."));
+
+        var rows = card.RootElement.GetProperty("body").EnumerateArray()
+            .Where(item => item.GetProperty("type").GetString() == "ColumnSet").ToArray();
+        Assert.Contains(rows, row => row.GetProperty("columns")[0].GetProperty("items")[0]
+            .GetProperty("text").GetString() == "09:18" && row.GetProperty("columns")[1].GetProperty("items")[0]
+            .GetProperty("text").GetString() == "○ Mol");
+        Assert.DoesNotContain("intermediateArrivalTimes", model.SearchResult);
+    }
+
+    [Fact]
+    public async Task OneSuccessfulSearchAndOneEmptySearch_ShowTheSuccessfulDeparturesCard()
+    {
+        using var model = new ScriptedModel(selectJourney: false, searchTwice: true);
+        await using var app = await StartAsync(model, Journeys, refreshedJourneys: """{"total":0,"journeys":[]}""");
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        var lines = ReadCardLines(await PostAsync(client, CardRequest));
+        Assert.StartsWith("Kaart ", lines[1]);
+        Assert.Equal(new[]
+        {
+            "Vertrektijden", lines[1],
+            "1. Lommel → Oostende · 21/12 08:00 → 21/12 12:00 · Overstappen: 0",
+            "2. Lommel → Oostende · 21/12 09:00 → 21/12 13:00 · Overstappen: 1",
+            "Kies een reisnummer om het traject te zien.",
+            DepartureAnswer
+        }, lines);
+    }
+
+    [Fact]
+    public async Task LargeDepartureCard_FitsTheSizeBudgetAndOnlyDisplayedNumbersCanBeSelected()
+    {
+        const int total = 500;
+        var departures = new JsonArray();
+        var start = new DateTime(2026, 12, 21, 8, 0, 0);
+        for (var index = 0; index < total; index++)
+        {
+            var from = index < 12 ? "Lommel " + new string('é', 650) : "Lommel";
+            departures.Add(JsonSerializer.SerializeToNode(new
+            {
+                legs = new[]
+                {
+                    new
+                    {
+                        from, to = "Oostende", trainNumber = (index + 1).ToString(),
+                        departure = start.AddMinutes(index), arrival = start.AddMinutes(index + 60),
+                        stationNames = new[] { from, "Oostende" }, isBus = false,
+                        gtfsTripId = $"T{index + 1}", serviceDate = "2026-12-21",
+                        boardingStopSequence = 1, alightingStopSequence = 2
+                    }
+                }
+            }));
+        }
+
+        var original = new JsonObject { ["total"] = total, ["journeys"] = departures }.ToJsonString();
+        var first = departures[0];
+        departures.RemoveAt(0);
+        departures.Insert(1, first);
+        var refreshed = $$"""{"total":{{total}},"journeys":{{departures.ToJsonString()}}}""";
+        using var model = new ScriptedModel(refreshSelection: true, firstLimit: total, refreshLimit: 20);
+        await using var app = await StartAsync(model, original, refreshedJourneys: refreshed);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        var reply = await PostAsync(client, CardRequest);
+        Assert.InRange(Encoding.Unicode.GetByteCount(reply), 1, 80 * 1024);
+        var lines = ReadCardLines(reply);
+        var shown = lines.Skip(2).TakeWhile((line, index) => line.StartsWith($"{index + 1}. ")).ToArray();
+        Assert.InRange(shown.Length, 2, 19);
+        Assert.Contains($"{total - shown.Length} departures omitted. Narrow the search to see other departures.", lines);
+
+        for (var number = 1; number <= shown.Length; number++)
+        {
+            Assert.Contains($"21/12 {start.AddMinutes(number - 1):HH:mm}", shown[number - 1]);
+            Assert.Contains($"Trein {number}", ReadCardLines(await PostAsync(client, $"Toon reis {number}")));
+        }
+
+        Assert.Equal("Kies een geldig reisnummer van de eerdere kaart.",
+            await PostAsync(client, $"Toon reis {shown.Length + 1}"));
+    }
+
     private static string[] ReadCardLines(string reply)
     {
         using var card = JsonDocument.Parse(reply);
         Assert.Equal("AdaptiveCard", card.RootElement.GetProperty("type").GetString());
-        return card.RootElement.GetProperty("body").EnumerateArray()
-            .Select(block => block.GetProperty("text").GetString()!).ToArray();
+        return CardLines(card.RootElement.GetProperty("body").EnumerateArray()).ToArray();
     }
+
+    private static IEnumerable<string> CardLines(IEnumerable<JsonElement> items) => items.SelectMany(item =>
+        item.GetProperty("type").GetString() switch
+        {
+            "ColumnSet" => CardLines(item.GetProperty("columns")[1].GetProperty("items").EnumerateArray()),
+            "TextBlock" => [item.GetProperty("text").GetString()!],
+            _ => []
+        });
 
     [Theory]
     [InlineData("")]
@@ -236,23 +443,21 @@ public class ChatCardContractTests
         using var card = JsonDocument.Parse(reply);
         Assert.Equal("AdaptiveCard", card.RootElement.GetProperty("type").GetString());
         Assert.Equal("1.0", card.RootElement.GetProperty("version").GetString());
-        var lines = card.RootElement.GetProperty("body").EnumerateArray()
-            .Select(block => block.GetProperty("text").GetString()).ToArray();
+        var lines = CardLines(card.RootElement.GetProperty("body").EnumerateArray()).ToArray();
         Assert.Equal(new[]
         {
             "Lommel → Oostende",
-            "Trein 2 · 21/12 09:00 → 21/12 10:00",
-            "Lommel",
-            "Mol",
-            "Antwerpen-Centraal",
-            "Overstap: Antwerpen-Centraal",
-            "Vervangbus · 21/12 10:10 → 21/12 13:00",
-            "Antwerpen-Centraal",
-            "Brugge",
-            "Oostende"
+            "● Lommel",
+            "Trein 2",
+            "○ Mol",
+            "○ Antwerpen-Centraal",
+            "● Overstap: Antwerpen-Centraal",
+            "Vervangbus",
+            "○ Brugge",
+            "● Oostende"
         }, lines);
         Assert.Equal("Hallo!", await PostAsync(client, "Hallo"));
-        Assert.Equal("Er zijn twee reizen.", await PostAsync(client, "Lijst van reizen"));
+        Assert.Equal("Vertrektijden", ReadCardLines(await PostAsync(client, "Lijst van reizen"))[0]);
     }
 
     [Fact]
@@ -264,9 +469,8 @@ public class ChatCardContractTests
 
         using var card = JsonDocument.Parse(await PostAsync(client, CombinedRequest));
         Assert.Equal("AdaptiveCard", card.RootElement.GetProperty("type").GetString());
-        var lines = card.RootElement.GetProperty("body").EnumerateArray()
-            .Select(block => block.GetProperty("text").GetString()).ToArray();
-        Assert.Contains("Mol", lines);
+        var lines = CardLines(card.RootElement.GetProperty("body").EnumerateArray()).ToArray();
+        Assert.Contains("○ Mol", lines);
         Assert.Single(lines, line => line == DepartureAnswer);
     }
 
@@ -295,15 +499,13 @@ public class ChatCardContractTests
         Assert.Equal(new[]
         {
             "Lommel → Oostende",
-            "Trein 2 · 21/12 09:00 → 21/12 10:00",
-            "Lommel",
-            "Mol",
-            "Antwerpen-Centraal",
-            "Overstap: Antwerpen-Centraal",
-            "Vervangbus · 21/12 10:10 → 21/12 13:00",
-            "Antwerpen-Centraal",
-            "Brugge",
-            "Oostende"
+            "● Lommel", "Trein 2",
+            "○ Mol",
+            "○ Antwerpen-Centraal",
+            "● Overstap: Antwerpen-Centraal",
+            "Vervangbus",
+            "○ Brugge",
+            "● Oostende"
         }, ReadCardLines(reply));
     }
 
@@ -319,7 +521,7 @@ public class ChatCardContractTests
 
         var reply = await PostAsync(client, FreshDepartureRequest);
 
-        Assert.Contains("Trein 2 · 21/12 09:00 → 21/12 10:00", ReadCardLines(reply));
+        Assert.Contains("Trein 2", ReadCardLines(reply));
     }
 
     [Theory]
@@ -341,15 +543,15 @@ public class ChatCardContractTests
 
         if (retryStillTruncated)
         {
-            Assert.Equal(SelectionUnverified, reply);
-            Assert.Equal(SelectionUnverified, await PostAsync(client, "Toon de tweede reis van kaart 1."));
+            Assert.Contains(SelectionUnverified, reply);
+            Assert.Contains(SelectionUnverified, await PostAsync(client, "Toon de tweede reis van kaart 1."));
             using var search = JsonDocument.Parse(model.SearchResult!);
             Assert.Equal(reference, Assert.Single(search.RootElement.GetProperty("matchingDeparturesCardReferences")
                 .EnumerateArray()).GetString());
         }
         else
         {
-            Assert.Contains("Trein 2 · 21/12 09:00 → 21/12 10:00", ReadCardLines(reply));
+            Assert.Contains("Trein 2", ReadCardLines(reply));
         }
     }
 
@@ -383,8 +585,8 @@ public class ChatCardContractTests
     }
 
     [Theory]
-    [InlineData(1, "Trein 1 · 21/12 10:00 → 21/12 14:00")]
-    [InlineData(2, "Trein 2 · 21/12 09:00 → 21/12 10:00")]
+    [InlineData(1, "Trein 1")]
+    [InlineData(2, "Trein 2")]
     [InlineData(3, null)]
     [InlineData(null, null)]
     public async Task SelectingAfterTwoCardsWithTheSameFilters_UsesTheReferencedCard(int? reference, string? expectedLeg)
@@ -434,7 +636,7 @@ public class ChatCardContractTests
         if (reference == 1)
             Assert.Equal(CardExpired, reply);
         else
-            Assert.Contains("Geel", ReadCardLines(reply));
+            Assert.Contains("○ Geel", ReadCardLines(reply));
 
         using var search = JsonDocument.Parse(model.SearchResult!);
         Assert.Equal(references.Skip(1), search.RootElement.GetProperty("matchingDeparturesCardReferences")
@@ -473,7 +675,7 @@ public class ChatCardContractTests
 
         var reply = await PostAsync(client, "Toon de tweede reis van de vorige kaart.");
 
-        Assert.Contains("Trein 2 · 21/12 09:00 → 21/12 10:00", ReadCardLines(reply));
+        Assert.Contains("Trein 2", ReadCardLines(reply));
         Assert.DoesNotContain("departBefore", requests[1]);
         Assert.Equal("24:00", QueryHelpers.ParseQuery(requests[2])["departBefore"].ToString());
     }
@@ -488,7 +690,7 @@ public class ChatCardContractTests
 
         var reply = await PostAsync(client, "Toon de tweede reis in gewone tekst.");
 
-        Assert.Contains("De gekozen reis is niet meer beschikbaar.", reply);
+        Assert.Contains(SelectionUnconfirmed, reply);
         Assert.Contains("09:30", reply);
     }
 
@@ -507,15 +709,13 @@ public class ChatCardContractTests
         Assert.Equal(new[]
         {
             "Lommel → Oostende",
-            "Trein 2 · 21/12 09:00 → 21/12 10:00",
-            "Lommel",
-            "Mol",
-            "Antwerpen-Centraal",
-            "Overstap: Antwerpen-Centraal",
-            "Vervangbus · 21/12 10:10 → 21/12 13:00",
-            "Antwerpen-Centraal",
-            "Brugge",
-            "Oostende"
+            "● Lommel", "Trein 2",
+            "○ Mol",
+            "○ Antwerpen-Centraal",
+            "● Overstap: Antwerpen-Centraal",
+            "Vervangbus",
+            "○ Brugge",
+            "● Oostende"
         }, ReadCardLines(second));
 
         var reply = await PostAsync(client, "Toon de eerste reis van Lommel naar Oostende.");
@@ -523,10 +723,9 @@ public class ChatCardContractTests
         Assert.Equal(new[]
         {
             "Lommel → Oostende",
-            "Trein 1 · 21/12 10:00 → 21/12 14:00",
-            "Lommel",
-            "Brecht",
-            "Oostende"
+            "● Lommel", "Trein 1",
+            "○ Brecht",
+            "● Oostende"
         }, ReadCardLines(reply));
     }
 
@@ -551,10 +750,10 @@ public class ChatCardContractTests
         {
             "Vertrektijden",
             ReadCardLines(reply)[1],
+            SelectionUnconfirmed,
             "1. Lommel → Oostende · 21/12 08:00 → 21/12 12:00 · Overstappen: 0",
             "2. Lommel → Oostende · 21/12 09:30 → 21/12 13:30 · Overstappen: 0",
-            "Kies een reisnummer om het traject te zien.",
-            "De gekozen reis is niet meer beschikbaar. Kies opnieuw uit de bijgewerkte vertrektijden."
+            "Kies een reisnummer om het traject te zien."
         }, ReadCardLines(reply));
     }
 
@@ -571,14 +770,10 @@ public class ChatCardContractTests
 
         var reply = await PostAsync(client, CardRequest);
 
-        Assert.Equal(new[]
-        {
-            "Lommel → Oostende",
-            "Trein 410 · 23/12 01:00 → 23/12 05:00",
-            "Lommel",
-            "Brecht",
-            "Oostende"
-        }, ReadCardLines(reply));
+        Assert.Equal(new[] { "Lommel → Oostende", "● Lommel", "Trein 410", "○ Brecht", "● Oostende" }, ReadCardLines(reply));
+        using var card = JsonDocument.Parse(reply);
+        Assert.Equal("23/12 01:00", card.RootElement.GetProperty("body")[1]
+            .GetProperty("columns")[0].GetProperty("items")[0].GetProperty("text").GetString());
     }
 
     [Fact]
@@ -592,10 +787,10 @@ public class ChatCardContractTests
         Assert.Contains("2. Lommel → Oostende · 21/12 02:00 → 21/12 05:00 · Overstappen: 0", shown);
 
         var reply = await PostAsync(client, "Toon de tweede reis van de vorige kaart.");
-        Assert.Equal(new[]
-        {
-            "Lommel → Oostende", "Trein 410 · 21/12 02:00 → 21/12 05:00", "Lommel", "Brecht", "Oostende"
-        }, ReadCardLines(reply));
+        Assert.Equal(new[] { "Lommel → Oostende", "● Lommel", "Trein 410", "○ Brecht", "● Oostende" }, ReadCardLines(reply));
+        using var card = JsonDocument.Parse(reply);
+        Assert.Equal("21/12 02:00", card.RootElement.GetProperty("body")[1]
+            .GetProperty("columns")[0].GetProperty("items")[0].GetProperty("text").GetString());
     }
 
     [Fact]
@@ -612,9 +807,9 @@ public class ChatCardContractTests
         {
             "Vertrektijden",
             ReadCardLines(reply)[1],
+            SelectionUnconfirmed,
             "1. Lommel → Oostende · 22/12 01:00 → 22/12 05:00 · Overstappen: 0",
-            "Kies een reisnummer om het traject te zien.",
-            "De gekozen reis is niet meer beschikbaar. Kies opnieuw uit de bijgewerkte vertrektijden."
+            "Kies een reisnummer om het traject te zien."
         }, ReadCardLines(reply));
     }
 
@@ -668,11 +863,11 @@ public class ChatCardContractTests
         await using var app = await StartAsync(model, Journeys, purchases, filteredOnly: true);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
-        Assert.Equal("Er zijn twee reizen.", await PostAsync(client, FilteredBrowse));
+        Assert.Equal("Vertrektijden", ReadCardLines(await PostAsync(client, FilteredBrowse))[0]);
         Assert.Equal(new[]
         {
-            "Lommel → Oostende", "Trein 2 · 21/12 09:00 → 21/12 10:00", "Lommel", "Mol", "Antwerpen-Centraal",
-            "Overstap: Antwerpen-Centraal", "Vervangbus · 21/12 10:10 → 21/12 13:00", "Antwerpen-Centraal", "Brugge", "Oostende"
+            "Lommel → Oostende", "● Lommel", "Trein 2", "○ Mol", "○ Antwerpen-Centraal",
+            "● Overstap: Antwerpen-Centraal", "Vervangbus", "○ Brugge", "● Oostende"
         }, ReadCardLines(await PostAsync(client, PickSecond)));
         Assert.Empty(purchases);
     }
@@ -701,15 +896,14 @@ public class ChatCardContractTests
         Assert.Equal(new[]
         {
             "Lommel → Oostende",
-            "Trein 2 · 21/12 09:00 → 21/12 10:00",
-            "Lommel",
-            "Mol",
-            "Antwerpen-Centraal",
-            "Overstap: Antwerpen-Centraal",
-            "Vervangbus · 21/12 10:10 → 21/12 13:00",
-            "Antwerpen-Centraal",
-            "Brugge",
-            "Oostende"
+            "● Lommel",
+            "Trein 2",
+            "○ Mol",
+            "○ Antwerpen-Centraal",
+            "● Overstap: Antwerpen-Centraal",
+            "Vervangbus",
+            "○ Brugge",
+            "● Oostende"
         }, ReadCardLines(reply));
     }
 
@@ -756,7 +950,7 @@ public class ChatCardContractTests
 
         if (loggedIn)
             Assert.Contains("ingelogd", await PostAsync(client, "$login user@example.com"));
-        Assert.Equal("Er zijn twee reizen.", await PostAsync(client, "Lijst van reizen"));
+        Assert.Equal("Vertrektijden", ReadCardLines(await PostAsync(client, "Lijst van reizen"))[0]);
         var card = await PostAsync(client, "Toon de tweede reis van Lommel naar Oostende, maar koop niets.");
         Assert.Contains("AdaptiveCard", card);
         Assert.Empty(purchases);
@@ -1532,7 +1726,7 @@ public class ChatCardContractTests
         string searchTo = "Oostende", string searchDate = "2026-12-21",
         string? departAfterFilter = null, string? departBeforeFilter = null,
         string? arriveAfterFilter = null, string? arriveBeforeFilter = null, bool proposeIfNeeded = false,
-        int? refreshLimit = null,
+        int? refreshLimit = null, int? firstLimit = null,
         string? firstDepartAfter = null, string? refreshDepartAfter = null, bool firstDateOmitted = false,
         bool lowercaseRefresh = false, int departureCardsBeforeSelection = 1,
         string? secondPurchaseDepartAfter = null) : IChatClient
@@ -1635,7 +1829,9 @@ public class ChatCardContractTests
                 }
                 if (input.Contains("koop niets"))
                     return Respond(Buy("stray", _searchId), ShowCall("show"));
-                var number = input.Contains("eerste reis", StringComparison.Ordinal) ? 1 : 2;
+                var number = input.StartsWith("Toon reis ", StringComparison.Ordinal) &&
+                    int.TryParse(input["Toon reis ".Length..], out var displayedNumber)
+                    ? displayedNumber : input.Contains("eerste reis", StringComparison.Ordinal) ? 1 : 2;
                 var fromEarlierCard = result.CallId == "refresh" && input != FreshDepartureRequest;
                 return Show("show", number, fromEarlierCard);
             }
@@ -1659,8 +1855,8 @@ public class ChatCardContractTests
                     : cardOnlyReply));
             }
 
-            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("no departures match") == true)
-                return Respond(new TextContent(NoDepartures));
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("no departures match", StringComparison.OrdinalIgnoreCase) == true)
+                return Respond(new TextContent(""));
 
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("no longer available") == true)
                 return Respond(new TextContent(cardOnlyReply));
@@ -1673,6 +1869,9 @@ public class ChatCardContractTests
 
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("could not be verified") == true)
                 return Respond(new TextContent(SelectionUnverified));
+
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("valid journey number") == true)
+                return Respond(new TextContent("Kies een geldig reisnummer van de eerdere kaart."));
 
             if (shown?.CallId == "show-invalid")
                 return Respond(new TextContent(cardOnlyReply));
@@ -1718,6 +1917,8 @@ public class ChatCardContractTests
                 arguments["departAfter"] = firstDepartAfter;
             if (callId == "refresh" && refreshDepartAfter is not null)
                 arguments["departAfter"] = refreshDepartAfter;
+            if (callId == "search" && firstLimit is not null)
+                arguments["limit"] = firstLimit;
             if (callId == "refresh" && refreshLimit is not null)
                 arguments["limit"] = refreshLimit;
             return Respond(new FunctionCallContent(callId, "findJourneys", arguments));

@@ -1,15 +1,51 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace TicketServiceBot.Core.AdaptiveCardBuilders;
 
 internal static class JourneyCardBuilder
 {
-    public static string Build(JourneyDetails journey, string companionText) =>
+    // Leave room for the Teams activity envelope under its 100 KB message limit.
+    private const int MaxDeparturesCardLength = 80 * 1024 / sizeof(char);
+    private const string SelectionUnconfirmed = "Ik kon de gekozen reis niet bevestigen op basis van de bijgewerkte vertrektijden.";
+
+    public static string BuildRoute(JourneyDetails journey, string companionText) =>
         Serialize(Route(journey), companionText);
 
-    public static string BuildDepartures(JourneyDetails[] journeys, string companionText, string reference) =>
-        Serialize(Departures(journeys, reference), companionText);
+    public static (string Card, int Shown) BuildDepartures(
+        JourneyDetails[] journeys, int total, bool selectionUnconfirmed, string companionText, string reference)
+    {
+        total = Math.Max(total, journeys.Length);
+        string Page(int shown) => Serialize(Departures(journeys, shown, total - shown, selectionUnconfirmed, reference), companionText);
+
+        if (Page(1).Length > MaxDeparturesCardLength)
+            companionText = "";
+
+        var full = Page(journeys.Length);
+        if (full.Length <= MaxDeparturesCardLength)
+            return (full, journeys.Length);
+
+        var best = Page(0);
+        var low = 1;
+        var high = journeys.Length - 1;
+        while (low <= high)
+        {
+            var shown = low + (high - low) / 2;
+            var card = Page(shown);
+            if (card.Length <= MaxDeparturesCardLength)
+            {
+                best = card;
+                low = shown + 1;
+            }
+            else
+            {
+                high = shown - 1;
+            }
+        }
+
+        return (best, high);
+    }
 
     private static string Serialize(List<object> body, string companionText)
     {
@@ -47,9 +83,11 @@ internal static class JourneyCardBuilder
         return string.Join("\n", lines);
     }
 
-    public static string PlainTextDepartures(JourneyDetails[] journeys, string companionText, string reference)
+    public static string PlainTextDepartures(JourneyDetails[] journeys, bool selectionUnconfirmed, string companionText, string reference)
     {
         var lines = new List<string> { "Vertrektijden", $"Kaart {reference}" };
+        if (selectionUnconfirmed)
+            lines.Add(SelectionUnconfirmed);
         for (var index = 0; index < journeys.Length; index++)
             lines.Add(DepartureLine(journeys[index], index + 1));
         lines.Add("Kies een reisnummer om het traject te zien.");
@@ -62,6 +100,7 @@ internal static class JourneyCardBuilder
     {
         var first = journey.Legs[0];
         var last = journey.Legs[^1];
+        var date = first.Departure.Date;
         var body = new List<object>
         {
             new { type = "TextBlock", text = $"{first.From} → {last.To}", size = "Large", weight = "Bolder", wrap = true }
@@ -70,34 +109,97 @@ internal static class JourneyCardBuilder
         for (var index = 0; index < journey.Legs.Length; index++)
         {
             var leg = journey.Legs[index];
-            if (index > 0)
-                body.Add(new { type = "TextBlock", text = $"Overstap: {leg.From}", wrap = true, separator = true });
-
             var mode = leg.IsBus ? "Vervangbus" : $"Trein {leg.TrainNumber}";
-            body.Add(new
+            var departure = index == 0 ? $"● {leg.From}" : $"● Overstap: {leg.From}";
+            body.Add(TimelineRow(leg.Departure, date, departure, mode, emphasis: true, separator: index > 0,
+                showDate: index == 0));
+            if (index == 0)
+                AddEndpointPhoto(body, journey.DeparturePhoto, $"Vertrek: {first.From}");
+
+            var times = leg.IntermediateArrivalTimes;
+            for (var stop = 1; stop < leg.StationNames.Length - 1; stop++)
             {
-                type = "TextBlock",
-                text = $"{mode} · {Time(leg.Departure)} → {Time(leg.Arrival)}",
-                weight = "Bolder",
-                wrap = true
-            });
-            foreach (var station in leg.StationNames)
-                body.Add(new { type = "TextBlock", text = station, wrap = true, spacing = "Small" });
+                var time = times?.Length == leg.StationNames.Length - 2 ? times[stop - 1] : (DateTime?)null;
+                body.Add(TimelineRow(time, date, $"○ {leg.StationNames[stop]}"));
+            }
+
+            var isFinal = index == journey.Legs.Length - 1;
+            body.Add(TimelineRow(leg.Arrival, date, $"{(isFinal ? "●" : "○")} {leg.To}", emphasis: isFinal));
         }
 
+        AddEndpointPhoto(body, journey.ArrivalPhoto, $"Aankomst: {last.To}");
         return body;
     }
 
-    private static List<object> Departures(JourneyDetails[] journeys, string reference)
+    private static object TimelineRow(DateTime? time, DateTime date, string station, string? service = null,
+        bool emphasis = false, bool separator = false, bool showDate = false)
+    {
+        var weight = emphasis ? "bolder" : "default";
+        var label = time is { } value
+            ? value.ToString(value.Date == date && !showDate ? "HH:mm" : "dd/MM HH:mm", CultureInfo.InvariantCulture)
+            : "";
+        var stationItems = new List<object> { new { type = "TextBlock", text = station, weight, wrap = true } };
+        if (service is not null)
+            stationItems.Add(new { type = "TextBlock", text = service, spacing = "none", isSubtle = true, wrap = true });
+
+        return new
+        {
+            type = "ColumnSet",
+            spacing = "small",
+            separator,
+            columns = new object[]
+            {
+                new { type = "Column", width = 2, items = new[] { new { type = "TextBlock", text = label, weight, wrap = true } } },
+                new { type = "Column", width = 7, items = stationItems }
+            }
+        };
+    }
+
+    private static void AddEndpointPhoto(List<object> body, JourneyPhoto? photo, string endpoint)
+    {
+        if (photo is null || HttpsUrl(photo.ImageUrl) is not { } url)
+            return;
+
+        var altText = photo.Credit is null ? $"Treinafbeelding · {endpoint}" : $"Stationsfoto · {endpoint}";
+        body.Add(new { type = "Image", url, altText, size = "large" });
+        if (photo.Credit is not { } credit)
+            return;
+
+        var source = CreditLink(credit.Title, credit.SourceUrl);
+        var author = EscapeMarkdown(string.IsNullOrWhiteSpace(credit.PreferredAttribution)
+            ? credit.Author : credit.PreferredAttribution);
+        var license = CreditLink(credit.License, credit.LicenseUrl);
+        var edits = credit.Changes == "none" ? "" : $" · Bewerking: {EscapeMarkdown(credit.Changes)}";
+        body.Add(new { type = "TextBlock", text = $"Foto ({EscapeMarkdown(endpoint)}): {source} · {author} · {license}{edits}", wrap = true });
+    }
+
+    private static string CreditLink(string text, string? url) => HttpsUrl(url) is { } https
+        ? $"[{EscapeMarkdown(text)}]({https.Replace("(", "%28").Replace(")", "%29")})"
+        : EscapeMarkdown(text);
+
+    private static string EscapeMarkdown(string text) =>
+        Regex.Replace(text.ReplaceLineEndings(" "), @"[\\`*_{}\[\]<>]", @"\$0");
+
+    private static string? HttpsUrl(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && uri.UserInfo.Length == 0
+            ? uri.AbsoluteUri : null;
+
+    private static List<object> Departures(JourneyDetails[] journeys, int shown, int omitted, bool selectionUnconfirmed, string reference)
     {
         var body = new List<object>
         {
-            new { type = "TextBlock", text = "Vertrektijden", size = "Large", weight = "Bolder", wrap = true },
-            new { type = "TextBlock", text = $"Kaart {reference}", wrap = true }
+            new { type = "TextBlock", text = "Vertrektijden", size = "Large", weight = "Bolder", wrap = true }
         };
-        for (var index = 0; index < journeys.Length; index++)
+        if (shown > 0)
+            body.Add(new { type = "TextBlock", text = $"Kaart {reference}", isSubtle = true, wrap = true });
+        if (selectionUnconfirmed)
+            body.Add(new { type = "TextBlock", text = SelectionUnconfirmed, wrap = true });
+        for (var index = 0; index < shown; index++)
             body.Add(new { type = "TextBlock", text = DepartureLine(journeys[index], index + 1), wrap = true });
-        body.Add(new { type = "TextBlock", text = "Kies een reisnummer om het traject te zien.", wrap = true });
+        if (omitted > 0)
+            body.Add(new { type = "TextBlock", text = $"{omitted} departures omitted. Narrow the search to see other departures.", wrap = true });
+        if (shown > 0)
+            body.Add(new { type = "TextBlock", text = "Kies een reisnummer om het traject te zien.", wrap = true });
         return body;
     }
 

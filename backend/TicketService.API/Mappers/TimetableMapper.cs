@@ -24,6 +24,7 @@ public static class TimetableMapper
         leg.Arrival,
         leg.StationNames,
         leg.IsBus,
+        leg.IntermediateArrivalTimes,
         leg.GtfsTripId,
         leg.ServiceDate,
         leg.BoardingStopSequence,

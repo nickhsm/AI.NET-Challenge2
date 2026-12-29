@@ -29,21 +29,23 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
         db.Trips.Local.Single(trip => trip.Id == 200).RouteId = 2;
         await db.SaveChangesAsync();
 
-        var response = await new TimetableController(Repository(), new StationPhotoCatalog()).Journeys("Lommel", "Gent-Sint-Pieters", Monday);
+        var response = await new TimetableController(Repository(), new StationPhotoCatalog())
+            .Journeys("Lommel", "Gent-Sint-Pieters", Monday);
 
         var ok = Assert.IsType<OkObjectResult>(response.Result);
         var json = JsonSerializer.SerializeToElement(ok.Value, JsonSerializerOptions.Web);
         var journey = Assert.Single(json.GetProperty("journeys").EnumerateArray());
         Assert.Collection(journey.GetProperty("legs").EnumerateArray(),
-            leg => AssertLeg(leg, false, ["Lommel", "Antwerpen-Centraal", "Mol"], "T100", 2, 4),
-            leg => AssertLeg(leg, true, ["Mol", "Brussel-Noord", "Gent-Sint-Pieters"], "T200", 1, 3));
+            leg => AssertLeg(leg, false, ["Lommel", "Antwerpen-Centraal", "Mol"], Monday.ToDateTime(new TimeOnly(8, 10)), "T100", 2, 4),
+            leg => AssertLeg(leg, true, ["Mol", "Brussel-Noord", "Gent-Sint-Pieters"], Monday.ToDateTime(new TimeOnly(9, 0)), "T200", 1, 3));
 
-        static void AssertLeg(JsonElement leg, bool isBus, string[] stationNames, string gtfsTripId,
-            int boardingStopSequence, int alightingStopSequence)
+        static void AssertLeg(JsonElement leg, bool isBus, string[] stationNames, DateTime intermediateArrival,
+            string tripId, int boardingStopSequence, int alightingStopSequence)
         {
             Assert.Equal(stationNames, leg.GetProperty("stationNames").EnumerateArray().Select(station => station.GetString()));
             Assert.Equal(isBus, leg.GetProperty("isBus").GetBoolean());
-            Assert.Equal(gtfsTripId, leg.GetProperty("gtfsTripId").GetString());
+            Assert.Equal(intermediateArrival, Assert.Single(leg.GetProperty("intermediateArrivalTimes").EnumerateArray()).GetDateTime());
+            Assert.Equal(tripId, leg.GetProperty("gtfsTripId").GetString());
             Assert.Equal("2026-12-21", leg.GetProperty("serviceDate").GetString());
             Assert.Equal(boardingStopSequence, leg.GetProperty("boardingStopSequence").GetInt32());
             Assert.Equal(alightingStopSequence, leg.GetProperty("alightingStopSequence").GetInt32());
@@ -215,10 +217,10 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
         Assert.Equal(2, journeys.Count);
         Assert.Equal(new DateTime(2026, 12, 22, 0, 30, 0), journeys[0].Legs[0].Departure);
         Assert.Equal(new DateTime(2026, 12, 22, 1, 30, 0), journeys[0].Legs[0].Arrival);
+        Assert.Equal("T410", journeys[0].Legs[0].GtfsTripId);
+        Assert.Equal(Monday, journeys[0].Legs[0].ServiceDate);
         Assert.Equal(new DateTime(2026, 12, 23, 0, 30, 0), journeys[1].Legs[0].Departure);
         Assert.Equal(new DateTime(2026, 12, 23, 1, 30, 0), journeys[1].Legs[0].Arrival);
-        Assert.Equal("T410", journeys[0].Legs[0].GtfsTripId);
-        Assert.Equal(new DateOnly(2026, 12, 21), journeys[0].Legs[0].ServiceDate);
         Assert.Equal("T410", journeys[1].Legs[0].GtfsTripId);
         Assert.Equal(new DateOnly(2026, 12, 22), journeys[1].Legs[0].ServiceDate);
     }
@@ -238,6 +240,11 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
         Assert.Equal(new DateTime(2026, 12, 29, 0, 30, 0), journey.Legs[0].Departure);
         Assert.Equal(new DateTime(2026, 12, 29, 1, 30, 0), journey.Legs[^1].Arrival);
 
+        await Assert.ThrowsAsync<OutsideTimetableCoverageException>(() =>
+            Repository().FindJourneysAsync(
+                "Lommel", "Antwerpen-Centraal", new DateOnly(2026, 12, 29), departAfter: TimeSpan.FromHours(14)));
+        await Assert.ThrowsAsync<OutsideTimetableCoverageException>(() =>
+            Repository().FindJourneysAsync("Antwerpen-Centraal", "Lommel", new DateOnly(2026, 12, 29)));
         await Assert.ThrowsAsync<OutsideTimetableCoverageException>(() =>
             Repository().FindJourneysAsync("Lommel", "Antwerpen-Centraal", new DateOnly(2026, 12, 30)));
     }

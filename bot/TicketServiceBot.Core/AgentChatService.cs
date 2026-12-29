@@ -86,14 +86,21 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return PlainText(reply.Text);
 
             var companion = IsAdaptiveCard(reply.Text) ? "" : reply.Text;
-            if (reply.DeparturesCardReference is { } reference)
-                return textOnly
-                    ? PlainText(JourneyCardBuilder.PlainTextDepartures(journeys, companion, reference))
-                    : JourneyCardBuilder.BuildDepartures(journeys, companion, reference);
+            if (reply.Departures is { } departures)
+            {
+                var reference = Guid.NewGuid().ToString("N");
+                var (response, shown) = reply.TextOnly
+                    ? (PlainText(JourneyCardBuilder.PlainTextDepartures(journeys, reply.SelectionUnconfirmed, companion, reference)), journeys.Length)
+                    : JourneyCardBuilder.BuildDepartures(journeys, departures.Total ?? journeys.Length,
+                        reply.SelectionUnconfirmed, companion, reference);
+                if (shown > 0)
+                    session.Timetable.Remember(reference, departures, journeys.AsSpan(0, shown));
+                return response;
+            }
 
-            if (textOnly)
+            if (reply.TextOnly)
                 return PlainText(JourneyCardBuilder.PlainText(journeys[0], companion));
-            return JourneyCardBuilder.Build(journeys[0], companion);
+            return JourneyCardBuilder.BuildRoute(journeys[0], companion);
         }
         finally
         {
@@ -267,7 +274,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
     {
         const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
         const string negation = @"\b(?:niet|geen|not|no|zonder|without)\s+(?:(?:in|als|as|using|een|de|het|an?|the)\s+)*";
-        const string plainText = @"\b(?:plain[ -]?text|text[ -]?only|gewone\s+tekst|platte\s+tekst|als\s+tekst|in\s+tekst|alleen\s+tekst)\b";
+        const string plainText = @"\b(?:plain[ -]?text|text[ -]?only|(?:gewone|platte)\s+tekst|als\s+tekst|in\s+tekst|(?:alleen|enkel|only)\s+(?:gewone\s+|plain\s+)?(?:tekst|text)|(?:tekst|text)\s+only)\b";
         var negatedPlainText = $@"{negation}{plainText}";
         var ruledOutPlainText = Regex.IsMatch(input, negatedPlainText, options);
 

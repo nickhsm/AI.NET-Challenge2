@@ -54,7 +54,7 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         if (first is null || last is null) throw new TimetableEmptyException();
 
         // The last service date's trips may run past midnight into the next calendar day.
-        var afterLastServiceDate = date == last.Value.AddDays(1)
+        var afterLastServiceDate = date.DayNumber == last.Value.DayNumber + 1
             ? await LoadDayAsync(date, stations, cancellationToken)
             : null;
         if ((date < first || date > last) &&
@@ -63,7 +63,12 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
 
         var fromStation = byName.TryGetValue(from, out var foundFrom) ? foundFrom : throw Suggest(from, stations);
         var toStation = byName.TryGetValue(to, out var foundTo) ? foundTo : throw Suggest(to, stations);
-        if (fromStation.Id == toStation.Id) return [];
+        if (fromStation.Id == toStation.Id)
+        {
+            if (afterLastServiceDate is not null)
+                throw new OutsideTimetableCoverageException(date, first.Value, last.Value);
+            return [];
+        }
 
         var day = afterLastServiceDate ?? await LoadDayAsync(date, stations, cancellationToken);
         var filters = new Filters(departAfter, departBefore, arriveAfter, arriveBefore, requireSameDayDeparture);
@@ -95,6 +100,9 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
 
             journeys.AddRange(found.Where(journey => journey.Legs[0].Departure < earliestDeparture));
         }
+
+        if (afterLastServiceDate is not null && journeys.Count == 0)
+            throw new OutsideTimetableCoverageException(date, first.Value, last.Value);
 
         return journeys
             .OrderBy(journey => journey.Legs[0].Departure)
@@ -266,6 +274,8 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         leg.Trip.Skip(leg.BoardIndex).Take(leg.Index - leg.BoardIndex + 1)
             .Select(stop => day.Names[stop.StationId]).ToArray(),
         leg.Alighting.IsBus,
+        leg.Trip.Skip(leg.BoardIndex + 1).Take(leg.Index - leg.BoardIndex - 1)
+            .Select(stop => At(date, stop.Arrival)).ToArray(),
         leg.Boarding.Trip.GtfsTripId,
         leg.Boarding.Trip.ServiceDate,
         leg.Boarding.StopSequence,
