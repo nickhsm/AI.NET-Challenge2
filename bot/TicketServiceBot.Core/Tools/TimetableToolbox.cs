@@ -230,7 +230,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                     updated.Any(journey => journey.Legs.Any(MissingTripIdentity)))
                     return "The returned timetable results are incomplete, so the selected journey could not be verified. Tell the traveller it could not be verified from the returned results instead of saying it is gone.";
                 turn.UpdatedDepartures = (searchId, search.Query, updated);
-                return "That journey is no longer available. The bot will show the updated departures; ask the traveller to choose again.";
+                return "The selected journey could not be confirmed from the refreshed results. Tell the traveller this without making a claim about whether it still runs. The bot will show the updated departures; ask the traveller to choose again.";
             }
         }
         else

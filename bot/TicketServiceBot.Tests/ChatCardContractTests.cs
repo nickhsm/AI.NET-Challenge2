@@ -632,7 +632,7 @@ public class ChatCardContractTests
     [InlineData(null, null, false)]
     [InlineData("08:00", "08:00:00", false)]
     [InlineData("08:00", "08:00", true)]
-    public async Task RefreshingWhenTheShownDepartureIsGone_ShowsUpdatedDeparturesAndAsksAgain(
+    public async Task RefreshingWhenTheShownDepartureIsMissing_ShowsUpdatedDeparturesAndAsksAgain(
         string? firstDepartAfter, string? refreshDepartAfter, bool firstDateOmitted)
     {
         using var model = new ScriptedModel(refreshSelection: true,
@@ -650,6 +650,32 @@ public class ChatCardContractTests
             "1. Lommel → Oostende · 21/12 08:00 → 21/12 12:00 · Overstappen: 0",
             "2. Lommel → Oostende · 21/12 09:30 → 21/12 13:30 · Overstappen: 0",
             "Kies een reisnummer om het traject te zien."
+        }, ReadCardLines(reply));
+    }
+
+    [Fact]
+    public async Task RefreshWithOnlyDirectJourneys_DoesNotReportTheSelectedConnectionAsGone()
+    {
+        const string unconfirmed = "Ik kon de gekozen reis niet bevestigen op basis van de bijgewerkte vertrektijden.";
+        using var model = new ScriptedModel(refreshSelection: true, cardOnlyReply: unconfirmed);
+        using var fixture = JsonDocument.Parse(Journeys);
+        var connection = fixture.RootElement.GetProperty("journeys")[1].GetRawText();
+        var earlierConnection = connection.Replace("T09:00:00", "T08:30:00").Replace("\"T2\"", "\"T5\"");
+        var initial = $$"""{"total":2,"journeys":[{{earlierConnection}},{{connection}}]}""";
+        var refreshed = TruncatedJourneys.Replace("\"total\":2", "\"total\":1");
+        await using var app = await StartAsync(model, initial, refreshed);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        var shown = ReadCardLines(await PostAsync(client, CardRequest));
+        Assert.Contains("2. Lommel → Oostende · 21/12 09:00 → 21/12 13:00 · Overstappen: 1", shown);
+
+        var reply = await PostAsync(client, "Toon reis 2");
+        Assert.Equal(new[]
+        {
+            "Vertrektijden",
+            "1. Lommel → Oostende · 21/12 08:00 → 21/12 12:00 · Overstappen: 0",
+            "Kies een reisnummer om het traject te zien.",
+            unconfirmed
         }, ReadCardLines(reply));
     }
 
@@ -889,7 +915,7 @@ public class ChatCardContractTests
             if (shown?.CallId == "search-again")
                 return Respond(new TextContent(DepartureAnswer));
 
-            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("will show") == true)
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.StartsWith("The bot will show the selected journey") == true)
             {
                 if (invalidShowAfterValid)
                     return Respond(new FunctionCallContent("show-invalid", "showJourney",
@@ -899,7 +925,7 @@ public class ChatCardContractTests
                     : cardOnlyReply));
             }
 
-            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("no longer available") == true)
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("could not be confirmed from the refreshed results") == true)
                 return Respond(new TextContent(cardOnlyReply));
 
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("could not be verified") == true)
