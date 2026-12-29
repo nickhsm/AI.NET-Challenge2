@@ -41,7 +41,10 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                         (updated.SearchId, updated.Query, updated.Journeys.Length, SelectionUnconfirmed: true), textOnly);
 
                 if (turn.EmptyRefresh)
-                    return ("Ik kon de gekozen reis niet bevestigen omdat de bijgewerkte zoekopdracht geen passende vertrektijden opleverde.", null, null, textOnly);
+                    return (WithNotice("Ik kon de gekozen reis niet bevestigen omdat de bijgewerkte zoekopdracht geen passende vertrektijden opleverde.", text), null, null, textOnly);
+
+                if (turn.SelectionUnverified)
+                    return (WithNotice("Ik kon de gekozen reis niet verifiëren op basis van de bijgewerkte resultaten.", text), null, null, textOnly);
 
                 return (text, null, null, textOnly);
             }
@@ -67,6 +70,9 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             _turn.Value = previous;
         }
     }
+
+    private static string WithNotice(string notice, string text) =>
+        string.IsNullOrWhiteSpace(text) ? notice : $"{notice}\n{text}";
 
     // Includes the time and the next Monday, so the model never has to add days or hours itself.
     public string CurrentDateTime()
@@ -236,7 +242,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 try
                 {
                     if (ParseJourneyResponse(body) is not { } result || result["journeys"] is not JsonArray retried)
-                        return SelectionUnverified;
+                        return Unverified();
 
                     journeys = retried;
                     total = ReadTotal(result);
@@ -244,14 +250,14 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 }
                 catch (JsonException)
                 {
-                    return SelectionUnverified;
+                    return Unverified();
                 }
             }
 
             if (selected is null)
             {
                 if (total != journeys.Count)
-                    return SelectionUnverified;
+                    return Unverified();
                 if (journeys.Count == 0)
                 {
                     turn.EmptyRefresh = true;
@@ -261,7 +267,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                     return "This journey has no valid station details. Explain that the route cannot be displayed.";
                 if (original.Legs.Any(MissingTripIdentity) ||
                     updated.Any(journey => journey.Legs.Any(MissingTripIdentity)))
-                    return SelectionUnverified;
+                    return Unverified();
                 turn.UpdatedDepartures = (searchId, search.Query, updated);
                 return "The selected journey could not be confirmed from the refreshed results. The bot will explain this, show the updated departures, and ask the traveller to choose again. Do not make a claim about whether the selected journey still runs.";
             }
@@ -280,6 +286,12 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         return turn.TextOnly || turn.PlainTextRequested
             ? "The bot will show the selected journey as plain text."
             : "The bot will show the selected journey as a card.";
+
+        string Unverified()
+        {
+            turn.SelectionUnverified = true;
+            return SelectionUnverified;
+        }
     }
 
     private static string JourneyUrl(JourneyQuery filters, int limit)
@@ -453,6 +465,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         public (string SearchId, JourneyQuery Query, JourneyDetails[] Journeys)? UpdatedDepartures { get; set; }
         public bool SelectionAttempted { get; set; }
         public bool EmptyRefresh { get; set; }
+        public bool SelectionUnverified { get; set; }
         public bool PlainTextRequested { get; set; }
         public bool TextOnly { get; init; }
     }

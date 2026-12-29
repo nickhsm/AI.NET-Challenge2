@@ -618,7 +618,7 @@ public class ChatCardContractTests
         if (retryFindsJourney)
             Assert.Contains("Trein 2", ReadCardLines(reply));
         else
-            Assert.Equal("De reis kon niet geverifieerd worden.", reply);
+            Assert.Contains("Ik kon de gekozen reis niet verifiëren op basis van de bijgewerkte resultaten.", reply);
         Assert.Equal(3, queries.Count);
         Assert.Contains("&limit=2", queries[1]);
         Assert.Contains("&limit=3", queries[2]);
@@ -627,13 +627,14 @@ public class ChatCardContractTests
     [Fact]
     public async Task EmptyRefresh_ReportsNoMatchingDepartures()
     {
-        using var model = new ScriptedModel(refreshSelection: true);
+        using var model = new ScriptedModel(refreshSelection: true, cardOnlyReply: "Een overstap betekent dat je van trein verandert.");
         await using var app = await StartAsync(model, Journeys, """{"total":0,"journeys":[]}""");
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
         await PostAsync(client, CardRequest);
-        Assert.Equal("Ik kon de gekozen reis niet bevestigen omdat de bijgewerkte zoekopdracht geen passende vertrektijden opleverde.",
-            await PostAsync(client, "Toon reis 2"));
+        var reply = await PostAsync(client, "Toon de tweede reis en wat betekent een overstap?");
+        Assert.Contains("Ik kon de gekozen reis niet bevestigen omdat de bijgewerkte zoekopdracht geen passende vertrektijden opleverde.", reply);
+        Assert.Contains("Een overstap betekent dat je van trein verandert.", reply);
     }
 
     [Theory]
@@ -652,7 +653,7 @@ public class ChatCardContractTests
         await PostAsync(client, CardRequest);
         var reply = await PostAsync(client, CardRequest);
 
-        Assert.Equal("De reis kon niet geverifieerd worden.", reply);
+        Assert.Contains("Ik kon de gekozen reis niet verifiëren op basis van de bijgewerkte resultaten.", reply);
     }
 
     [Theory]
@@ -1013,7 +1014,7 @@ public class ChatCardContractTests
                 return Respond(new TextContent(cardOnlyReply));
 
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("could not be verified") == true)
-                return Respond(new TextContent("De reis kon niet geverifieerd worden."));
+                return Respond(new TextContent(cardOnlyReply));
 
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("ask for clarification") == true)
                 return Respond(new TextContent("Welke reis bedoel je?"));
