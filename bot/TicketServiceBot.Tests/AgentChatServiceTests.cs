@@ -13,6 +13,60 @@ public class AgentChatServiceTests
     private static readonly JsonElement BuyTicketArgs = JsonSerializer.SerializeToElement(new { from = "Lommel", to = "Antwerpen" });
 
     [Fact]
+    public async Task ViewingTickets_WhileLoggedOutPromptsAndShowsTicketsAfterLogin()
+    {
+        var backend = new StubBackend((request, _) => request.RequestUri!.AbsolutePath == "/api/accounts/login"
+            ? LoginOk()
+            : Json(HttpStatusCode.OK, """[{"id":"019b3f2a-1111-7000-8000-000000000002","from":"Lommel","to":"Mol","date":"2026-12-21"}]"""));
+        var guard = new AccountGuard(new HttpClient(backend) { BaseAddress = new Uri("http://tickets") });
+        var toolbox = new TicketToolbox(guard);
+        var agent = new FakeAgent(onRun: async message =>
+        {
+            if (message == "show tickets") await toolbox.ListTickets();
+        });
+        var service = Service(agent, backend, guard);
+
+        var prompt = await service.GetChatResponseAsync("session-1", "show tickets");
+        Assert.Contains("e-mailadres", prompt);
+        Assert.DoesNotContain(backend.Requests, request => request.Path == "/api/tickets");
+
+        var reply = await service.GetChatResponseAsync("session-1", "user@example.com");
+        Assert.Contains("Lommel", reply);
+        Assert.Contains("Mol", reply);
+        Assert.Contains("21/12/2026", reply);
+        var request = Assert.Single(backend.Requests, request => request.Path == "/api/tickets");
+        Assert.Equal(HttpMethod.Get, request.Method);
+        Assert.Equal($"Bearer {AccountId}", request.Authorization);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, "[]", "geen tickets")]
+    [InlineData(HttpStatusCode.InternalServerError, "{}", "niet worden opgehaald")]
+    [InlineData(HttpStatusCode.OK, "not json", "niet worden opgehaald")]
+    public async Task ViewingTickets_ReportsEmptyAndUnavailableResults(HttpStatusCode status, string body, string expected)
+    {
+        var backend = new StubBackend((request, _) => request.RequestUri!.AbsolutePath == "/api/accounts/login"
+            ? LoginOk()
+            : Json(status, body));
+        var guard = new AccountGuard(new HttpClient(backend) { BaseAddress = new Uri("http://tickets") });
+        var toolbox = new TicketToolbox(guard);
+        string? toolResult = null;
+        var agent = new FakeAgent(onRun: async message =>
+        {
+            if (message == "show tickets") toolResult = await toolbox.ListTickets();
+        });
+        var service = Service(agent, backend, guard);
+
+        await service.GetChatResponseAsync("session-1", "$login user@example.com");
+        await service.GetChatResponseAsync("session-1", "show tickets");
+
+        Assert.Contains(expected, toolResult);
+        var request = Assert.Single(backend.Requests, request => request.Path == "/api/tickets");
+        Assert.Equal(HttpMethod.Get, request.Method);
+        Assert.Equal($"Bearer {AccountId}", request.Authorization);
+    }
+
+    [Fact]
     public async Task OneShotLogin_StoresTheAccountAndConfirmsInDutch()
     {
         var backend = new StubBackend(_ => LoginOk());

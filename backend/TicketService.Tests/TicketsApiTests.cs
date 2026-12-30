@@ -22,6 +22,46 @@ public class TicketsApiTests(TestDatabase database) : IClassFixture<TestDatabase
     private static readonly DateOnly TravelDate = TimetableRepositoryTests.Monday;
 
     [Fact]
+    public async Task List_ReturnsOnlyTicketsOwnedByTheLoggedInAccount()
+    {
+        await SeedAsync();
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        var first = await LoginAsync(client, "first@example.com");
+        var second = await LoginAsync(client, "second@example.com");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", first.ToString());
+        var empty = await client.GetFromJsonAsync<TicketDto[]>("/api/tickets");
+        Assert.Empty(empty!);
+
+        var request = new { from = "Lommel", to = "Antwerpen-Centraal", date = TravelDate, operationId = Guid.NewGuid() };
+        using var purchased = await client.PostAsJsonAsync("/api/tickets", request);
+        Assert.Equal(HttpStatusCode.Created, purchased.StatusCode);
+        var expected = await purchased.Content.ReadFromJsonAsync<TicketDto>();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", second.ToString());
+        using var other = await client.PostAsJsonAsync("/api/tickets", request);
+        Assert.Equal(HttpStatusCode.Created, other.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", first.ToString());
+        var listed = await client.GetFromJsonAsync<TicketDto[]>("/api/tickets");
+        Assert.Equal(expected, Assert.Single(listed!));
+    }
+
+    [Theory]
+    [InlineData(null, "account-required")]
+    [InlineData("Bearer not-a-guid", "account-required")]
+    [InlineData("Bearer 00000000-0000-0000-0000-000000000001", "unknown-account")]
+    public async Task List_RejectsUnvalidatedAccounts(string? authorization, string title)
+    {
+        await database.ResetAsync();
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        if (authorization is not null) client.DefaultRequestHeaders.Add("Authorization", authorization);
+
+        using var response = await client.GetAsync("/api/tickets");
+        await AssertRejectedAsync(response, HttpStatusCode.Unauthorized, title);
+    }
+
+    [Fact]
     public async Task Purchase_IssuesADayTicketForACompleteJourneyWithAChange()
     {
         await SeedAsync();

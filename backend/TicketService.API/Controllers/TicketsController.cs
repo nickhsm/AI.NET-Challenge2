@@ -11,6 +11,15 @@ namespace TicketService.API.Controllers;
 [Route("api/tickets")]
 public class TicketsController(ITicketRepository tickets) : ControllerBase
 {
+    [HttpGet]
+    [RequireAccount]
+    public async Task<ActionResult<IReadOnlyList<TicketDto>>> List(CancellationToken cancellationToken)
+    {
+        var account = (Account)HttpContext.Items[AccountFilter.AccountItemKey]!;
+        var result = await tickets.ListAsync(account.Id, cancellationToken);
+        return Ok(result.Select(ticket => new TicketDto(ticket.Id, ticket.From, ticket.To, ticket.Date)).ToList());
+    }
+
     [HttpPost]
     [RequireAccount]
     public async Task<ActionResult<TicketDto>> Purchase(PurchaseTicketRequestDto request, CancellationToken cancellationToken)

@@ -8,6 +8,10 @@ namespace TicketService.Infrastructure.Repositories;
 
 public class TicketRepository(TicketServiceDbContext db, ITimetableRepository timetable) : ITicketRepository
 {
+    public async Task<IReadOnlyList<Ticket>> ListAsync(Guid accountId, CancellationToken cancellationToken) =>
+        await db.Tickets.AsNoTracking().Where(ticket => ticket.AccountId == accountId)
+            .OrderBy(ticket => ticket.Date).ThenBy(ticket => ticket.Id).ToListAsync(cancellationToken);
+
     public async Task<Ticket?> PurchaseAsync(
         Guid accountId,
         string from,

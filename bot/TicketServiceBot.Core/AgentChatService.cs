@@ -212,6 +212,11 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
+            if (action.ToolName == TicketToolbox.ToolName)
+            {
+                session.PendingAction = null;
+                return "De ticketdienst is momenteel niet bereikbaar. Probeer het later opnieuw.";
+            }
             if (buyer is { } uncertainBuyer)
             {
                 session.UnresolvedPurchases[uncertainBuyer] = action;
@@ -229,6 +234,9 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 session.PendingAction = null;
             return LoginPrompt;
         }
+
+        if (action.ToolName == TicketToolbox.ToolName)
+            return TicketToolbox.FormatResult(result);
 
         if (buyer is { } ticketBuyer)
         {
