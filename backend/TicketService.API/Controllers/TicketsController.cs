@@ -20,6 +20,26 @@ public class TicketsController(ITicketRepository tickets) : ControllerBase
         return Ok(result.Select(ticket => new TicketDto(ticket.Id, ticket.From, ticket.To, ticket.Date)).ToList());
     }
 
+    [HttpPatch("{id:guid}")]
+    [RequireAccount]
+    public async Task<ActionResult<TicketDto>> Change(Guid id, ChangeTicketRequestDto request, CancellationToken cancellationToken)
+    {
+        if (request.OriginalDate is not { } originalDate || request.NewDate is not { } newDate)
+            return Problem(statusCode: 400, title: "invalid-ticket-change");
+        var account = (Account)HttpContext.Items[AccountFilter.AccountItemKey]!;
+        try
+        {
+            var ticket = await tickets.ChangeDateAsync(account.Id, id, originalDate, newDate, cancellationToken);
+            if (ticket is null)
+                return Problem(statusCode: 409, title: "ticket-change-unavailable");
+            return Ok(new TicketDto(ticket.Id, ticket.From, ticket.To, ticket.Date));
+        }
+        catch (Exception exception) when (exception is UnknownStationException or OutsideTimetableCoverageException or TimetableEmptyException)
+        {
+            return Problem(statusCode: 409, title: "ticket-change-unavailable");
+        }
+    }
+
     [HttpPost]
     [RequireAccount]
     public async Task<ActionResult<TicketDto>> Purchase(PurchaseTicketRequestDto request, CancellationToken cancellationToken)

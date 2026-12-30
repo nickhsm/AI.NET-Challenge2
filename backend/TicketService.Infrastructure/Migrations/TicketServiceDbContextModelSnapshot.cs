@@ -232,6 +232,9 @@ namespace TicketService.Infrastructure.Migrations
                     b.Property<Guid>("OperationId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateOnly?>("PurchaseDate")
+                        .HasColumnType("date");
+
                     b.Property<string>("PurchaseTimeBounds")
                         .HasColumnType("text");
 

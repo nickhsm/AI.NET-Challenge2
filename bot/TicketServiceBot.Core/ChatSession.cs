@@ -12,6 +12,8 @@ internal sealed class ChatSession(AgentSession agentSession)
     public bool AwaitingEmail { get; set; }
     public PendingAction? PendingAction { get; set; }
     public TicketPurchase? PurchaseProposal { get; set; }
+    public TicketChangeState? TicketChange { get; set; }
+    public string? TicketChangeReply { get; set; }
     // shortcut: unresolved purchases live in the chat session, move to durable storage if retries must survive a restart.
     public Dictionary<Guid, PendingAction> UnresolvedPurchases { get; } = [];
     public TimetableSessionState Timetable { get; } = new();
