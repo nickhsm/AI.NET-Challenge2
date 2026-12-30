@@ -23,28 +23,31 @@ public sealed class TicketToolbox
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
-            return "De ticketdienst is momenteel niet bereikbaar. Probeer het later opnieuw.";
+            return Unavailable;
         }
     }
+
+    internal const string Unavailable = "The ticket service is currently unavailable. Please try again later.";
+    private const string Failed = "Your tickets could not be retrieved. Please try again later.";
 
     internal static string FormatResult(AccountGuard.ToolResult result)
     {
         if (!result.IsSuccess)
-            return "Je tickets konden niet worden opgehaald. Probeer het later opnieuw.";
+            return Failed;
         try
         {
             var tickets = JsonSerializer.Deserialize<Ticket[]>(result.Payload, JsonSerializerOptions.Web);
             if (tickets is null || tickets.Any(ticket => ticket is null || ticket.Id == Guid.Empty ||
                     string.IsNullOrWhiteSpace(ticket.From) || string.IsNullOrWhiteSpace(ticket.To) || ticket.Date is null))
-                return "Je tickets konden niet worden opgehaald. Probeer het later opnieuw.";
+                return Failed;
             if (tickets.Length == 0)
-                return "Je hebt geen tickets.";
-            return "Je tickets:\n" + string.Join("\n", tickets.Select(ticket =>
-                $"- {ticket.Id}: {ticket.From} → {ticket.To} op {ticket.Date!.Value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}"));
+                return "You have no tickets.";
+            return "Your tickets:\n" + string.Join("\n", tickets.Select(ticket =>
+                $"- {ticket.Id}: {ticket.From} → {ticket.To} on {ticket.Date!.Value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}"));
         }
         catch (JsonException)
         {
-            return "Je tickets konden niet worden opgehaald. Probeer het later opnieuw.";
+            return Failed;
         }
     }
 

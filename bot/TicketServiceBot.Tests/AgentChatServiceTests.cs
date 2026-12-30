@@ -40,9 +40,9 @@ public class AgentChatServiceTests
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.OK, "[]", "geen tickets")]
-    [InlineData(HttpStatusCode.InternalServerError, "{}", "niet worden opgehaald")]
-    [InlineData(HttpStatusCode.OK, "not json", "niet worden opgehaald")]
+    [InlineData(HttpStatusCode.OK, "[]", "no tickets")]
+    [InlineData(HttpStatusCode.InternalServerError, "{}", "could not be retrieved")]
+    [InlineData(HttpStatusCode.OK, "not json", "could not be retrieved")]
     public async Task ViewingTickets_ReportsEmptyAndUnavailableResults(HttpStatusCode status, string body, string expected)
     {
         var backend = new StubBackend((request, _) => request.RequestUri!.AbsolutePath == "/api/accounts/login"
@@ -54,13 +54,14 @@ public class AgentChatServiceTests
         var agent = new FakeAgent(onRun: async message =>
         {
             if (message == "show tickets") toolResult = await toolbox.ListTickets();
-        });
+        }, reply: _ => toolResult ?? "");
         var service = Service(agent, backend, guard);
 
         await service.GetChatResponseAsync("session-1", "$login user@example.com");
-        await service.GetChatResponseAsync("session-1", "show tickets");
+        var reply = await service.GetChatResponseAsync("session-1", "show tickets");
 
         Assert.Contains(expected, toolResult);
+        Assert.Contains(expected, reply);
         var request = Assert.Single(backend.Requests, request => request.Path == "/api/tickets");
         Assert.Equal(HttpMethod.Get, request.Method);
         Assert.Equal($"Bearer {AccountId}", request.Authorization);

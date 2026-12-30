@@ -215,7 +215,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             if (action.ToolName == TicketToolbox.ToolName)
             {
                 session.PendingAction = null;
-                return "De ticketdienst is momenteel niet bereikbaar. Probeer het later opnieuw.";
+                return TicketToolbox.Unavailable;
             }
             if (buyer is { } uncertainBuyer)
             {
