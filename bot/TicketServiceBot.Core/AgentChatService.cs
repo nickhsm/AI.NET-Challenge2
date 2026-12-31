@@ -108,7 +108,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             }
 
             if (session.PurchaseProposal is null && session.Timetable.DisplayedTicket is { } displayedTicket &&
-                !int.TryParse(input, out _))
+                !int.TryParse(input, out _) && !TicketPurchase.IsBareAffirmation(input))
             {
                 var decision = await ClassifyPurchaseReplyAsync(displayedTicket, input, pendingProposal: false);
                 if (decision == PurchaseReply.Request)
@@ -184,6 +184,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             if (reply.Purchase is { } purchase)
                 return OfferPurchase(session, session.PurchaseProposal ?? purchase);
 
+            var reference = reply.Departures is null ? "" : Guid.NewGuid().ToString("N");
             string? ticketReply = null;
             if (session.TicketListRequested)
             {
@@ -191,6 +192,13 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                     !string.IsNullOrWhiteSpace(reply.Text);
                 var ticketBudget = reply.CardJourneys is not null || hasJourneyText
                     ? (int?)null : JourneyCardBuilder.MaxResponseLength;
+                if (reply.TextOnly && !hasJourneyText && reply.CardJourneys is { } plainJourneys &&
+                    reply.Departures is { } plainDepartures)
+                {
+                    var (list, _, _) = JourneyCardBuilder.PlainTextDepartures(plainJourneys,
+                        plainDepartures.Total ?? plainJourneys.Length, reply.SelectionUnconfirmed, "", reference);
+                    ticketBudget = JourneyCardBuilder.MaxResponseLength - list.Length - 1;
+                }
                 ticketReply = await RunAccountActionAsync(session,
                     new PendingAction(TicketToolbox.ToolName, JsonSerializer.SerializeToElement(new { })),
                     ticketListBudget: ticketBudget);
@@ -210,14 +218,16 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                     ? combined : PlainText($"{text}\n{TicketListTooLarge}");
             }
 
-            var companion = IsAdaptiveCard(reply.Text) ? "" : reply.Text;
+            var repeatsDepartures = reply.Departures is not null &&
+                Regex.IsMatch(reply.Text, @"(?m)^\s*(?:\*\*)?1[.)]\s");
+            var companion = IsAdaptiveCard(reply.Text) || repeatsDepartures ? "" : reply.Text;
             string WithTickets(string ticketText) => string.IsNullOrWhiteSpace(companion)
                 ? ticketText : $"{companion}\n{ticketText}";
             if (reply.Departures is { } departures)
             {
-                var reference = Guid.NewGuid().ToString("N");
                 (string Response, int Shown, bool CompanionIncluded) Render(string text) => reply.TextOnly
-                    ? (PlainText(JourneyCardBuilder.PlainTextDepartures(journeys, reply.SelectionUnconfirmed, text, reference)), journeys.Length, true)
+                    ? JourneyCardBuilder.PlainTextDepartures(journeys, departures.Total ?? journeys.Length,
+                        reply.SelectionUnconfirmed, text, reference)
                     : JourneyCardBuilder.BuildDepartures(journeys, departures.Total ?? journeys.Length,
                         reply.SelectionUnconfirmed, text, reference);
                 var (response, shown, included) = Render(ticketReply is null ? companion : WithTickets(ticketReply));

@@ -732,17 +732,14 @@ public class ChatCardContractTests
         Assert.Equal(DepartureAnswer, await PostAsync(client, CardRequest));
     }
 
-    [Theory]
-    [InlineData("Toon in gewone tekst zonder adaptive cards.", false)]
-    [InlineData("Toon de gegevens niet in adaptive cards.", false)]
-    [InlineData(CardRequest, true)]
-    public async Task NoUnambiguousCardRequestOrResult_KeepsText(string message, bool searchTwice)
+    [Fact]
+    public async Task AmbiguousSearchResults_KeepTheModelText()
     {
-        using var model = new ScriptedModel(selectJourney: false, searchTwice: searchTwice);
+        using var model = new ScriptedModel(selectJourney: false, searchTwice: true);
         await using var app = await StartAsync(model, Journeys);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
-        Assert.Equal(DepartureAnswer, await PostAsync(client, message));
+        Assert.Equal(DepartureAnswer, await PostAsync(client, CardRequest));
     }
 
     [Fact]
@@ -1059,6 +1056,55 @@ public class ChatCardContractTests
         var reply = await PostAsync(client, number);
 
         Assert.Contains(train, ReadCardLines(reply));
+    }
+
+    [Theory]
+    [InlineData("Toon eens 2")]
+    [InlineData("Toon enss de route van 2")]
+    [InlineData("Kan je de route van optie 2 tonen?")]
+    public async Task ShowingOptionTwoFromDeparturesKeepsTheOriginalJourneyAndCanRepeatItsRoute(string selection)
+    {
+        using var model = new ScriptedModel(selectJourney: false);
+        await using var app = await StartAsync(model, Journeys, refreshedJourneys: RefreshedJourneys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Contains("Vertrektijden", ReadCardLines(await PostAsync(client, "Lijst van reizen")));
+        var route = ReadCardLines(await PostAsync(client, selection));
+        Assert.Contains("Trein 2", route);
+        Assert.Contains("● Overstap: Antwerpen-Centraal", route);
+        Assert.Equal(route, ReadCardLines(await PostAsync(client, "Kan je me de route tonen?")));
+    }
+
+    [Fact]
+    public async Task ShowingOptionTwoFromPlainTextDeparturesKeepsTheOriginalJourney()
+    {
+        using var model = new ScriptedModel(selectJourney: false);
+        await using var app = await StartAsync(model, Journeys, refreshedJourneys: RefreshedJourneys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        var departures = await PostAsync(client, "Toon de vertrektijden in gewone tekst.");
+        Assert.Contains("2. Lommel → Oostende · 21/12 09:00", departures);
+        var route = await PostAsync(client, "Toon eens 2");
+        Assert.StartsWith("Lommel → Oostende", route);
+        Assert.Contains("Trein 2", route);
+        Assert.Contains("Overstap: Antwerpen-Centraal", route);
+    }
+
+    [Fact]
+    public async Task BareYesCannotStartATicketOfferEvenIfTheModelCallsThePurchaseTool()
+    {
+        using var model = new ScriptedModel(strayBuy: true, proposeIfNeeded: true);
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        var reply = await PostAsync(client, "ja");
+
+        Assert.DoesNotContain("Wil je dit dagticket kopen?", reply);
+        Assert.DoesNotContain("Welk dagticket wil je kopen?", reply);
+        Assert.DoesNotContain("ticket-1", reply);
+        Assert.Empty(purchases);
     }
 
     [Fact]
@@ -1397,14 +1443,20 @@ public class ChatCardContractTests
         Assert.Equal(expected, await PostAsync(client, message));
     }
 
-    [Fact]
-    public async Task TextOnlyRequest_IgnoresModelCardFlag()
+    [Theory]
+    [InlineData("Toon de gegevens in gewone tekst.")]
+    [InlineData("Toon in gewone tekst zonder adaptive cards.")]
+    [InlineData("Toon de gegevens niet in adaptive cards.")]
+    public async Task TextOnlyRequest_IgnoresModelCardFlag(string message)
     {
         using var model = new ScriptedModel(selectJourney: false, asCard: true);
         await using var app = await StartAsync(model, Journeys);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
-        Assert.Equal(DepartureAnswer, await PostAsync(client, "Toon de gegevens in gewone tekst."));
+        var reply = await PostAsync(client, message);
+        Assert.StartsWith("Vertrektijden\n", reply);
+        Assert.Contains("2. Lommel → Oostende", reply);
+        Assert.Contains(DepartureAnswer, reply);
     }
 
     [Fact]

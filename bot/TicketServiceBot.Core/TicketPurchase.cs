@@ -367,6 +367,9 @@ internal sealed record TicketPurchase(
                command.Equals("I confirm", StringComparison.OrdinalIgnoreCase);
     }
 
+    public static bool IsBareAffirmation(string input) => Regex.IsMatch(input,
+        @"\A(?:ja|ja hoor|jazeker|zeker|ok|oké|prima|doe maar|yes|yep|yeah|sure|okay)[.!?]*\z", IntentOptions);
+
     public static bool StartsPurchaseInstruction(string input) => PurchaseInstruction.IsMatch(input);
 
     public static bool LooksLikePurchaseRequest(string input) => Regex.IsMatch(input,

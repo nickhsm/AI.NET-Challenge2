@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace TicketServiceBot.Core.Tools;
 
@@ -51,17 +52,20 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         try
         {
             string text;
-            if (state.ActiveCard is { } card && int.TryParse(request, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
+            if (state.ActiveCard is { } card && ReadSelection(request, state.SelectedNumber) is { } number)
                 text = await SelectFromCardAsync(turn, card, number);
             else
             {
                 state.ActiveCard = null;
+                state.SelectedNumber = null;
                 text = await run();
             }
             // A user-requested preview vetoes purchase; the model's asCard hint cannot replace a receipt.
             var preview = turn.SelectionAttempted || cardRequested;
             if (turn.PurchaseDenied)
-                text = TicketPurchase.OptInPrompt;
+                text = request is not null && TicketPurchase.IsBareAffirmation(request)
+                    ? "Wat wil je dat ik voor je doe?"
+                    : TicketPurchase.OptInPrompt;
             else if (turn.RejectedPurchasePrompt is { } rejected)
                 text = rejected;
             else if (turn.InvalidPurchase && turn.Purchases.IsEmpty)
@@ -102,21 +106,17 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 (agreedWindow is null || empty.IsWithin(agreedWindow))))
                 return (TicketPurchase.NoMatchingJourneys, null, null, null, turn.TextOnly, false, true);
 
-            if (turn.TextOnly)
-                return (text, null, null, null, true, false, turn.SearchAttempted);
-
             // shortcut: skip automatic cards for ambiguous multi-search turns; use showJourney to select explicitly.
             if ((cardRequested || turn.AsCard || !turn.PurchaseAttempted && !purchaseAllowed) &&
                 turn.Searches.Values.Where(candidate => candidate.Journeys.Count > 0)
                     .Take(2).ToArray() is [var search])
             {
-                if (ReadJourneys(search.Journeys) is not { } journeys || journeys.Any(MissingIdentity))
-                    return (text, null, null, null, false, false, turn.SearchAttempted);
-
-                return (text, journeys, null, journeys.Length > 1 ? search : null, false, false, turn.SearchAttempted);
+                if (ReadJourneys(search.Journeys) is { } journeys && !journeys.Any(MissingIdentity) &&
+                    (!turn.TextOnly || journeys.Length > 1))
+                    return (text, journeys, null, journeys.Length > 1 ? search : null, turn.TextOnly, false, turn.SearchAttempted);
             }
 
-            return (text, null, null, null, false, false, turn.SearchAttempted);
+            return (text, null, null, null, turn.TextOnly, false, turn.SearchAttempted);
         }
         finally
         {
@@ -322,11 +322,35 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         return todayEmpty ? tomorrow : $"{result}\n{tomorrow}";
     }
 
+    // shortcut: recognize simple option numbers and route follow-ups; let the model interpret other phrasings.
+    private static int? ReadSelection(string? request, int? selectedNumber)
+    {
+        if (request is null)
+            return null;
+
+        const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        const string show = @"(?:toon(?:\s+(?:e{1,2}ns+|even))?|(?:can you )?show(?: me)?)";
+        const string route = @"(?:de|die|het|the)\s+(?:route|traject)";
+        const string listedOption = @"(?:\s+(?:van|for|of)\s+(?:(?:optie|reis|nummer|option|journey|number)\s+)?(?<number>[0-9]+))?";
+        var choice = Regex.Match(request, $@"\A(?:{show}\s+)?(?<number>[0-9]+)[.!?]?\z", options);
+        var routeRequest = Regex.Match(request,
+            $@"\A(?:{show}\s+{route}{listedOption}|(?:kan|kun)\s+(?:je|jij)(?:\s+me)?\s+{route}{listedOption}\s+tonen)[.!?]?\z",
+            options);
+        var numberText = choice.Success ? choice.Groups["number"].Value : routeRequest.Groups["number"].Value;
+        if (int.TryParse(numberText, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
+            return number;
+
+        return routeRequest.Success && numberText.Length == 0 || TicketPurchase.IsBareAffirmation(request)
+            ? selectedNumber
+            : null;
+    }
+
     private async Task<string> SelectFromCardAsync(JourneyTurn turn, DeparturesCard card, int number)
     {
         if (number < 1 || number > card.JourneyIdentities.Length)
             return "Kies een reisnummer dat op de kaart staat.";
 
+        turn.State.SelectedNumber = number;
         if (await RefreshSearchAsync(card.Search, card.Search.Limit, default) is not { } search)
             return "Ik kon de gekozen reis niet bevestigen. Probeer het opnieuw.";
 
@@ -534,7 +558,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     {
         if (_turn.Value is not { } turn)
             return "No matching journey search in this turn. No ticket was bought.";
-        if (!turn.PurchaseAllowed && !proposeIfNeeded)
+        if ((turn.Request is { } reply && TicketPurchase.IsBareAffirmation(reply)) ||
+            !turn.PurchaseAllowed && !proposeIfNeeded)
         {
             turn.PurchaseDenied = true;
             return TicketPurchase.OptInPrompt;
@@ -692,6 +717,7 @@ internal sealed class TimetableSessionState
 
     public IReadOnlyList<DeparturesCard> Cards => _cards;
     public DeparturesCard? ActiveCard { get; set; }
+    public int? SelectedNumber { get; set; }
     public TicketPurchase? DisplayedTicket { get; set; }
     public bool DisplayedTicketHasMultipleDates { get; set; }
 
@@ -703,6 +729,7 @@ internal sealed class TimetableSessionState
         var card = new DeparturesCard(reference, search with { Journeys = new JsonArray(), Total = null }, identities, textOnly);
         _cards.Add(card);
         ActiveCard = card;
+        SelectedNumber = null;
         if (_cards.Count > MaxRememberedCards)
             _cards.RemoveAt(0);
     }
