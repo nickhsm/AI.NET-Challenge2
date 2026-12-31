@@ -154,7 +154,8 @@ public class AgentChatServiceTests
         var toolbox = new TicketToolbox(guard);
         var agent = new FakeAgent(onRun: async message =>
         {
-            if (message == "show tickets") await toolbox.ListTickets();
+            if (message == "show tickets") toolbox.ListTickets();
+            await Task.CompletedTask;
         });
         var service = Service(agent, backend, guard);
 
@@ -172,9 +173,9 @@ public class AgentChatServiceTests
     }
 
     [Theory]
-    [InlineData(HttpStatusCode.OK, "[]", "no tickets")]
-    [InlineData(HttpStatusCode.InternalServerError, "{}", "could not be retrieved")]
-    [InlineData(HttpStatusCode.OK, "not json", "could not be retrieved")]
+    [InlineData(HttpStatusCode.OK, "[]", "Je hebt geen tickets.")]
+    [InlineData(HttpStatusCode.InternalServerError, "{}", "Je tickets konden niet worden opgehaald.")]
+    [InlineData(HttpStatusCode.OK, "not json", "Je tickets konden niet worden opgehaald.")]
     public async Task ViewingTickets_ReportsEmptyAndUnavailableResults(HttpStatusCode status, string body, string expected)
     {
         var backend = new StubBackend((request, _) => request.RequestUri!.AbsolutePath == "/api/accounts/login"
@@ -185,18 +186,58 @@ public class AgentChatServiceTests
         string? toolResult = null;
         var agent = new FakeAgent(onRun: async message =>
         {
-            if (message == "show tickets") toolResult = await toolbox.ListTickets();
+            if (message == "show tickets") toolResult = toolbox.ListTickets();
+            await Task.CompletedTask;
         }, reply: _ => toolResult ?? "");
         var service = Service(agent, backend, guard);
 
         await service.GetChatResponseAsync("session-1", "$login user@example.com");
         var reply = await service.GetChatResponseAsync("session-1", "show tickets");
 
-        Assert.Contains(expected, toolResult);
+        Assert.DoesNotContain(expected, toolResult);
         Assert.Contains(expected, reply);
         var request = Assert.Single(backend.Requests, request => request.Path == "/api/tickets");
         Assert.Equal(HttpMethod.Get, request.Method);
         Assert.Equal($"Bearer {AccountId}", request.Authorization);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, "[]", "Je hebt geen tickets.")]
+    [InlineData(HttpStatusCode.InternalServerError, "{}", "Je tickets konden niet worden opgehaald. Probeer het later opnieuw.")]
+    public async Task ViewingTickets_AfterLoginReplay_ReportsResultsInDutch(HttpStatusCode status, string body, string expected)
+    {
+        var backend = new StubBackend((request, _) => request.RequestUri!.AbsolutePath == "/api/accounts/login"
+            ? LoginOk() : Json(status, body));
+        var guard = new AccountGuard(new HttpClient(backend) { BaseAddress = new Uri("http://tickets") });
+        var toolbox = new TicketToolbox(guard);
+        var agent = new FakeAgent(onRun: message =>
+        {
+            if (message == "show tickets") toolbox.ListTickets();
+            return Task.CompletedTask;
+        });
+        var service = Service(agent, backend, guard);
+
+        Assert.Contains("e-mailadres", await service.GetChatResponseAsync("session-1", "show tickets"));
+        Assert.Equal(expected, await service.GetChatResponseAsync("session-1", "user@example.com"));
+    }
+
+    [Fact]
+    public async Task ViewingTickets_AfterLoginReplay_ReportsConnectionFailureInDutch()
+    {
+        var backend = new StubBackend((request, _) => request.RequestUri!.AbsolutePath == "/api/accounts/login"
+            ? LoginOk() : throw new HttpRequestException("down"));
+        var guard = new AccountGuard(new HttpClient(backend) { BaseAddress = new Uri("http://tickets") });
+        var toolbox = new TicketToolbox(guard);
+        var agent = new FakeAgent(onRun: message =>
+        {
+            if (message == "show tickets") toolbox.ListTickets();
+            return Task.CompletedTask;
+        });
+        var service = Service(agent, backend, guard);
+
+        await service.GetChatResponseAsync("session-1", "show tickets");
+        Assert.Equal("De ticketdienst is momenteel niet bereikbaar. Probeer het later opnieuw.",
+            await service.GetChatResponseAsync("session-1", "user@example.com"));
     }
 
     [Fact]
