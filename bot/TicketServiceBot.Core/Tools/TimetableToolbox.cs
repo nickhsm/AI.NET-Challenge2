@@ -22,15 +22,30 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
 
     internal async Task<(string Text, JourneyDetails[]? CardJourneys, TicketPurchase? Purchase,
         JourneySearch? Departures, bool TextOnly, bool SelectionUnconfirmed, bool JourneyAttempted)> RunJourneyTurnAsync(
-        Func<Task<string>> run, bool cardRequested, bool textOnly, bool purchaseAllowed,
-        TimetableSessionState state, TimeWindow? agreedWindow = null, string? request = null, string? timePrompt = null,
-        (TicketPurchase Ticket, PurchaseReply Kind)? revision = null, DateOnly? resolvedDate = null, DateOnly? rememberedDate = null)
+        Func<Task<string>> run,
+        bool cardRequested,
+        bool textOnly,
+        bool purchaseAllowed,
+        TimetableSessionState state,
+        TimeWindow? agreedWindow = null,
+        string? request = null,
+        string? timePrompt = null,
+        (TicketPurchase Ticket, PurchaseReply Kind)? revision = null,
+        DateOnly? resolvedDate = null,
+        DateOnly? rememberedDate = null)
     {
         var previous = _turn.Value;
-        var turn = new JourneyTurn(purchaseAllowed, agreedWindow)
+        var turn = new JourneyTurn(
+            purchaseAllowed,
+            agreedWindow)
         {
-            TextOnly = textOnly, State = state, Request = request, TimePrompt = timePrompt,
-            Revision = revision, RememberedDate = rememberedDate, ResolvedDate = resolvedDate
+            TextOnly = textOnly,
+            State = state,
+            Request = request,
+            TimePrompt = timePrompt,
+            Revision = revision,
+            RememberedDate = rememberedDate,
+            ResolvedDate = resolvedDate
         };
         _turn.Value = turn;
         try

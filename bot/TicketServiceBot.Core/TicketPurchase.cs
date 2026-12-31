@@ -7,12 +7,6 @@ using TicketServiceBot.Core.Tools;
 
 namespace TicketServiceBot.Core;
 
-internal enum PurchaseReply
-{
-    Unclear, Request, Confirm, Decline, DayTicketQuestion, Resume, Other,
-    ChangeDate, ChangeOrigin, ChangeDestination, Change
-}
-
 internal sealed record TicketPurchase(
     string From,
     string To,
