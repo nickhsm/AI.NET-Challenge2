@@ -24,17 +24,13 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         JourneySearch? Departures, bool TextOnly, bool SelectionUnconfirmed, bool JourneyAttempted)> RunJourneyTurnAsync(
         Func<Task<string>> run, bool cardRequested, bool textOnly, bool purchaseAllowed,
         TimetableSessionState state, TimeWindow? agreedWindow = null, string? request = null, string? timePrompt = null,
-        (TicketPurchase Ticket, string Kind)? revision = null, DateOnly? resolvedDate = null, DateOnly? rememberedDate = null)
+        (TicketPurchase Ticket, PurchaseReply Kind)? revision = null, DateOnly? resolvedDate = null, DateOnly? rememberedDate = null)
     {
         var previous = _turn.Value;
         var turn = new JourneyTurn(purchaseAllowed, agreedWindow)
         {
             TextOnly = textOnly, State = state, Request = request, TimePrompt = timePrompt,
-            Revision = revision,
-            RememberedDate = rememberedDate,
-            ResolvedDate = resolvedDate ??
-                (!TicketPurchase.MentionsDate(request) && revision is { Kind: not "change_date" } change
-                    ? change.Ticket.Date : null)
+            Revision = revision, RememberedDate = rememberedDate, ResolvedDate = resolvedDate
         };
         _turn.Value = turn;
         try
@@ -81,13 +77,13 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                     return ("Geen reizen na die tijd. Wil je vroeger vertrekken? Zeg dan ‘Koop het dagticket voor vroeger’.", null, null, null, turn.TextOnly, false, turn.SearchAttempted);
                 if (agreedWindow is not null && !purchase.IsWithin(agreedWindow))
                     return (TimeWindow.InvalidTimePrompt, null, null, null, turn.TextOnly, false, turn.SearchAttempted);
-                if (request is not null && await ClarifyStationsAsync(purchase, request) is { } clarification)
+                if (request is not null && await ClarifyStationsAsync(purchase, request, revision?.Kind) is { } clarification)
                     return (clarification, null, null, null, turn.TextOnly, false, turn.SearchAttempted);
                 return (text, null, purchase, null, turn.TextOnly, false, turn.SearchAttempted);
             }
 
             if (!preview && purchaseAllowed && turn.NoDepartures.Keys.Any(empty =>
-                empty.MatchesRequest(request ?? "", turn.ResolvedDate, revision is not null) &&
+                empty.MatchesRequest(request ?? "", turn.ResolvedDate, revision?.Kind) &&
                 (agreedWindow is null || empty.IsWithin(agreedWindow))))
                 return (TicketPurchase.NoMatchingJourneys, null, null, null, turn.TextOnly, false, true);
 
@@ -116,7 +112,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     // Includes the time and the next Monday, so the model never has to add days or hours itself.
     public string CurrentDateTime()
     {
-        var now = TimeZoneInfo.ConvertTime(time.GetUtcNow(), Belgium);
+        var now = BelgianNow();
         var today = DateOnly.FromDateTime(now.DateTime);
         var daysUntilMonday = ((int)DayOfWeek.Monday - (int)today.DayOfWeek + 7) % 7;
         var nextMonday = today.AddDays(daysUntilMonday == 0 ? 7 : daysUntilMonday);
@@ -127,8 +123,9 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     }
 
     internal DateOnly? ResolvePlainWeekday(string input) =>
-        TicketPurchase.ResolvePlainWeekday(input,
-            DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(time.GetUtcNow(), Belgium).DateTime));
+        TicketPurchase.ResolvePlainWeekday(input, DateOnly.FromDateTime(BelgianNow().DateTime));
+
+    private DateTimeOffset BelgianNow() => TimeZoneInfo.ConvertTime(time.GetUtcNow(), Belgium);
 
     public Task<string> SearchStations(string query, CancellationToken cancellationToken = default)
     {
@@ -137,9 +134,9 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         return Get($"api/stations?query={Uri.EscapeDataString(query)}", cancellationToken);
     }
 
-    private async Task<string?> ClarifyStationsAsync(TicketPurchase purchase, string request)
+    private async Task<string?> ClarifyStationsAsync(TicketPurchase purchase, string request, PurchaseReply? revisionKind)
     {
-        foreach (var (stated, selected) in purchase.StationAliases(request))
+        foreach (var (stated, selected) in purchase.StationAliases(request, revisionKind))
         {
             var response = await SearchStations(stated);
             try
@@ -190,7 +187,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 arriveBefore = window.ConstrainArrivalBefore(arriveAfter, arriveBefore);
         }
 
-        var now = TimeZoneInfo.ConvertTime(time.GetUtcNow(), Belgium);
+        var now = BelgianNow();
         var today = DateOnly.FromDateTime(now.DateTime);
         if (string.IsNullOrWhiteSpace(date))
         {
@@ -535,7 +532,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         }
         var rejected = turn.TimePrompt;
         if (rejected is null && turn.Request is { } input &&
-            (!purchase.MatchesRequest(input, turn.ResolvedDate ?? turn.RememberedDate, turn.Revision is not null) ||
+            (!purchase.MatchesRequest(input, turn.ResolvedDate ?? turn.RememberedDate, turn.Revision?.Kind) ||
              (turn.Revision is { } change && !purchase.MatchesRevision(change.Ticket, change.Kind))))
             rejected = purchase.ConfirmationPrompt;
         if (rejected is not null)
@@ -632,7 +629,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         public TimeWindow? AgreedWindow { get; } = agreedWindow;
         public string? Request { get; init; }
         public string? TimePrompt { get; init; }
-        public (TicketPurchase Ticket, string Kind)? Revision { get; init; }
+        public (TicketPurchase Ticket, PurchaseReply Kind)? Revision { get; init; }
         public DateOnly? ResolvedDate { get; init; }
         public DateOnly? RememberedDate { get; init; }
         public ConcurrentDictionary<string, JourneySearch> Searches { get; } = new();

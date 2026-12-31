@@ -54,16 +54,18 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             if (session.TicketChange is not null)
                 return await TicketChangeToolbox.HandleAsync(session, guard, input);
 
-            (TicketPurchase Ticket, string Kind)? revision = null;
+            (TicketPurchase Ticket, PurchaseReply Kind)? revision = null;
             if (session.PurchaseProposal is { } proposal)
             {
                 var approvalAccount = session.PurchaseApprovalAccount;
                 session.PurchaseApprovalAccount = null;
-                var decision = int.TryParse(input, out _) || TicketPurchase.StartsPurchaseInstruction(input)
-                    ? "other" : await ClassifyPurchaseReplyAsync(proposal, input);
+                var newPurchase = TicketPurchase.StartsPurchaseInstruction(input) &&
+                    !TicketPurchase.IsReferencedPurchaseInstruction(input);
+                var decision = int.TryParse(input, out _) || newPurchase
+                    ? PurchaseReply.Other : await ClassifyPurchaseReplyAsync(proposal, input);
                 switch (decision)
                 {
-                    case "confirm":
+                    case PurchaseReply.Confirm:
                         if (input.Contains('?') || !proposal.MatchesApprovalReference(input))
                             return OfferPurchase(session, proposal);
                         if (session.AccountId is null)
@@ -76,25 +78,25 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                         session.PurchaseProposal = null;
                         session.Timetable.DisplayedTicket = null;
                         return await BuyAsync(session, proposal);
-                    case "decline":
+                    case PurchaseReply.Decline:
                         session.PurchaseProposal = null;
                         session.Timetable.DisplayedTicket = null;
                         return Cancelled;
-                    case "day_ticket_question":
-                        OfferPurchase(session, proposal);
+                    case PurchaseReply.DayTicketQuestion:
+                        session.PurchaseApprovalAccount = session.AccountId;
                         return proposal.DayTicketExplanation();
-                    case "resume":
-                        return OfferPurchase(session, proposal);
-                    case "change_date":
-                    case "change_origin":
-                    case "change_destination":
-                    case "change":
+                    case PurchaseReply.Resume:
+                        return proposal.MatchesApprovalReference(input) ? OfferPurchase(session, proposal) : proposal.ConfirmationPrompt;
+                    case PurchaseReply.ChangeDate:
+                    case PurchaseReply.ChangeOrigin:
+                    case PurchaseReply.ChangeDestination:
+                    case PurchaseReply.Change:
                         revision = (proposal, decision);
                         session.PurchaseProposal = null;
                         session.Timetable.DisplayedTicket = null;
                         break;
-                    case "other":
-                        if (TicketPurchase.StartsPurchaseInstruction(input))
+                    case PurchaseReply.Other:
+                        if (newPurchase)
                         {
                             session.PurchaseProposal = null;
                             session.Timetable.DisplayedTicket = null;
@@ -109,14 +111,14 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 !int.TryParse(input, out _))
             {
                 var decision = await ClassifyPurchaseReplyAsync(displayedTicket, input, pendingProposal: false);
-                if (decision == "request")
+                if (decision == PurchaseReply.Request)
                 {
                     if (session.Timetable.DisplayedTicketHasMultipleDates)
                         return "Kies een reisnummer om een ticket te kopen.";
                     session.Timetable.DisplayedTicket = null;
                     return OfferPurchase(session, displayedTicket);
                 }
-                if (decision == "decline")
+                if (decision == PurchaseReply.Decline)
                     session.Timetable.DisplayedTicket = null;
             }
 
@@ -124,20 +126,21 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return TicketPurchase.OptInPrompt;
 
             var purchaseRequested = revision is not null || TicketPurchase.StartsPurchaseInstruction(input);
-            var weekday = timetable.ResolvePlainWeekday(input);
-            var rememberedDate = !purchaseRequested && !TicketPurchase.MentionsDate(input)
+            var purchaseWording = purchaseRequested || TicketPurchase.LooksLikePurchaseRequest(input);
+            var weekday = purchaseWording ? timetable.ResolvePlainWeekday(input) : null;
+            var revisionDate = !TicketPurchase.MentionsDate(input) && revision is { Kind: not PurchaseReply.ChangeDate } change
+                ? change.Ticket.Date : (DateOnly?)null;
+            var rememberedDate = !purchaseWording && !TicketPurchase.MentionsDate(input)
                 ? session.UnofferedPurchaseDate : null;
-            if (purchaseRequested)
-                session.UnofferedPurchaseDate = weekday ?? TicketPurchase.ReadExplicitDate(input) ??
-                    (!TicketPurchase.MentionsDate(input) && revision is { Kind: not "change_date" } change
-                        ? change.Ticket.Date : null);
+            if (purchaseWording)
+                session.UnofferedPurchaseDate = weekday ?? TicketPurchase.ReadExplicitDate(input) ?? revisionDate;
 
             async Task<string> RunAgentAsync()
             {
                 using var _ = guard.UseSession(session);
-                if (revision is { } change)
+                if (revision is { } amendment)
                     return (await agent.RunAsync(
-                        [new(ChatRole.System, $"Revise this unpurchased offer: {change.Ticket.ProposalPrompt()} " +
+                        [new(ChatRole.System, $"Revise this unpurchased offer: {amendment.Ticket.ProposalPrompt()} " +
                             "Keep details the traveller did not change. Check availability again and propose the revised day ticket. " +
                             "Ask for clarification if the change is ambiguous."),
                          new(ChatRole.User, input)], session.AgentSession)).Text;
@@ -159,7 +162,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             session.TicketListRequested = false;
             var reply = await timetable.RunJourneyTurnAsync(
                 RunAgentAsync, cardRequested, textOnly, purchaseRequested, session.Timetable,
-                agreedWindow ?? revision?.Ticket.Window, input, timePrompt, revision, weekday, rememberedDate);
+                agreedWindow ?? revision?.Ticket.Window, input, timePrompt, revision, weekday ?? revisionDate, rememberedDate);
             if (session.AwaitingEmail)
                 return LoginPrompt;
 
@@ -253,10 +256,10 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         }
     }
 
-    private async Task<string?> ClassifyPurchaseReplyAsync(TicketPurchase ticket, string input, bool pendingProposal = true)
+    private async Task<PurchaseReply> ClassifyPurchaseReplyAsync(TicketPurchase ticket, string input, bool pendingProposal = true)
     {
         if (chatClient is null)
-            return null;
+            return PurchaseReply.Unclear;
 
         ChatMessage[] messages =
         [
@@ -264,6 +267,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 Classify the traveller's response to the displayed journey or pending day-ticket proposal. Return only one lowercase label:
                 request: if only a journey or departures were shown, the traveller wants a ticket for the displayed route and date, as in "ik wil deze kopen" or "ik wil dat ticket van maandag" when the date shown is a Monday. A bare yes is not a purchase request.
                 confirm: if a ticket was proposed, clear, unconditional consent to buy this exact ticket now, including a natural yes or go-ahead.
+                A direct reference such as "Koop dit dagticket" can confirm the pending offer when it does not request any changes.
                 decline: the traveller rejects, cancels, or tells you not to buy this ticket.
                 day_ticket_question: the traveller asks whether it is a day ticket or what that means, without consenting.
                 resume: the traveller explicitly returns to the pending offer without clearly approving it.
@@ -284,11 +288,14 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         try
         {
             var response = await chatClient.GetResponseAsync(messages, new ChatOptions { ToolMode = ChatToolMode.None, Temperature = 0 });
-            return response.Text.Trim();
+            var label = response.Text.Trim();
+            return Regex.IsMatch(label, @"\A[a-z_]+\z") &&
+                Enum.TryParse<PurchaseReply>(label.Replace("_", ""), ignoreCase: true, out var decision)
+                ? decision : PurchaseReply.Unclear;
         }
         catch (Exception exception) when (exception is HttpRequestException or System.ClientModel.ClientResultException or OperationCanceledException)
         {
-            return null;
+            return PurchaseReply.Unclear;
         }
     }
 
