@@ -361,7 +361,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
-            if (action.ToolName == TicketToolbox.ToolName)
+            if (action.ToolName is TicketToolbox.ToolName or TicketChangeToolbox.ListTool)
             {
                 session.PendingAction = null;
                 return TicketToolbox.Unavailable;

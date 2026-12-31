@@ -17,22 +17,22 @@ public class TicketsController(ITicketRepository tickets) : ControllerBase
     {
         var account = (Account)HttpContext.Items[AccountFilter.AccountItemKey]!;
         var result = await tickets.ListAsync(account.Id, cancellationToken);
-        return Ok(result.Select(ticket => new TicketDto(ticket.Id, ticket.From, ticket.To, ticket.Date)).ToList());
+        return Ok(result.Select(ticket => new TicketDto(ticket.Id, ticket.From, ticket.To, ticket.Date, ticket.Revision)).ToList());
     }
 
     [HttpPatch("{id:guid}")]
     [RequireAccount]
     public async Task<ActionResult<TicketDto>> Change(Guid id, ChangeTicketRequestDto request, CancellationToken cancellationToken)
     {
-        if (request.OriginalDate is not { } originalDate || request.NewDate is not { } newDate)
+        if (request.OriginalDate is not { } originalDate || request.NewDate is not { } newDate || request.Revision is not { } revision || revision < 0)
             return Problem(statusCode: 400, title: "invalid-ticket-change");
         var account = (Account)HttpContext.Items[AccountFilter.AccountItemKey]!;
         try
         {
-            var ticket = await tickets.ChangeDateAsync(account.Id, id, originalDate, newDate, cancellationToken);
+            var ticket = await tickets.ChangeDateAsync(account.Id, id, originalDate, newDate, revision, cancellationToken);
             if (ticket is null)
                 return Problem(statusCode: 409, title: "ticket-change-unavailable");
-            return Ok(new TicketDto(ticket.Id, ticket.From, ticket.To, ticket.Date));
+            return Ok(new TicketDto(ticket.Id, ticket.From, ticket.To, ticket.Date, ticket.Revision));
         }
         catch (Exception exception) when (exception is UnknownStationException or OutsideTimetableCoverageException or TimetableEmptyException)
         {
@@ -62,7 +62,7 @@ public class TicketsController(ITicketRepository tickets) : ControllerBase
                 return Problem(statusCode: StatusCodes.Status422UnprocessableEntity, title: "no-journey",
                     detail: "The timetable has no complete journey between these stations on that date.");
 
-            return StatusCode(StatusCodes.Status201Created, new TicketDto(ticket.Id, ticket.From, ticket.To, ticket.Date));
+            return StatusCode(StatusCodes.Status201Created, new TicketDto(ticket.Id, ticket.From, ticket.To, ticket.Date, ticket.Revision));
         }
         catch (TicketOperationConflictException exception)
         {

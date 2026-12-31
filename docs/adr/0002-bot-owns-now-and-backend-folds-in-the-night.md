@@ -10,6 +10,7 @@ The backend has no clock: it answers for the date and time it is asked about. So
 
 ## Consequences
 
+- Ticket date changes are an exception: the backend uses its own trusted clock converted to Belgian time to reject past tickets and dates, and to check remaining departures when changing to today. It does not trust a caller-supplied time.
 - Every journey query loads one extra service date and scans its calls, so roughly double the rows for the requested day. ADR-0001 already accepts a per-request scan of the timetable.
 - The bot's clock is trusted to the second; a skewed host skews "next train" by the same amount.
 - A **Service** that runs on both days is loaded once for each **ServiceDate**, so its previous-day occurrence after midnight and its same-day late-night occurrence are separate departures.

@@ -12,27 +12,31 @@ public class TicketRepository(TicketServiceDbContext db, ITimetableRepository ti
         await db.Tickets.AsNoTracking().Where(ticket => ticket.AccountId == accountId)
             .OrderBy(ticket => ticket.Date).ThenBy(ticket => ticket.Id).ToListAsync(cancellationToken);
 
-    public async Task<Ticket?> ChangeDateAsync(Guid accountId, Guid ticketId, DateOnly originalDate, DateOnly newDate,
+    public async Task<Ticket?> ChangeDateAsync(Guid accountId, Guid ticketId, DateOnly originalDate, DateOnly newDate, long revision,
         CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await db.Database.ExecuteSqlInterpolatedAsync(
             $"SELECT 1 FROM \"Tickets\" WHERE \"Id\" = {ticketId} AND \"AccountId\" = {accountId} FOR UPDATE", cancellationToken);
         var ticket = await db.Tickets.SingleOrDefaultAsync(t => t.Id == ticketId && t.AccountId == accountId, cancellationToken);
-        if (ticket is null || ticket.Date != originalDate)
+        if (ticket is null || ticket.Date != originalDate || ticket.Revision != revision || ticket.Revision == long.MaxValue)
             return null;
+
         await db.Database.ExecuteSqlRawAsync("LOCK TABLE \"StopTimes\" IN ACCESS SHARE MODE", cancellationToken);
         var belgium = TimeZoneInfo.ConvertTime(time.GetUtcNow(), TimeZoneInfo.FindSystemTimeZoneById("Europe/Brussels"));
         var today = DateOnly.FromDateTime(belgium.DateTime);
         if (originalDate < today || newDate < today || originalDate == newDate)
             return null;
+
         var departAfter = newDate == today ? belgium.TimeOfDay : (TimeSpan?)null;
         var journeys = await timetable.FindJourneysAsync(ticket.From, ticket.To, newDate, departAfter: departAfter,
             cancellationToken: cancellationToken, requireSameDayDeparture: true);
         if (journeys.Count == 0)
             return null;
+
         ticket.PurchaseDate ??= ticket.Date;
         ticket.Date = newDate;
+        ticket.Revision++;
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return ticket;
