@@ -77,13 +77,16 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             if (session.Timetable.DisplayedTicket is { } displayedTicket && !int.TryParse(input, out _))
             {
                 var decision = await ClassifyPurchaseReplyAsync(displayedTicket, input, pendingProposal: false);
-                if (decision is "request" or "decline")
-                    session.Timetable.DisplayedTicket = null;
                 if (decision == "request")
                 {
+                    if (session.Timetable.DisplayedTicketHasMultipleDates)
+                        return "Kies een reisnummer of geef de reisdatum op om een ticket te kopen.";
+                    session.Timetable.DisplayedTicket = null;
                     session.PurchaseProposal = displayedTicket;
                     return displayedTicket.ProposalPrompt();
                 }
+                if (decision == "decline")
+                    session.Timetable.DisplayedTicket = null;
             }
 
             if (TicketPurchase.LooksLikeConfirmation(input))
@@ -131,13 +134,19 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 if (shown > 0)
                 {
                     session.Timetable.Remember(reference, departures, journeys.AsSpan(0, shown), reply.TextOnly);
-                    session.Timetable.DisplayedTicket = departures.Purchase;
+                    var date = DateOnly.FromDateTime(journeys[0].Legs[0].Departure);
+                    session.Timetable.DisplayedTicketHasMultipleDates = journeys.Take(shown)
+                        .Any(item => DateOnly.FromDateTime(item.Legs[0].Departure) != date);
+                    session.Timetable.DisplayedTicket = departures.Purchase is { } ticket
+                        ? date == ticket.Date ? ticket : new TicketPurchase(ticket.From, ticket.To, date)
+                        : null;
                 }
                 return response;
             }
 
             var journey = journeys[0];
             var firstLeg = journey.Legs[0];
+            session.Timetable.DisplayedTicketHasMultipleDates = false;
             session.Timetable.DisplayedTicket = new TicketPurchase(firstLeg.From, journey.Legs[^1].To,
                 DateOnly.FromDateTime(firstLeg.Departure));
             if (reply.TextOnly)

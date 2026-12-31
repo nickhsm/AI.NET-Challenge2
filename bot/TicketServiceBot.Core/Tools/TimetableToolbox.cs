@@ -355,6 +355,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                     return Unverified();
                 if (journeys.Count == 0)
                 {
+                    turn.State.DisplayedTicket = null;
                     turn.SelectionNotice = "Ik kon de gekozen reis niet bevestigen omdat de bijgewerkte zoekopdracht geen passende vertrektijden opleverde.";
                     return "No departures match this refreshed search. Tell the traveller that the selected journey could not be confirmed.";
                 }
@@ -621,6 +622,7 @@ internal sealed class TimetableSessionState
     public IReadOnlyList<DeparturesCard> Cards => _cards;
     public DeparturesCard? ActiveCard { get; set; }
     public TicketPurchase? DisplayedTicket { get; set; }
+    public bool DisplayedTicketHasMultipleDates { get; set; }
 
     public void Remember(string reference, JourneySearch search, ReadOnlySpan<JourneyDetails> journeys, bool textOnly)
     {

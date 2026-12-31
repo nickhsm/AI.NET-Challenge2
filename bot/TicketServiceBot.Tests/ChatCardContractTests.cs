@@ -1306,6 +1306,53 @@ public class ChatCardContractTests
     }
 
     [Fact]
+    public async Task OvernightDepartures_ProposalUsesDisplayedDateWithoutSearchBounds()
+    {
+        using var model = new ScriptedModel(selectJourney: false, firstDepartAfter: "24:00");
+        var overnight = Journeys.Replace("2026-12-21T", "2026-12-22T");
+        await using var app = await StartAsync(model, overnight);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Contains("22/12", string.Join(" ", ReadCardLines(await PostAsync(client, CardRequest))));
+        var proposal = await PostAsync(client, "Koop het");
+        Assert.Contains("22/12/2026", proposal);
+        Assert.DoesNotContain("24:00", proposal);
+    }
+
+    [Fact]
+    public async Task DeparturesOnDifferentDates_RequireSelectionBeforeProposal()
+    {
+        using var model = new ScriptedModel(selectJourney: false, searchDate: "2026-12-22");
+        await using var app = await StartAsync(model, ConsecutiveOccurrences);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, CardRequest);
+        Assert.Contains("Kies een reisnummer", await PostAsync(client, "Koop het"));
+        Assert.Contains("Trein 410", ReadCardLines(await PostAsync(client, "2")));
+        Assert.Contains("23/12/2026", await PostAsync(client, "Koop het"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NumberedSelection_EmptyRefreshClearsCandidateButFailureKeepsIt(bool empty)
+    {
+        using var model = new ScriptedModel(selectJourney: false);
+        await using var app = await StartAsync(model, Journeys,
+            refreshedJourneys: empty ? """{"total":0,"journeys":[]}""" : "service unavailable");
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, CardRequest);
+        var selection = await PostAsync(client, "2");
+        Assert.Contains(empty ? "geen passende vertrektijden" : "Probeer het opnieuw", selection);
+        var reply = await PostAsync(client, "Koop het");
+        if (empty)
+            Assert.Equal(TicketPurchase.OptInPrompt, reply);
+        else
+            Assert.Contains("Dagticket: Lommel → Oostende op 21/12/2026", reply);
+    }
+
+    [Fact]
     public async Task PurchaseFollowUpAfterGreeting_UsesTheLastDeparturesRouteAndDate()
     {
         using var model = new ScriptedModel(selectJourney: false);
