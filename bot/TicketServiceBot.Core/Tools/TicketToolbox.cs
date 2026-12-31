@@ -14,21 +14,14 @@ public sealed class TicketToolbox
         guard.RegisterAccountTool(ToolName, _ => new HttpRequestMessage(HttpMethod.Get, "api/tickets"));
     }
 
-    public async Task<string> ListTickets(CancellationToken cancellationToken = default)
+    public string ListTickets()
     {
-        try
-        {
-            var result = await _guard.CallAsync(ToolName, JsonSerializer.SerializeToElement(new { }), cancellationToken);
-            return result.StatusCode is null ? result.Body : FormatResult(result);
-        }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
-        {
-            return Unavailable;
-        }
+        _guard.RequestTicketList();
+        return "De ticketlijst wordt afzonderlijk opgehaald en getoond.";
     }
 
-    internal const string Unavailable = "The ticket service is currently unavailable. Please try again later.";
-    private const string Failed = "Your tickets could not be retrieved. Please try again later.";
+    internal const string Unavailable = "De ticketdienst is momenteel niet bereikbaar. Probeer het later opnieuw.";
+    private const string Failed = "Je tickets konden niet worden opgehaald. Probeer het later opnieuw.";
 
     internal static string FormatResult(AccountGuard.ToolResult result)
     {
@@ -41,9 +34,9 @@ public sealed class TicketToolbox
                     string.IsNullOrWhiteSpace(ticket.From) || string.IsNullOrWhiteSpace(ticket.To) || ticket.Date is null))
                 return Failed;
             if (tickets.Length == 0)
-                return "You have no tickets.";
-            return "Your tickets:\n" + string.Join("\n", tickets.Select(ticket =>
-                $"- {ticket.Id}: {ticket.From} → {ticket.To} on {ticket.Date!.Value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}"));
+                return "Je hebt geen tickets.";
+            return "Je tickets:\n" + string.Join("\n", tickets.Select(ticket =>
+                $"- {ticket.Id}: {ticket.From} → {ticket.To} op {ticket.Date!.Value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}"));
         }
         catch (JsonException)
         {

@@ -86,6 +86,24 @@ public class ChatCardContractTests
     private const string NoDepartures = "Ik kon de gekozen reis niet bevestigen omdat de bijgewerkte zoekopdracht geen passende vertrektijden opleverde.";
     private const string SelectionUnconfirmed = "Ik kon de gekozen reis niet bevestigen op basis van de bijgewerkte vertrektijden.";
 
+    [Theory]
+    [InlineData("$logout")]
+    [InlineData("$login other@example.com")]
+    public async Task TicketList_IsDisplayedButNeverEntersModelHistory(string accountChange)
+    {
+        const string ticketId = "019b3f2a-1111-7000-8000-000000000099";
+        using var model = new ScriptedModel(listTickets: true);
+        await using var app = await StartAsync(model, Journeys, new List<string>());
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, "$login user@example.com");
+        Assert.Contains(ticketId, await PostAsync(client, "Mijn tickets"));
+        Assert.False(model.SawTicketDetails);
+        await PostAsync(client, accountChange);
+        Assert.Equal("Hallo!", await PostAsync(client, "Hallo"));
+        Assert.False(model.SawTicketDetails);
+    }
+
     [Fact]
     public async Task Purchase_WithNoDepartures_DoesNotDisplayModelReceipt()
     {
@@ -1702,6 +1720,12 @@ public class ChatCardContractTests
                     return new HttpResponseMessage(HttpStatusCode.OK)
                     { Content = new StringContent($$"""{"accountId":"{{buyer}}"}""") };
                 case "/api/tickets" when purchases is not null:
+                    if (request.Method == HttpMethod.Get)
+                    {
+                        Assert.Equal("Bearer " + accountId, request.Headers.Authorization?.ToString());
+                        return new HttpResponseMessage(HttpStatusCode.OK)
+                        { Content = new StringContent("""[{"id":"019b3f2a-1111-7000-8000-000000000099","from":"Lommel","to":"Mol","date":"2026-12-21"}]""") };
+                    }
                     Assert.Equal(HttpMethod.Post, request.Method);
                     Assert.Equal("Bearer " + accountId, request.Headers.Authorization?.ToString());
                     purchases.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
@@ -1729,13 +1753,14 @@ public class ChatCardContractTests
         int? refreshLimit = null, int? firstLimit = null,
         string? firstDepartAfter = null, string? refreshDepartAfter = null, bool firstDateOmitted = false,
         bool lowercaseRefresh = false, int departureCardsBeforeSelection = 1,
-        string? secondPurchaseDepartAfter = null) : IChatClient
+        string? secondPurchaseDepartAfter = null, bool listTickets = false) : IChatClient
     {
         private string? _searchId;
         private int _refreshSearches;
 
         public string? SearchResult { get; private set; }
         public bool SawPurchaseResult { get; private set; }
+        public bool SawTicketDetails { get; private set; }
         public string? DeparturesCardReference { get; set; }
 
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
@@ -1743,7 +1768,15 @@ public class ChatCardContractTests
         {
             var last = messages.Last();
             SawPurchaseResult |= messages.Any(message => message.Text.Contains("ticket-1") || message.Text.Contains("private-ticket-result"));
+            SawTicketDetails |= messages.Any(message =>
+                message.Text.Contains("019b3f2a-1111-7000-8000-000000000099") ||
+                message.Contents.OfType<FunctionResultContent>().Any(result =>
+                    result.Result?.ToString()?.Contains("019b3f2a-1111-7000-8000-000000000099") == true));
             var input = messages.Last(message => message.Role == ChatRole.User).Text;
+            if (listTickets && last.Role == ChatRole.User && input == "Mijn tickets")
+                return Respond(new FunctionCallContent("list", "listTickets", new Dictionary<string, object?>()));
+            if (listTickets && last.Contents.OfType<FunctionResultContent>().Any(result => result.CallId == "list"))
+                return Respond(new TextContent("De tickets worden getoond."));
             var buying = input.StartsWith("Koop", StringComparison.Ordinal) ||
                          input.StartsWith("Buy", StringComparison.Ordinal) || input == IndirectPurchase;
             if (last.Role == ChatRole.User && input.Contains("ticket-1"))

@@ -68,10 +68,15 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return timePrompt;
 
             var (cardRequested, textOnly) = RequestsTimetableCard(input);
+            session.TicketListRequested = false;
             var reply = await timetable.RunJourneyTurnAsync(
                 RunAgentAsync, cardRequested, textOnly, purchaseRequested, session.Timetable, agreedWindow, input, timePrompt);
             if (session.AwaitingEmail)
                 return LoginPrompt;
+
+            if (session.TicketListRequested)
+                return await RunAccountActionAsync(session,
+                    new PendingAction(TicketToolbox.ToolName, JsonSerializer.SerializeToElement(new { })));
 
             if (reply.Purchase is { } purchase)
             {
