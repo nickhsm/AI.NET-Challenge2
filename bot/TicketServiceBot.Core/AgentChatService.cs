@@ -25,6 +25,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
     private const string LogoutUsage = "Gebruik: $logout zonder argumenten.";
     private const string CancelUsage = "Gebruik: $cancel zonder argumenten.";
     private const string UnknownCommand = "Onbekend commando. Beschikbare commando's: $login, $inloggen, $logout, $uitloggen, $cancel, $annuleren.";
+    private const string TicketListTooLarge = "De ticketlijst past niet in dit antwoord. Vraag je tickets afzonderlijk op.";
 
     private readonly bool _canClearSession = environment?.IsDevelopment() == true;
     private readonly ConcurrentDictionary<string, Lazy<Task<ChatSession>>> _sessions = new();
@@ -106,6 +107,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return timePrompt;
 
             var (cardRequested, textOnly) = RequestsTimetableCard(input);
+            session.TicketListRequested = false;
             var reply = await timetable.RunJourneyTurnAsync(
                 RunAgentAsync, cardRequested, textOnly, purchaseRequested, session.Timetable, agreedWindow, input, timePrompt);
             if (session.AwaitingEmail)
@@ -120,17 +122,49 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return purchase.ProposalPrompt();
             }
 
+            string? ticketReply = null;
+            if (session.TicketListRequested)
+            {
+                var hasJourneyText = reply.JourneyAttempted && !IsAdaptiveCard(reply.Text) &&
+                    !string.IsNullOrWhiteSpace(reply.Text);
+                var ticketBudget = reply.CardJourneys is not null || hasJourneyText
+                    ? (int?)null : JourneyCardBuilder.MaxResponseLength;
+                ticketReply = await RunAccountActionAsync(session,
+                    new PendingAction(TicketToolbox.ToolName, JsonSerializer.SerializeToElement(new { })),
+                    ticketListBudget: ticketBudget);
+            }
+
             if (reply.CardJourneys is not { } journeys)
-                return PlainText(reply.Text);
+            {
+                if (ticketReply is null)
+                    return PlainText(reply.Text);
+                var text = !reply.JourneyAttempted || IsAdaptiveCard(reply.Text) ? "" : reply.Text;
+                if (ticketReply.Length == 0)
+                    return PlainText($"{text}\n{TicketListTooLarge}");
+                if (string.IsNullOrWhiteSpace(text))
+                    return ticketReply;
+                var combined = PlainText($"{text}\n{ticketReply}");
+                return combined.Length <= JourneyCardBuilder.MaxResponseLength
+                    ? combined : PlainText($"{text}\n{TicketListTooLarge}");
+            }
 
             var companion = IsAdaptiveCard(reply.Text) ? "" : reply.Text;
+            string WithTickets(string ticketText) => string.IsNullOrWhiteSpace(companion)
+                ? ticketText : $"{companion}\n{ticketText}";
             if (reply.Departures is { } departures)
             {
                 var reference = Guid.NewGuid().ToString("N");
-                var (response, shown) = reply.TextOnly
-                    ? (PlainText(JourneyCardBuilder.PlainTextDepartures(journeys, reply.SelectionUnconfirmed, companion, reference)), journeys.Length)
+                (string Response, int Shown, bool CompanionIncluded) Render(string text) => reply.TextOnly
+                    ? (PlainText(JourneyCardBuilder.PlainTextDepartures(journeys, reply.SelectionUnconfirmed, text, reference)), journeys.Length, true)
                     : JourneyCardBuilder.BuildDepartures(journeys, departures.Total ?? journeys.Length,
-                        reply.SelectionUnconfirmed, companion, reference);
+                        reply.SelectionUnconfirmed, text, reference);
+                var (response, shown, included) = Render(ticketReply is null ? companion : WithTickets(ticketReply));
+                if (ticketReply is not null && (!included || response.Length > JourneyCardBuilder.MaxResponseLength))
+                {
+                    (response, shown, included) = Render(WithTickets(TicketListTooLarge));
+                    if (!included || response.Length > JourneyCardBuilder.MaxResponseLength)
+                        (response, shown, _) = Render(TicketListTooLarge);
+                }
                 if (shown > 0)
                 {
                     session.Timetable.Remember(reference, departures, journeys.AsSpan(0, shown), reply.TextOnly);
@@ -149,9 +183,14 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             session.Timetable.DisplayedTicketHasMultipleDates = false;
             session.Timetable.DisplayedTicket = new TicketPurchase(firstLeg.From, journey.Legs[^1].To,
                 DateOnly.FromDateTime(firstLeg.Departure));
-            if (reply.TextOnly)
-                return PlainText(JourneyCardBuilder.PlainText(journey, companion));
-            return JourneyCardBuilder.BuildRoute(journey, companion);
+            string RenderRoute(string text) => reply.TextOnly
+                ? PlainText(JourneyCardBuilder.PlainText(journey, text))
+                : JourneyCardBuilder.BuildRoute(journey, text);
+            var route = RenderRoute(ticketReply is null ? companion : WithTickets(ticketReply));
+            if (ticketReply is null || route.Length <= JourneyCardBuilder.MaxResponseLength)
+                return route;
+            route = RenderRoute(WithTickets(TicketListTooLarge));
+            return route.Length <= JourneyCardBuilder.MaxResponseLength ? route : RenderRoute(TicketListTooLarge);
         }
         finally
         {
@@ -291,7 +330,8 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
     private Task<string> BuyAsync(ChatSession session, TicketPurchase purchase) =>
         RunAccountActionAsync(session, new PendingAction(TicketPurchase.ToolName, purchase.ToRequest(Guid.CreateVersion7())));
 
-    private async Task<string> RunAccountActionAsync(ChatSession session, PendingAction action, bool retryPurchase = false)
+    private async Task<string> RunAccountActionAsync(ChatSession session, PendingAction action, bool retryPurchase = false,
+        int? ticketListBudget = JourneyCardBuilder.MaxResponseLength)
     {
         var buyer = action.ToolName == TicketPurchase.ToolName ? session.AccountId : null;
         if (buyer is { } accountId && !retryPurchase && session.UnresolvedPurchases.ContainsKey(accountId))
@@ -308,6 +348,11 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
+            if (action.ToolName == TicketToolbox.ToolName)
+            {
+                session.PendingAction = null;
+                return TicketToolbox.Unavailable;
+            }
             if (buyer is { } uncertainBuyer)
             {
                 session.UnresolvedPurchases[uncertainBuyer] = action;
@@ -325,6 +370,9 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 session.PendingAction = null;
             return LoginPrompt;
         }
+
+        if (action.ToolName == TicketToolbox.ToolName)
+            return TicketToolbox.FormatResult(result, ticketListBudget);
 
         if (buyer is { } ticketBuyer)
         {

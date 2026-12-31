@@ -19,6 +19,12 @@ public sealed class AccountGuard(HttpClient http)
         return new SessionScope(this, previous);
     }
 
+    internal void RequestTicketList()
+    {
+        var session = _session.Value ?? throw new InvalidOperationException("Account-bound tools require a chat session.");
+        session.TicketListRequested = true;
+    }
+
     public async Task<ToolResult> CallAsync(string toolName, JsonElement arguments, CancellationToken cancellationToken = default)
     {
         var session = _session.Value ?? throw new InvalidOperationException("Account-bound tools require a chat session.");

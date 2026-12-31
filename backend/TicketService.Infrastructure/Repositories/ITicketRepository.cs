@@ -4,6 +4,8 @@ namespace TicketService.Infrastructure.Repositories;
 
 public interface ITicketRepository
 {
+    Task<IReadOnlyList<Ticket>> ListAsync(Guid accountId, CancellationToken cancellationToken);
+
     Task<Ticket?> PurchaseAsync(
         Guid accountId,
         string from,
