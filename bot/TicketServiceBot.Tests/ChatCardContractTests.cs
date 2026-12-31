@@ -1853,8 +1853,8 @@ public class ChatCardContractTests
         await using var app = await StartAsync(model, Journeys, purchases, environmentName: "Development");
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
         await PostAsync(client, "$login user@example.com", "other");
-        Assert.Contains("Bevestig aankoop", await PostAsync(client, ConditionalPurchase));
-        Assert.Contains("Bevestig aankoop", await PostAsync(client, ConditionalPurchase, "other"));
+        Assert.Contains("Wil je dit dagticket kopen?", await PostAsync(client, ConditionalPurchase));
+        Assert.Contains("Wil je dit dagticket kopen?", await PostAsync(client, ConditionalPurchase, "other"));
 
         await PostAsync(client, "$clear");
 
