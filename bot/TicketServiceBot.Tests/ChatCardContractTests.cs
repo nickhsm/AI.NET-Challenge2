@@ -1327,7 +1327,7 @@ public class ChatCardContractTests
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
         await PostAsync(client, CardRequest);
-        Assert.Contains("Kies een reisnummer", await PostAsync(client, "Koop het"));
+        Assert.Equal("Kies een reisnummer om een ticket te kopen.", await PostAsync(client, "Koop het"));
         Assert.Contains("Trein 410", ReadCardLines(await PostAsync(client, "2")));
         Assert.Contains("23/12/2026", await PostAsync(client, "Koop het"));
     }
