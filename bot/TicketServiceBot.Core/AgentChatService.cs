@@ -3,12 +3,14 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Hosting;
 using TicketServiceBot.Core.AdaptiveCardBuilders;
 using TicketServiceBot.Core.Tools;
 
 namespace TicketServiceBot.Core;
 
-public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGuard guard, TimetableToolbox timetable)
+public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGuard guard, TimetableToolbox timetable,
+    IHostEnvironment? environment = null)
 {
     internal const string LoginPrompt = "Geef je e-mailadres op om in te loggen.";
     private const string LoginSucceeded = "Je bent ingelogd.";
@@ -24,6 +26,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
     private const string CancelUsage = "Gebruik: $cancel zonder argumenten.";
     private const string UnknownCommand = "Onbekend commando. Beschikbare commando's: $login, $inloggen, $logout, $uitloggen, $cancel, $annuleren.";
 
+    private readonly bool _canClearSession = environment?.IsDevelopment() == true;
     private readonly ConcurrentDictionary<string, Lazy<Task<ChatSession>>> _sessions = new();
 
     public async Task<string> GetChatResponseAsync(string sessionId, string userInput)
@@ -160,8 +163,15 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 session.PurchaseProposal = null;
                 return await RunAccountActionAsync(session, purchase, retryPurchase: true);
 
+            case "$clear" when _canClearSession:
+                if (hasArgument)
+                    return "Gebruik: $clear zonder argumenten.";
+
+                session.Reset(await agent.CreateSessionAsync());
+                return "Je chatsessie is gewist.";
+
             default:
-                return UnknownCommand;
+                return _canClearSession ? UnknownCommand + " In Development is ook $clear beschikbaar." : UnknownCommand;
         }
     }
 
