@@ -75,16 +75,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             if (session.AwaitingEmail)
                 return LoginPrompt;
 
-            string? ticketReply = null;
-            if (session.TicketListRequested)
-            {
-                ticketReply = await RunAccountActionAsync(session,
-                    new PendingAction(TicketToolbox.ToolName, JsonSerializer.SerializeToElement(new { })));
-                if (reply.CardJourneys is null)
-                    return ticketReply;
-            }
-
-            if (ticketReply is null && reply.Purchase is { } purchase)
+            if (reply.Purchase is { } purchase)
             {
                 if (purchase.IsPurchaseCommand(input, requireExactItinerary: true))
                     return await BuyAsync(session, purchase);
@@ -93,8 +84,28 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return purchase.ProposalPrompt();
             }
 
+            string? ticketReply = null;
+            if (session.TicketListRequested)
+            {
+                var ticketBudget = reply.JourneyAttempted ? (int?)null : JourneyCardBuilder.MaxResponseLength;
+                ticketReply = await RunAccountActionAsync(session,
+                    new PendingAction(TicketToolbox.ToolName, JsonSerializer.SerializeToElement(new { })),
+                    ticketListBudget: ticketBudget);
+            }
+
             if (reply.CardJourneys is not { } journeys)
-                return PlainText(reply.Text);
+            {
+                if (ticketReply is null)
+                    return PlainText(reply.Text);
+                var text = !reply.JourneyAttempted || IsAdaptiveCard(reply.Text) ? "" : reply.Text;
+                if (ticketReply.Length == 0)
+                    return PlainText($"{text}\n{TicketListTooLarge}");
+                if (string.IsNullOrWhiteSpace(text))
+                    return ticketReply;
+                var combined = PlainText($"{text}\n{ticketReply}");
+                return combined.Length <= JourneyCardBuilder.MaxResponseLength
+                    ? combined : PlainText($"{text}\n{TicketListTooLarge}");
+            }
 
             var companion = IsAdaptiveCard(reply.Text) ? "" : reply.Text;
             string WithTickets(string ticketText) => string.IsNullOrWhiteSpace(companion)
@@ -220,7 +231,8 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
     private Task<string> BuyAsync(ChatSession session, TicketPurchase purchase) =>
         RunAccountActionAsync(session, new PendingAction(TicketPurchase.ToolName, purchase.ToRequest(Guid.CreateVersion7())));
 
-    private async Task<string> RunAccountActionAsync(ChatSession session, PendingAction action, bool retryPurchase = false)
+    private async Task<string> RunAccountActionAsync(ChatSession session, PendingAction action, bool retryPurchase = false,
+        int? ticketListBudget = JourneyCardBuilder.MaxResponseLength)
     {
         var buyer = action.ToolName == TicketPurchase.ToolName ? session.AccountId : null;
         if (buyer is { } accountId && !retryPurchase && session.UnresolvedPurchases.ContainsKey(accountId))
@@ -261,7 +273,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         }
 
         if (action.ToolName == TicketToolbox.ToolName)
-            return TicketToolbox.FormatResult(result);
+            return TicketToolbox.FormatResult(result, ticketListBudget);
 
         if (buyer is { } ticketBuyer)
         {

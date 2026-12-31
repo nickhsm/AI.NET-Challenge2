@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
+using TicketServiceBot.Core.AdaptiveCardBuilders;
 
 namespace TicketServiceBot.Core.Tools;
 
@@ -23,7 +25,7 @@ public sealed class TicketToolbox
     internal const string Unavailable = "De ticketdienst is momenteel niet bereikbaar. Probeer het later opnieuw.";
     private const string Failed = "Je tickets konden niet worden opgehaald. Probeer het later opnieuw.";
 
-    internal static string FormatResult(AccountGuard.ToolResult result)
+    internal static string FormatResult(AccountGuard.ToolResult result, int? maxLength = JourneyCardBuilder.MaxResponseLength)
     {
         if (!result.IsSuccess)
             return Failed;
@@ -35,8 +37,25 @@ public sealed class TicketToolbox
                 return Failed;
             if (tickets.Length == 0)
                 return "Je hebt geen tickets.";
-            return "Je tickets:\n" + string.Join("\n", tickets.Select(ticket =>
-                $"- {ticket.Id}: {ticket.From} → {ticket.To} op {ticket.Date!.Value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}"));
+            var rows = tickets.Select(ticket =>
+                $"- {ticket.Id}: {ticket.From} → {ticket.To} op {ticket.Date!.Value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}").ToArray();
+            var fullLength = "Je tickets:".Length + rows.Sum(row => (long)row.Length + 1);
+            if (maxLength is null || fullLength <= maxLength)
+                return "Je tickets:\n" + string.Join("\n", rows);
+
+            var output = new StringBuilder("Je tickets:");
+            var allOmitted = $"\n{rows.Length} tickets niet getoond.";
+            if (output.Length + allOmitted.Length > maxLength)
+                return "";
+            for (var index = 0; index < rows.Length; index++)
+            {
+                var remaining = rows.Length - index - 1;
+                var suffix = remaining == 0 ? "" : $"\n{remaining} tickets niet getoond.";
+                if ((long)output.Length + 1 + rows[index].Length + suffix.Length > maxLength)
+                    return output.Append($"\n{rows.Length - index} tickets niet getoond.").ToString();
+                output.Append('\n').Append(rows[index]);
+            }
+            return output.ToString();
         }
         catch (JsonException)
         {
