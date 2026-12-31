@@ -23,6 +23,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
     private const string LogoutUsage = "Gebruik: $logout zonder argumenten.";
     private const string CancelUsage = "Gebruik: $cancel zonder argumenten.";
     private const string UnknownCommand = "Onbekend commando. Beschikbare commando's: $login, $inloggen, $logout, $uitloggen, $cancel, $annuleren.";
+    private const string TicketListTooLarge = "De ticketlijst past niet in dit antwoord. Vraag je tickets afzonderlijk op.";
 
     private readonly ConcurrentDictionary<string, Lazy<Task<ChatSession>>> _sessions = new();
 
@@ -74,11 +75,16 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             if (session.AwaitingEmail)
                 return LoginPrompt;
 
+            string? ticketReply = null;
             if (session.TicketListRequested)
-                return await RunAccountActionAsync(session,
+            {
+                ticketReply = await RunAccountActionAsync(session,
                     new PendingAction(TicketToolbox.ToolName, JsonSerializer.SerializeToElement(new { })));
+                if (reply.CardJourneys is null)
+                    return ticketReply;
+            }
 
-            if (reply.Purchase is { } purchase)
+            if (ticketReply is null && reply.Purchase is { } purchase)
             {
                 if (purchase.IsPurchaseCommand(input, requireExactItinerary: true))
                     return await BuyAsync(session, purchase);
@@ -91,21 +97,35 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return PlainText(reply.Text);
 
             var companion = IsAdaptiveCard(reply.Text) ? "" : reply.Text;
+            string WithTickets(string ticketText) => string.IsNullOrWhiteSpace(companion)
+                ? ticketText : $"{companion}\n{ticketText}";
             if (reply.Departures is { } departures)
             {
                 var reference = Guid.NewGuid().ToString("N");
-                var (response, shown) = reply.TextOnly
-                    ? (PlainText(JourneyCardBuilder.PlainTextDepartures(journeys, reply.SelectionUnconfirmed, companion, reference)), journeys.Length)
+                (string Response, int Shown, bool CompanionIncluded) Render(string text) => reply.TextOnly
+                    ? (PlainText(JourneyCardBuilder.PlainTextDepartures(journeys, reply.SelectionUnconfirmed, text, reference)), journeys.Length, true)
                     : JourneyCardBuilder.BuildDepartures(journeys, departures.Total ?? journeys.Length,
-                        reply.SelectionUnconfirmed, companion, reference);
+                        reply.SelectionUnconfirmed, text, reference);
+                var (response, shown, included) = Render(ticketReply is null ? companion : WithTickets(ticketReply));
+                if (ticketReply is not null && (!included || response.Length > JourneyCardBuilder.MaxResponseLength))
+                {
+                    (response, shown, included) = Render(WithTickets(TicketListTooLarge));
+                    if (!included || response.Length > JourneyCardBuilder.MaxResponseLength)
+                        (response, shown, _) = Render(TicketListTooLarge);
+                }
                 if (shown > 0)
                     session.Timetable.Remember(reference, departures, journeys.AsSpan(0, shown));
                 return response;
             }
 
-            if (reply.TextOnly)
-                return PlainText(JourneyCardBuilder.PlainText(journeys[0], companion));
-            return JourneyCardBuilder.BuildRoute(journeys[0], companion);
+            string RenderRoute(string text) => reply.TextOnly
+                ? PlainText(JourneyCardBuilder.PlainText(journeys[0], text))
+                : JourneyCardBuilder.BuildRoute(journeys[0], text);
+            var route = RenderRoute(ticketReply is null ? companion : WithTickets(ticketReply));
+            if (ticketReply is null || route.Length <= JourneyCardBuilder.MaxResponseLength)
+                return route;
+            route = RenderRoute(WithTickets(TicketListTooLarge));
+            return route.Length <= JourneyCardBuilder.MaxResponseLength ? route : RenderRoute(TicketListTooLarge);
         }
         finally
         {

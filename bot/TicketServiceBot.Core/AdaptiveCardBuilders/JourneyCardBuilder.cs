@@ -7,24 +7,28 @@ namespace TicketServiceBot.Core.AdaptiveCardBuilders;
 internal static class JourneyCardBuilder
 {
     // Leave room for the Teams activity envelope under its 100 KB message limit.
-    private const int MaxDeparturesCardLength = 80 * 1024 / sizeof(char);
+    internal const int MaxResponseLength = 80 * 1024 / sizeof(char);
     private const string SelectionUnconfirmed = "Ik kon de gekozen reis niet bevestigen op basis van de bijgewerkte vertrektijden.";
 
     public static string BuildRoute(JourneyDetails journey, string companionText) =>
         Serialize(Route(journey), companionText);
 
-    public static (string Card, int Shown) BuildDepartures(
+    public static (string Card, int Shown, bool CompanionIncluded) BuildDepartures(
         JourneyDetails[] journeys, int total, bool selectionUnconfirmed, string companionText, string reference)
     {
         total = Math.Max(total, journeys.Length);
         string Page(int shown) => Serialize(Departures(journeys, shown, total - shown, selectionUnconfirmed, reference), companionText);
 
-        if (Page(1).Length > MaxDeparturesCardLength)
+        var companionIncluded = true;
+        if (Page(1).Length > MaxResponseLength)
+        {
             companionText = "";
+            companionIncluded = false;
+        }
 
         var full = Page(journeys.Length);
-        if (full.Length <= MaxDeparturesCardLength)
-            return (full, journeys.Length);
+        if (full.Length <= MaxResponseLength)
+            return (full, journeys.Length, companionIncluded);
 
         var best = Page(0);
         var low = 1;
@@ -33,7 +37,7 @@ internal static class JourneyCardBuilder
         {
             var shown = low + (high - low) / 2;
             var card = Page(shown);
-            if (card.Length <= MaxDeparturesCardLength)
+            if (card.Length <= MaxResponseLength)
             {
                 best = card;
                 low = shown + 1;
@@ -44,7 +48,7 @@ internal static class JourneyCardBuilder
             }
         }
 
-        return (best, high);
+        return (best, high, companionIncluded);
     }
 
     private static string Serialize(List<object> body, string companionText)
