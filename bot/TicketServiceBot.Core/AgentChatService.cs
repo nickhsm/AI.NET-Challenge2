@@ -203,6 +203,11 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         }
         finally
         {
+            if (session.TicketChangeReply is not null)
+            {
+                session.TicketChangeReply = null;
+                session.TicketChange = null;
+            }
             session.Gate.Release();
         }
     }

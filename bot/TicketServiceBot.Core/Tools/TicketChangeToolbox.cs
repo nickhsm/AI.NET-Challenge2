@@ -7,7 +7,8 @@ namespace TicketServiceBot.Core.Tools;
 
 internal sealed record ChangeTicket(Guid Id, string From, string To, DateOnly Date, long? Revision);
 internal sealed record TicketChangeState(Guid AccountId, ChangeTicket[] Tickets, DateOnly NewDate,
-    ChangeTicket? Selected = null, bool AwaitingDate = false, int DisplayedCount = 0);
+    ChangeTicket? Selected = null, bool AwaitingDate = false, DateOnly? FilterDate = null,
+    int PageStart = 0, int DisplayedCount = 0);
 
 public sealed class TicketChangeToolbox
 {
@@ -65,7 +66,7 @@ public sealed class TicketChangeToolbox
             if (matching.Length == 0)
                 return "Geen tickets gevonden voor deze stations. Geef meer informatie op.";
             session.TicketChange = new TicketChangeState(session.AccountId!.Value, matching, date);
-            return RenderSelection(session, matching);
+            return RenderSelection(session, null, 0);
         }
         catch (JsonException)
         {
@@ -73,34 +74,42 @@ public sealed class TicketChangeToolbox
         }
     }
 
-    private static string RenderSelection(ChatSession session, ChangeTicket[] tickets)
+    private static string RenderSelection(ChatSession session, DateOnly? filterDate, int pageStart)
     {
+        var change = session.TicketChange!;
+        var tickets = filterDate is { } date
+            ? change.Tickets.Where(ticket => ticket.Date == date).ToArray()
+            : change.Tickets;
         var output = new StringBuilder("Kies een ticket op nummer:");
-        var rows = tickets.Select((ticket, index) =>
-            $"\n{index + 1}. {ticket.Id}: {ticket.From} → {ticket.To} op {ticket.Date:yyyy-MM-dd}").ToArray();
+        var rows = tickets.Skip(pageStart).Select((ticket, index) =>
+        {
+            var row = $"\n{pageStart + index + 1}. {ticket.Id}: {ticket.From} → {ticket.To} op {ticket.Date:yyyy-MM-dd}";
+            return row.Length <= JourneyCardBuilder.MaxResponseLength - 512
+                ? row : $"\n{pageStart + index + 1}. {ticket.Id}: op {ticket.Date:yyyy-MM-dd}";
+        }).ToArray();
         if (output.Length + rows.Sum(row => (long)row.Length) <= JourneyCardBuilder.MaxResponseLength)
         {
             foreach (var row in rows)
                 output.Append(row);
-            session.TicketChange = session.TicketChange! with { Tickets = tickets, DisplayedCount = tickets.Length };
+            session.TicketChange = change with { FilterDate = filterDate, PageStart = pageStart, DisplayedCount = rows.Length };
             return output.ToString();
         }
 
         var shown = 0;
-        for (var index = 0; index < tickets.Length; index++)
+        for (var index = 0; index < rows.Length; index++)
         {
             var row = rows[index];
-            var omitted = tickets.Length - index - 1;
-            var suffix = omitted > 0 ? $"\n{omitted} tickets niet getoond. Geef de huidige datum op als yyyy-MM-dd om te filteren." : "";
+            var omitted = rows.Length - index - 1;
+            var suffix = omitted > 0 ? $"\n{omitted} tickets niet getoond. Typ volgende voor de volgende pagina of geef de huidige datum op als yyyy-MM-dd." : "";
             if ((long)output.Length + row.Length + suffix.Length > JourneyCardBuilder.MaxResponseLength)
                 break;
             output.Append(row);
             shown++;
         }
 
-        if (shown < tickets.Length)
-            output.Append($"\n{tickets.Length - shown} tickets niet getoond. Geef de huidige datum op als yyyy-MM-dd om te filteren.");
-        session.TicketChange = session.TicketChange! with { Tickets = tickets, DisplayedCount = shown };
+        if (shown < rows.Length)
+            output.Append($"\n{rows.Length - shown} tickets niet getoond. Typ volgende voor de volgende pagina of geef de huidige datum op als yyyy-MM-dd.");
+        session.TicketChange = change with { FilterDate = filterDate, PageStart = pageStart, DisplayedCount = shown };
         return output.ToString();
     }
 
@@ -129,12 +138,25 @@ public sealed class TicketChangeToolbox
             if (DateOnly.TryParseExact(input, "yyyy-MM-dd", out var currentDate))
             {
                 var filtered = change.Tickets.Where(ticket => ticket.Date == currentDate).ToArray();
-                return filtered.Length == 0 ? "Geen tickets gevonden voor die huidige datum." : RenderSelection(session, filtered);
+                return filtered.Length == 0 ? "Geen tickets gevonden voor die huidige datum." : RenderSelection(session, currentDate, 0);
             }
 
-            if (!int.TryParse(input, out var number) || number < 1 || number > change.DisplayedCount)
-                return "Kies een getoond ticket op nummer, of geef de huidige datum op als yyyy-MM-dd.";
-            var selected = change.Tickets[number - 1];
+            var currentTickets = change.FilterDate is { } filter
+                ? change.Tickets.Where(ticket => ticket.Date == filter).ToArray()
+                : change.Tickets;
+            if (input.Equals("volgende", StringComparison.OrdinalIgnoreCase))
+            {
+                var next = change.PageStart + change.DisplayedCount;
+                return next < currentTickets.Length
+                    ? RenderSelection(session, change.FilterDate, next)
+                    : "Er is geen volgende pagina. Typ eerste voor de eerste pagina of geef een huidige datum op.";
+            }
+            if (input.Equals("eerste", StringComparison.OrdinalIgnoreCase))
+                return RenderSelection(session, change.FilterDate, 0);
+
+            if (!int.TryParse(input, out var number) || number <= change.PageStart || number > change.PageStart + change.DisplayedCount)
+                return "Kies een getoond ticket op nummer, typ volgende of eerste, of geef de huidige datum op als yyyy-MM-dd.";
+            var selected = currentTickets[number - 1];
             if (selected.Date == change.NewDate)
             {
                 session.TicketChange = null;
