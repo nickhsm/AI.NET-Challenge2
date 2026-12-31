@@ -1765,6 +1765,30 @@ public class ChatCardContractTests
         Assert.Equal(purchases[0], purchases[1]);
     }
 
+    [Fact]
+    public async Task Clear_KeepsAnUnresolvedPurchaseRecoverableOnlyByItsBuyer()
+    {
+        const string request = "Buy a day ticket from Lommel to Oostende on 21 December 2026 after 08:00.";
+        using var model = new ScriptedModel();
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases,
+            purchaseFailures: [HttpStatusCode.BadGateway], environmentName: "Development");
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+        Assert.Contains("$retry", await PostAsync(client, request));
+
+        Assert.Equal("Je chatsessie is gewist.", await PostAsync(client, "$clear"));
+        Assert.Equal(AgentChatService.LoginPrompt, await PostAsync(client, "$retry"));
+        await PostAsync(client, "$login other@example.com");
+        Assert.StartsWith("Er is geen aankoop", await PostAsync(client, "$retry"));
+
+        Assert.Equal("Je bent ingelogd.", await PostAsync(client, "$login user@example.com"));
+        Assert.Contains("$retry", await PostAsync(client, request));
+        var originalPurchase = Assert.Single(purchases);
+        Assert.StartsWith("Dagticket ticket-1 gekocht:", await PostAsync(client, "$retry"));
+        Assert.Equal([originalPurchase, originalPurchase], purchases);
+    }
+
     [Theory]
     [InlineData("Development", "Je chatsessie is gewist.", "Geef je e-mailadres")]
     [InlineData("Production", "Onbekend commando.", "Er is geen aankoop")]
@@ -1783,6 +1807,81 @@ public class ChatCardContractTests
 
         Assert.StartsWith(retryReply, await PostAsync(client, "$retry"));
         Assert.StartsWith("Er is geen aankoop", await PostAsync(client, "$retry", "other"));
+    }
+
+    [Fact]
+    public async Task Clear_DropsConversationHistoryOnlyForTheCurrentSession()
+    {
+        using var model = new ScriptedModel();
+        var requests = new List<string>();
+        await using var app = await StartAsync(model, Journeys, requests: requests, environmentName: "Development");
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, FilteredBrowse);
+        await PostAsync(client, FilteredBrowse, "other");
+
+        await PostAsync(client, "$clear");
+
+        await PostAsync(client, PickSecond);
+        Assert.DoesNotContain("departAfter=", requests[^1]);
+        await PostAsync(client, PickSecond, "other");
+        Assert.Contains("departAfter=08:00", Uri.UnescapeDataString(requests[^1]));
+    }
+
+    [Fact]
+    public async Task Clear_ExpiresSavedDepartureCardsOnlyForTheCurrentSession()
+    {
+        const string selection = "Toon de eerste reis van de vorige kaart.";
+        using var model = new ScriptedModel(refreshSelection: true, departureCardsBeforeSelection: 2);
+        await using var app = await StartAsync(model, Journeys, environmentName: "Development");
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        var reference = CardReference(await PostAsync(client, CardRequest));
+        var otherReference = CardReference(await PostAsync(client, CardRequest, "other"));
+
+        await PostAsync(client, "$clear");
+
+        model.DeparturesCardReference = reference;
+        Assert.Equal(CardExpired, await PostAsync(client, selection));
+        model.DeparturesCardReference = otherReference;
+        Assert.Contains("Trein 1", ReadCardLines(await PostAsync(client, selection, "other")));
+    }
+
+    [Fact]
+    public async Task Clear_DropsThePurchaseProposalOnlyForTheCurrentSession()
+    {
+        using var model = new ScriptedModel(departAfterFilter: "08:00");
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases, environmentName: "Development");
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com", "other");
+        Assert.Contains("Bevestig aankoop", await PostAsync(client, ConditionalPurchase));
+        Assert.Contains("Bevestig aankoop", await PostAsync(client, ConditionalPurchase, "other"));
+
+        await PostAsync(client, "$clear");
+
+        Assert.Equal(TicketPurchase.OptInPrompt, await PostAsync(client, "Bevestig aankoop"));
+        Assert.Empty(purchases);
+        Assert.StartsWith("Dagticket ticket-1 gekocht:", await PostAsync(client, "Bevestig aankoop", "other"));
+        Assert.Single(purchases);
+    }
+
+    [Fact]
+    public async Task Clear_DropsThePendingPurchaseAndEmailPromptOnlyForTheCurrentSession()
+    {
+        const string request = "Koop een dagticket van Lommel naar Oostende op 21 december 2026.";
+        using var model = new ScriptedModel();
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases, environmentName: "Development");
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        Assert.Equal(AgentChatService.LoginPrompt, await PostAsync(client, request));
+        Assert.Equal(AgentChatService.LoginPrompt, await PostAsync(client, request, "other"));
+
+        await PostAsync(client, "$clear");
+
+        Assert.Equal("Hallo!", await PostAsync(client, "Hallo"));
+        Assert.Equal("Je bent ingelogd.", await PostAsync(client, "$login user@example.com"));
+        Assert.Empty(purchases);
+        Assert.StartsWith("Dagticket ticket-1 gekocht:", await PostAsync(client, "user@example.com", "other"));
+        Assert.Single(purchases);
     }
 
     private static string CardReference(string reply) => ReadCardLines(reply)[1]["Kaart ".Length..];
