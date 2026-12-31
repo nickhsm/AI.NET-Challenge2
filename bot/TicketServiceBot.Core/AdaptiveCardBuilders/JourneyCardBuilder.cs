@@ -197,7 +197,7 @@ internal static class JourneyCardBuilder
         for (var index = 0; index < shown; index++)
             body.Add(new { type = "TextBlock", text = DepartureLine(journeys[index], index + 1), wrap = true });
         if (omitted > 0)
-            body.Add(new { type = "TextBlock", text = $"{omitted} departures omitted. Narrow the search to see other departures.", wrap = true });
+            body.Add(new { type = "TextBlock", text = $"Niet getoond: {omitted}. Verfijn je zoekopdracht om andere vertrektijden te zien.", wrap = true });
         if (shown > 0)
             body.Add(new { type = "TextBlock", text = "Kies een reisnummer om het traject te zien.", wrap = true });
         return body;
