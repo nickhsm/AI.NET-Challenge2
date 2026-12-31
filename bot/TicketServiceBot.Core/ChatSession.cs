@@ -12,6 +12,8 @@ internal sealed class ChatSession(AgentSession agentSession)
     public bool AwaitingEmail { get; set; }
     public PendingAction? PendingAction { get; set; }
     public TicketPurchase? PurchaseProposal { get; set; }
+    public Guid? PurchaseApprovalAccount { get; set; }
+    public DateOnly? UnofferedPurchaseDate { get; set; }
     public TicketChangeState? TicketChange { get; set; }
     public string? TicketChangeReply { get; set; }
     public bool TicketListRequested { get; set; }
@@ -28,6 +30,8 @@ internal sealed class ChatSession(AgentSession agentSession)
         AwaitingEmail = false;
         PendingAction = null;
         PurchaseProposal = null;
+        PurchaseApprovalAccount = null;
+        UnofferedPurchaseDate = null;
         TicketListRequested = false;
         TicketChange = null;
         TicketChangeReply = null;

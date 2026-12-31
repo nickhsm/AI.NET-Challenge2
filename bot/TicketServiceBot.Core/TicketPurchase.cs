@@ -18,6 +18,7 @@ internal sealed record TicketPurchase(
 {
     public const string ToolName = "buyTicket";
     public const string OptInPrompt = "Er is geen ticket gekocht. Welk dagticket wil je kopen?";
+    public const string NoMatchingJourneys = "Er zijn geen passende reizen. Wil je een ander tijdstip of een andere datum proberen?";
     private const string MissingReceipt = "De ticketdienst bevestigde de aankoop, maar stuurde geen bruikbaar aankoopbewijs. Koop het ticket niet opnieuw zonder dit te controleren.";
     private const string UnknownOutcome = "De ticketdienst kon de aankoop niet bevestigen. Het ticket is mogelijk wel gekocht; koop het niet opnieuw zonder dit te controleren.";
     private const string FailedPurchase = "Het ticket is niet gekocht. De ticketdienst heeft de aankoop geweigerd.";
@@ -26,7 +27,7 @@ internal sealed record TicketPurchase(
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
-    private TimeWindow Window => new(DepartAfter, DepartBefore, ArriveAfter, ArriveBefore);
+    public TimeWindow Window => new(DepartAfter, DepartBefore, ArriveAfter, ArriveBefore);
 
     public bool HasTimeWindow => Window.HasTimeWindow;
 
@@ -62,22 +63,72 @@ internal sealed record TicketPurchase(
         "Wil je dit dagticket kopen?";
 
     // shortcut: binds explicit Dutch/English route and date wording; unparsed phrasings fall back to the model's search.
-    public bool MatchesRequest(string input)
+    public bool MatchesRequest(string input, DateOnly? resolvedDate = null, bool isRevision = false)
     {
         var routeText = TimeWindow.WithoutExpressions(input);
         var route = MatchRoute(routeText);
         if (route.Success &&
             (!StationMatches(route.Groups["from"].Value, From) || !StationMatches(route.Groups["to"].Value, To)))
             return false;
-        if (!route.Success && RouteWords.IsMatch(routeText))
+        if (!route.Success && !isRevision && RouteWords.IsMatch(routeText))
             return false;
 
-        var dates = ParseDates(input);
-        if (dates.Count > 0)
-            return dates.Contains(Date);
+        if (resolvedDate is { } resolved)
+            return Date == resolved;
 
-        return !DatePattern.IsMatch(input) && !UnresolvedDatePattern.IsMatch(input);
+        if (ReadExplicitDate(input) is { } explicitDate)
+            return Date == explicitDate;
+
+        return !MentionsDate(input);
     }
+
+    public bool MatchesApprovalReference(string input)
+    {
+        var route = MatchRoute(TimeWindow.WithoutExpressions(input));
+        if (route.Success &&
+            (!StationMatches(route.Groups["from"].Value, From) || !StationMatches(route.Groups["to"].Value, To)))
+            return false;
+        if (DatePattern.IsMatch(input))
+            return ReadExplicitDate(input) == Date;
+        return !UnresolvedDatePattern.IsMatch(input) || ResolvePlainWeekday(input, Date) == Date;
+    }
+
+    public bool MatchesRevision(TicketPurchase previous, string kind) => kind switch
+    {
+        "change_date" => Date != previous.Date && SameStation(From, previous.From) && SameStation(To, previous.To),
+        "change_origin" => Date == previous.Date && !SameStation(From, previous.From) && SameStation(To, previous.To),
+        "change_destination" => Date == previous.Date && SameStation(From, previous.From) && !SameStation(To, previous.To),
+        _ => !Equals(previous)
+    };
+
+    public static bool MentionsDate(string? input) =>
+        input is not null && (DatePattern.IsMatch(input) || UnresolvedDatePattern.IsMatch(input));
+
+    public static DateOnly? ReadExplicitDate(string input)
+    {
+        var matches = DatePattern.Matches(input);
+        if (matches.Count != 1 || UnresolvedDatePattern.IsMatch(WithoutDates(input)) ||
+            Regex.IsMatch(input[..matches[0].Index], @"\b\d{1,2}\s+(?:of|or|en|and|tot|to)\s+$", IntentOptions))
+            return null;
+
+        return ParseDates(input) is [var date] ? date : null;
+    }
+
+    public IEnumerable<(string Stated, string Selected)> StationAliases(string input)
+    {
+        var route = MatchRoute(TimeWindow.WithoutExpressions(input));
+        if (!route.Success)
+            yield break;
+
+        var from = route.Groups["from"].Value.Trim();
+        var to = route.Groups["to"].Value.Trim();
+        if (!SameStation(NormalizeStation(from), NormalizeStation(From)))
+            yield return (from, From);
+        if (!SameStation(NormalizeStation(to), NormalizeStation(To)))
+            yield return (to, To);
+    }
+
+    private static bool SameStation(string left, string right) => StringComparer.OrdinalIgnoreCase.Equals(left, right);
 
     // True when every journey matching this purchase also falls inside the requested window.
     public bool IsWithin(TicketPurchase window) => Window.IsWithin(window.Window);
@@ -157,7 +208,10 @@ internal sealed record TicketPurchase(
 
     private const RegexOptions IntentOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
-    private const string RouteEnd = @"(?=\s+(?:op|on|voor|for|na|after|vanaf|tot|om|at|tegen|by|rond|around)\b|[,.!?;]|\s*$)";
+    private const string Weekdays =
+        "maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag|monday|tuesday|wednesday|thursday|friday|saturday|sunday";
+    private const string RouteEnd =
+        @"(?=\s+(?:op|on|voor|for|na|after|vanaf|tot|om|at|tegen|by|rond|around|" + Weekdays + @")\b|[,.!?;]|\s*$)";
 
     private static readonly Regex RoutePattern = new(
         @"\b(?:van\s+(?<from>.+?)\s+naar|from\s+(?<from>.+?)\s+to)\s+(?<to>.+?)" + RouteEnd,
@@ -187,8 +241,34 @@ internal sealed record TicketPurchase(
         @"\b(?:\d{1,2}\s+(?:" + AnyMonth + @")(?:\s+\d{2,4})?|(?:" + AnyMonth + @")(?:\s+\d{2,4})?|" +
         @"\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|\d{4}-\d{1,2}(?:-\d{1,2})?|" +
         @"morgen|overmorgen|vandaag|vanavond|vanmiddag|tomorrow|today|tonight|" +
-        @"maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b",
+        Weekdays + @")\b",
         IntentOptions);
+
+    private static readonly string[] DutchWeekdays =
+        ["zondag", "maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag"];
+
+    public static DateOnly? ResolvePlainWeekday(string input, DateOnly today)
+    {
+        var dates = UnresolvedDatePattern.Matches(input);
+        if (DatePattern.IsMatch(input) || dates.Count != 1)
+            return null;
+
+        var match = dates[0];
+        if (Regex.IsMatch(input[..match.Index],
+                @"\b(?:volgende|komende|aanstaande|vorige|deze|next|this|last|coming)\s+$", IntentOptions) ||
+            Regex.IsMatch(input[(match.Index + match.Length)..], @"^\s+(?:over|in)\s+\d", IntentOptions))
+            return null;
+
+        var weekday = Array.IndexOf(DutchWeekdays, match.Value.ToLowerInvariant());
+        if (weekday < 0)
+        {
+            if (!Enum.TryParse<DayOfWeek>(match.Value, ignoreCase: true, out var englishDay))
+                return null;
+            weekday = (int)englishDay;
+        }
+
+        return today.AddDays((weekday - (int)today.DayOfWeek + 7) % 7);
+    }
 
     private static readonly Dictionary<string, int> Months = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -214,7 +294,7 @@ internal sealed record TicketPurchase(
         ["december"] = 12
     };
 
-    private static bool StationMatches(string stated, string actual)
+    public static bool StationMatches(string stated, string actual)
     {
         var expected = NormalizeStation(stated);
         var actualName = NormalizeStation(actual);
@@ -278,7 +358,7 @@ internal sealed record TicketPurchase(
     public static string WithoutDates(string input) => DatePattern.Replace(input, " ");
 
     // shortcut: handles a small command grammar; other wording requires a separate confirmation.
-    public bool IsPurchaseCommand(string input, bool requireExactItinerary)
+    public bool IsPurchaseCommand(string input)
     {
         if (input.EndsWith('.') || input.EndsWith('!'))
             input = input[..^1].TrimEnd();
@@ -288,22 +368,14 @@ internal sealed record TicketPurchase(
 
         var details = TimeWindow.TrimTrailingExpressions(input)[instruction.Length..].TrimStart();
         if (details.Equals("voor vroeger", StringComparison.OrdinalIgnoreCase))
-            return !requireExactItinerary;
+            return true;
 
         var route = MatchRoute(details);
         if (route.Success && route.Index == 0)
-        {
-            if (requireExactItinerary &&
-                (!StringComparer.OrdinalIgnoreCase.Equals(route.Groups["from"].Value.Trim(), From) ||
-                 !StringComparer.OrdinalIgnoreCase.Equals(route.Groups["to"].Value.Trim(), To)))
-                return false;
             details = details[route.Length..].TrimStart();
-        }
-        else if (requireExactItinerary)
-            return false;
 
         if (details.Length == 0)
-            return !requireExactItinerary;
+            return true;
 
         var datePrefix = Regex.Match(details, @"\A(?:op|on|voor|for)\s+", IntentOptions);
         return datePrefix.Success && DatePattern.Match(details, datePrefix.Length) is { Success: true } date &&
