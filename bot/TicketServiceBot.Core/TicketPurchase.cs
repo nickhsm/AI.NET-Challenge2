@@ -17,8 +17,7 @@ internal sealed record TicketPurchase(
     string? ArriveBefore = null)
 {
     public const string ToolName = "buyTicket";
-    public const string OptInPrompt = "Er is geen ticket gekocht. Begin je aankoopverzoek met ‘Koop een dagticket’ of ‘Buy a day ticket’.";
-    public const string ConfirmPurchase = "Bevestig aankoop";
+    public const string OptInPrompt = "Er is geen ticket gekocht. Welk dagticket wil je kopen?";
     private const string MissingReceipt = "De ticketdienst bevestigde de aankoop, maar stuurde geen bruikbaar aankoopbewijs. Koop het ticket niet opnieuw zonder dit te controleren.";
     private const string UnknownOutcome = "De ticketdienst kon de aankoop niet bevestigen. Het ticket is mogelijk wel gekocht; koop het niet opnieuw zonder dit te controleren.";
     private const string FailedPurchase = "Het ticket is niet gekocht. De ticketdienst heeft de aankoop geweigerd.";
@@ -40,8 +39,8 @@ internal sealed record TicketPurchase(
         get
         {
             var date = Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
-            return $"Er is geen ticket gekocht. Bevestig eerst dit concrete traject: {From} → {To} op {date}. " +
-                   $"Zeg bijvoorbeeld ‘Koop een dagticket van {From} naar {To} op {date}’.";
+            return $"Er is geen ticket gekocht. Het gevonden traject is {From} → {To} op {date}. " +
+                   "Geef de juiste vertrek- en aankomststations en de volledige reisdatum op om verder te gaan.";
         }
     }
 
@@ -54,9 +53,13 @@ internal sealed record TicketPurchase(
                 DepartBefore is null ? "" : $"; vertrek voor {DepartBefore}"),
             ArriveAfter is null ? "" : $"; aankomst vanaf {ArriveAfter}",
             ArriveBefore is null ? "" : $"; aankomst uiterlijk {ArriveBefore}");
-        return $"Er is geen ticket gekocht. Dagticket: {From} → {To} op {date}{times}. " +
-               $"Zeg ‘{ConfirmPurchase}’ om dit ticket te kopen.";
+        return $"Er is geen ticket gekocht. Dagticket: {From} → {To} op {date}{times}. Wil je dit dagticket kopen?";
     }
+
+    public string DayTicketExplanation() =>
+        $"Ja. Het voorgestelde ticket voor {From} → {To} op {Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)} " +
+        "is een dagticket. Je mag die dag tussen deze stations reizen, ongeacht welke trein je neemt. " +
+        "Wil je dit dagticket kopen?";
 
     // shortcut: binds explicit Dutch/English route and date wording; unparsed phrasings fall back to the model's search.
     public bool MatchesRequest(string input)
@@ -257,6 +260,18 @@ internal sealed record TicketPurchase(
     private static readonly Regex PurchaseInstruction = new(
         @"\A(?:koop[ \t]+(?:(?:een|dit|dat|het)[ \t]+)?(?:dag)?ticket|buy[ \t]+(?:(?:a|this|that|the)[ \t]+)?(?:day[ \t]+)?ticket)\b",
         IntentOptions);
+
+    private static readonly Regex BuyReferencedTicket = new(
+        @"\A(?:koop het(?: dan)?|ik wil het kopen|buy it|i want to buy it)[.!]?\z", IntentOptions);
+
+    public static bool LooksLikeConfirmation(string input)
+    {
+        var command = input.TrimEnd('.', '!').TrimEnd();
+        return BuyReferencedTicket.IsMatch(input) ||
+               command.Equals("Bevestig aankoop", StringComparison.OrdinalIgnoreCase) ||
+               command.Equals("Ik bevestig", StringComparison.OrdinalIgnoreCase) ||
+               command.Equals("I confirm", StringComparison.OrdinalIgnoreCase);
+    }
 
     public static bool StartsPurchaseInstruction(string input) => PurchaseInstruction.IsMatch(input);
     public static bool HasStatedRoute(string input) => MatchRoute(input).Success;
