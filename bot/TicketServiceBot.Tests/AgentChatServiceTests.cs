@@ -13,6 +13,141 @@ public class AgentChatServiceTests
     private static readonly JsonElement BuyTicketArgs = JsonSerializer.SerializeToElement(new { from = "Lommel", to = "Antwerpen" });
 
     [Fact]
+    public async Task ChangingTicket_RequiresSelectionAndConfirmationBeforeSaving()
+    {
+        var ticketId = Guid.Parse("019b3f2a-1111-7000-8000-000000000002");
+        var backend = new StubBackend((request, _) => request.RequestUri!.AbsolutePath switch
+        {
+            "/api/accounts/login" => LoginOk(),
+            "/api/tickets" => Json(HttpStatusCode.OK, $$"""[{"id":"{{ticketId}}","from":"Lommel","to":"Mol","date":"2030-01-01","revision":0}]"""),
+            _ => Json(HttpStatusCode.OK, $$"""{"id":"{{ticketId}}","from":"Lommel","to":"Mol","date":"2030-01-02","revision":1}""")
+        });
+        var guard = new AccountGuard(new HttpClient(backend) { BaseAddress = new Uri("http://tickets") });
+        var toolbox = new TicketChangeToolbox(guard);
+        var agent = new FakeAgent(onRun: async message =>
+        {
+            if (message == "change ticket") await toolbox.StartChange("Lommel", "Mol", "2030-01-02");
+        });
+        var service = Service(agent, backend, guard);
+        await service.GetChatResponseAsync("session", "$login user@example.com");
+
+        var selection = await service.GetChatResponseAsync("session", "change ticket");
+        Assert.Contains("Lommel", selection);
+        Assert.DoesNotContain(backend.Requests, request => request.Method == HttpMethod.Patch);
+        var preview = await service.GetChatResponseAsync("session", "1");
+        Assert.Contains("2030-01-01", preview);
+        Assert.Contains("2030-01-02", preview);
+        Assert.DoesNotContain(backend.Requests, request => request.Method == HttpMethod.Patch);
+        var confirmation = await service.GetChatResponseAsync("session", "yes");
+        Assert.Contains("2030-01-02", confirmation);
+        Assert.Single(backend.Requests, request => request.Method == HttpMethod.Patch);
+        var save = Assert.Single(backend.Requests, request => request.Method == HttpMethod.Patch);
+        Assert.Equal(0, JsonDocument.Parse(save.Body).RootElement.GetProperty("revision").GetInt64());
+        await service.GetChatResponseAsync("session", "yes");
+        Assert.Single(backend.Requests, request => request.Method == HttpMethod.Patch);
+    }
+
+    [Fact]
+    public async Task ChangingTicket_ServerErrorReportsAnUnknownOutcomeAndDoesNotRetry()
+    {
+        var backend = new StubBackend((request, _) => request.RequestUri!.AbsolutePath switch
+        {
+            "/api/accounts/login" => LoginOk(),
+            "/api/tickets" => Json(HttpStatusCode.OK, """[{"id":"019b3f2a-1111-7000-8000-000000000002","from":"Lommel","to":"Mol","date":"2030-01-01","revision":0}]"""),
+            _ => Json(HttpStatusCode.InternalServerError, "{}")
+        });
+        var guard = new AccountGuard(new HttpClient(backend) { BaseAddress = new Uri("http://tickets") });
+        var toolbox = new TicketChangeToolbox(guard);
+        var agent = new FakeAgent(onRun: async message =>
+        {
+            if (message == "change ticket") await toolbox.StartChange("Lommel", "Mol", "2030-01-02");
+        });
+        var service = Service(agent, backend, guard);
+        await service.GetChatResponseAsync("session", "$login user@example.com");
+        await service.GetChatResponseAsync("session", "change ticket");
+        await service.GetChatResponseAsync("session", "1");
+
+        var reply = await service.GetChatResponseAsync("session", "yes");
+        Assert.Contains("onbekend", reply, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("tickets", reply, StringComparison.OrdinalIgnoreCase);
+        await service.GetChatResponseAsync("session", "yes");
+        Assert.Single(backend.Requests, request => request.Method == HttpMethod.Patch);
+    }
+
+    [Fact]
+    public async Task ChangingTicket_ResumesSelectionAfterLogin()
+    {
+        var backend = new StubBackend((request, _) => request.RequestUri!.AbsolutePath == "/api/accounts/login"
+            ? LoginOk()
+            : Json(HttpStatusCode.OK, """[{"id":"019b3f2a-1111-7000-8000-000000000002","from":"Lommel","to":"Mol","date":"2030-01-01","revision":0}]"""));
+        var guard = new AccountGuard(new HttpClient(backend) { BaseAddress = new Uri("http://tickets") });
+        var toolbox = new TicketChangeToolbox(guard);
+        var agent = new FakeAgent(onRun: async message =>
+        {
+            if (message == "change ticket") await toolbox.StartChange("Lommel", "Mol", "2030-01-02");
+        });
+        var service = Service(agent, backend, guard);
+
+        var login = await service.GetChatResponseAsync("session", "change ticket");
+        Assert.Contains("e-mailadres", login);
+        Assert.DoesNotContain(backend.Requests, request => request.Path == "/api/tickets");
+        var selection = await service.GetChatResponseAsync("session", "user@example.com");
+        Assert.Contains("Lommel", selection);
+        Assert.Contains("1.", selection);
+        Assert.DoesNotContain(backend.Requests, request => request.Method == HttpMethod.Patch);
+    }
+
+    [Fact]
+    public async Task ChangingTicket_RejectionAcceptsAnotherDateWithoutChangingTicket()
+    {
+        var backend = new StubBackend((request, _) => request.RequestUri!.AbsolutePath == "/api/accounts/login"
+            ? LoginOk()
+            : Json(HttpStatusCode.OK, """[{"id":"019b3f2a-1111-7000-8000-000000000002","from":"Lommel","to":"Mol","date":"2030-01-01","revision":0}]"""));
+        var guard = new AccountGuard(new HttpClient(backend) { BaseAddress = new Uri("http://tickets") });
+        var toolbox = new TicketChangeToolbox(guard);
+        var agent = new FakeAgent(onRun: async message =>
+        {
+            if (message == "change ticket") await toolbox.StartChange("Lommel", "Mol", "2030-01-02");
+        });
+        var service = Service(agent, backend, guard);
+        await service.GetChatResponseAsync("session", "$login user@example.com");
+        await service.GetChatResponseAsync("session", "change ticket");
+        await service.GetChatResponseAsync("session", "1");
+
+        var rejection = await service.GetChatResponseAsync("session", "no");
+        Assert.Contains("datum", rejection, StringComparison.OrdinalIgnoreCase);
+        var preview = await service.GetChatResponseAsync("session", "2030-01-03");
+        Assert.Contains("2030-01-01", preview);
+        Assert.Contains("2030-01-03", preview);
+        Assert.DoesNotContain(backend.Requests, request => request.Method == HttpMethod.Patch);
+    }
+
+    [Fact]
+    public async Task ChangingTicket_AccountRejectionNeverReplaysConfirmationAfterLogin()
+    {
+        var backend = new StubBackend((request, _) => request.RequestUri!.AbsolutePath switch
+        {
+            "/api/accounts/login" => LoginOk(),
+            "/api/tickets" => Json(HttpStatusCode.OK, """[{"id":"019b3f2a-1111-7000-8000-000000000002","from":"Lommel","to":"Mol","date":"2030-01-01","revision":0}]"""),
+            _ => Json(HttpStatusCode.Unauthorized, """{"title":"unknown-account"}""")
+        });
+        var guard = new AccountGuard(new HttpClient(backend) { BaseAddress = new Uri("http://tickets") });
+        var toolbox = new TicketChangeToolbox(guard);
+        var agent = new FakeAgent(onRun: async message =>
+        {
+            if (message == "change ticket") await toolbox.StartChange("Lommel", "Mol", "2030-01-02");
+        });
+        var service = Service(agent, backend, guard);
+        await service.GetChatResponseAsync("session", "$login user@example.com");
+        await service.GetChatResponseAsync("session", "change ticket");
+        await service.GetChatResponseAsync("session", "1");
+        var rejected = await service.GetChatResponseAsync("session", "yes");
+        Assert.Contains("e-mailadres", rejected);
+        await service.GetChatResponseAsync("session", "user@example.com");
+        Assert.Single(backend.Requests, request => request.Method == HttpMethod.Patch);
+    }
+
+    [Fact]
     public async Task ViewingTickets_WhileLoggedOutPromptsAndShowsTicketsAfterLogin()
     {
         var backend = new StubBackend((request, _) => request.RequestUri!.AbsolutePath == "/api/accounts/login"

@@ -22,6 +22,221 @@ public class TicketsApiTests(TestDatabase database) : IClassFixture<TestDatabase
     private static readonly DateOnly TravelDate = TimetableRepositoryTests.Monday;
 
     [Fact]
+    public async Task Change_RejectsOldConfirmationAfterDateReturnsToOriginal()
+    {
+        await SeedAsync();
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        var account = await LoginAsync(client, "traveller@example.com");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", account.ToString());
+        using var purchase = await client.PostAsJsonAsync("/api/tickets", new
+        {
+            from = "Lommel", to = "Antwerpen-Centraal", date = TravelDate, operationId = Guid.NewGuid()
+        });
+        var ticket = (await purchase.Content.ReadFromJsonAsync<TicketDto>())!;
+        var oldConfirmation = new { originalDate = TravelDate, newDate = new DateOnly(2026, 12, 28), revision = ticket.Revision };
+        using var first = await client.PatchAsJsonAsync($"/api/tickets/{ticket.Id}", oldConfirmation);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var updated = (await first.Content.ReadFromJsonAsync<TicketDto>())!;
+        using var back = await client.PatchAsJsonAsync($"/api/tickets/{ticket.Id}", new
+        {
+            originalDate = updated.Date, newDate = TravelDate, revision = updated.Revision
+        });
+        Assert.Equal(HttpStatusCode.OK, back.StatusCode);
+        using var replay = await client.PatchAsJsonAsync($"/api/tickets/{ticket.Id}", oldConfirmation);
+        Assert.Equal(HttpStatusCode.Conflict, replay.StatusCode);
+        var current = Assert.Single((await client.GetFromJsonAsync<TicketDto[]>("/api/tickets"))!);
+        Assert.Equal(TravelDate, current.Date);
+        Assert.Equal(2, current.Revision);
+    }
+
+    [Fact]
+    public async Task Change_UpdatesOnlyTheSelectedTicketsDate()
+    {
+        await SeedAsync();
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        var account = await LoginAsync(client, "traveller@example.com");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", account.ToString());
+        using var purchase = await client.PostAsJsonAsync("/api/tickets", new
+        {
+            from = "Lommel", to = "Antwerpen-Centraal", date = TravelDate, operationId = Guid.NewGuid()
+        });
+        var original = await purchase.Content.ReadFromJsonAsync<TicketDto>();
+        Assert.NotNull(original);
+
+        using var change = await client.PatchAsJsonAsync($"/api/tickets/{original.Id}", new
+        {
+            revision = 0, originalDate = TravelDate, newDate = "2026-12-28", now = "2026-12-20T12:00:00+01:00"
+        });
+
+        Assert.Equal(HttpStatusCode.OK, change.StatusCode);
+        var updated = await change.Content.ReadFromJsonAsync<TicketDto>();
+        Assert.Equal(original with { Date = new DateOnly(2026, 12, 28), Revision = 1 }, updated);
+        var listed = await client.GetFromJsonAsync<TicketDto[]>("/api/tickets");
+        Assert.Equal(updated, Assert.Single(listed!));
+    }
+
+    [Fact]
+    public async Task Purchase_RetryAfterTicketDateChangeDoesNotCreateAnotherTicket()
+    {
+        await SeedAsync();
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        var account = await LoginAsync(client, "traveller@example.com");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", account.ToString());
+        var request = new { from = "Lommel", to = "Antwerpen-Centraal", date = TravelDate, operationId = Guid.NewGuid() };
+        using var purchase = await client.PostAsJsonAsync("/api/tickets", request);
+        var original = await purchase.Content.ReadFromJsonAsync<TicketDto>();
+        Assert.NotNull(original);
+        using var change = await client.PatchAsJsonAsync($"/api/tickets/{original.Id}", new
+        {
+            revision = 0, originalDate = TravelDate, newDate = "2026-12-28", now = "2026-12-20T12:00:00+01:00"
+        });
+        Assert.Equal(HttpStatusCode.OK, change.StatusCode);
+
+        using var retry = await client.PostAsJsonAsync("/api/tickets", request);
+
+        Assert.Equal(HttpStatusCode.Created, retry.StatusCode);
+        var ticket = await retry.Content.ReadFromJsonAsync<TicketDto>();
+        Assert.Equal(original.Id, ticket!.Id);
+        Assert.Equal(new DateOnly(2026, 12, 28), ticket.Date);
+        Assert.Single((await client.GetFromJsonAsync<TicketDto[]>("/api/tickets"))!);
+    }
+
+    [Fact]
+    public async Task Change_RejectsAnotherAccountsTicketWithoutChangingIt()
+    {
+        await SeedAsync();
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        var owner = await LoginAsync(client, "owner@example.com");
+        var other = await LoginAsync(client, "other@example.com");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", owner.ToString());
+        using var purchase = await client.PostAsJsonAsync("/api/tickets", new
+        {
+            from = "Lommel", to = "Antwerpen-Centraal", date = TravelDate, operationId = Guid.NewGuid()
+        });
+        var ticket = await purchase.Content.ReadFromJsonAsync<TicketDto>();
+        Assert.NotNull(ticket);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", other.ToString());
+        using var change = await client.PatchAsJsonAsync($"/api/tickets/{ticket.Id}", new
+        {
+            revision = 0, originalDate = TravelDate, newDate = "2026-12-28", now = "2026-12-20T12:00:00+01:00"
+        });
+        Assert.Equal(HttpStatusCode.Conflict, change.StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", owner.ToString());
+        Assert.Equal(ticket, Assert.Single((await client.GetFromJsonAsync<TicketDto[]>("/api/tickets"))!));
+    }
+
+    [Fact]
+    public async Task Change_DoesNotTrustCallerSuppliedTime()
+    {
+        await SeedAsync();
+        using var factory = CreateFactory(time: new FixedTimeProvider(DateTimeOffset.Parse("2026-12-22T12:00:00+01:00")));
+        using var client = factory.CreateClient();
+        var account = await LoginAsync(client, "traveller@example.com");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", account.ToString());
+        using var purchase = await client.PostAsJsonAsync("/api/tickets", new
+        {
+            from = "Lommel", to = "Antwerpen-Centraal", date = TravelDate, operationId = Guid.NewGuid()
+        });
+        var original = await purchase.Content.ReadFromJsonAsync<TicketDto>();
+        Assert.NotNull(original);
+        using var change = await client.PatchAsJsonAsync($"/api/tickets/{original.Id}", new
+        {
+            revision = 0, originalDate = TravelDate, newDate = "2026-12-28", now = "2026-12-20T12:00:00+01:00"
+        });
+        Assert.False(change.IsSuccessStatusCode);
+        Assert.Equal(original, Assert.Single((await client.GetFromJsonAsync<TicketDto[]>("/api/tickets"))!));
+    }
+
+    [Fact]
+    public async Task Change_ConcurrentConfirmationsChangeTheTicketOnlyOnce()
+    {
+        await SeedAsync();
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        var account = await LoginAsync(client, "traveller@example.com");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", account.ToString());
+        using var purchase = await client.PostAsJsonAsync("/api/tickets", new
+        {
+            from = "Lommel", to = "Antwerpen-Centraal", date = TravelDate, operationId = Guid.NewGuid()
+        });
+        var original = await purchase.Content.ReadFromJsonAsync<TicketDto>();
+        Assert.NotNull(original);
+        var request = new { revision = 0, originalDate = TravelDate, newDate = "2026-12-28", now = "2026-12-20T12:00:00+01:00" };
+
+        var responses = await Task.WhenAll(
+            client.PatchAsJsonAsync($"/api/tickets/{original.Id}", request),
+            client.PatchAsJsonAsync($"/api/tickets/{original.Id}", request));
+        try
+        {
+            Assert.Single(responses, response => response.StatusCode == HttpStatusCode.OK);
+            Assert.Single(responses, response => response.StatusCode == HttpStatusCode.Conflict);
+            var ticket = Assert.Single((await client.GetFromJsonAsync<TicketDto[]>("/api/tickets"))!);
+            Assert.Equal(new DateOnly(2026, 12, 28), ticket.Date);
+        }
+        finally
+        {
+            foreach (var response in responses) response.Dispose();
+        }
+    }
+
+    [Theory]
+    [InlineData("2026-12-22", "2026-12-20T12:00:00+01:00")]
+    [InlineData("2026-12-20", "2026-12-20T12:00:00+01:00")]
+    [InlineData("2026-12-19", "2026-12-20T12:00:00+01:00")]
+    [InlineData("2026-12-28", "2026-12-22T12:00:00+01:00")]
+    public async Task Change_RejectsUnavailableOrPastDatesAndLeavesTicketUnchanged(string newDate, string now)
+    {
+        await SeedAsync();
+        using var factory = CreateFactory(time: new FixedTimeProvider(DateTimeOffset.Parse(now)));
+        using var client = factory.CreateClient();
+        var account = await LoginAsync(client, "traveller@example.com");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", account.ToString());
+        using var purchase = await client.PostAsJsonAsync("/api/tickets", new
+        {
+            from = "Lommel", to = "Antwerpen-Centraal", date = TravelDate, operationId = Guid.NewGuid()
+        });
+        var original = await purchase.Content.ReadFromJsonAsync<TicketDto>();
+        Assert.NotNull(original);
+        using var change = await client.PatchAsJsonAsync($"/api/tickets/{original.Id}", new
+        {
+            revision = 0, originalDate = TravelDate, newDate, now
+        });
+
+        Assert.False(change.IsSuccessStatusCode);
+        Assert.Equal(original, Assert.Single((await client.GetFromJsonAsync<TicketDto[]>("/api/tickets"))!));
+    }
+
+    [Theory]
+    [InlineData("2026-12-21T07:59:00+01:00", true)]
+    [InlineData("2026-12-21T08:01:00+01:00", false)]
+    public async Task Change_ToTodayRequiresAnUnpassedDeparture(string now, bool available)
+    {
+        await SeedAsync();
+        using var factory = CreateFactory(time: new FixedTimeProvider(DateTimeOffset.Parse(now)));
+        using var client = factory.CreateClient();
+        var account = await LoginAsync(client, "traveller@example.com");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", account.ToString());
+        using var purchase = await client.PostAsJsonAsync("/api/tickets", new
+        {
+            from = "Lommel", to = "Antwerpen-Centraal", date = "2026-12-28", operationId = Guid.NewGuid()
+        });
+        var original = await purchase.Content.ReadFromJsonAsync<TicketDto>();
+        Assert.NotNull(original);
+
+        using var change = await client.PatchAsJsonAsync($"/api/tickets/{original.Id}", new
+        {
+            revision = 0, originalDate = "2026-12-28", newDate = "2026-12-21"
+        });
+        Assert.Equal(available, change.IsSuccessStatusCode);
+        var ticket = Assert.Single((await client.GetFromJsonAsync<TicketDto[]>("/api/tickets"))!);
+        Assert.Equal(available ? TravelDate : new DateOnly(2026, 12, 28), ticket.Date);
+    }
+
+    [Fact]
     public async Task List_ReturnsOnlyTicketsOwnedByTheLoggedInAccount()
     {
         await SeedAsync();
@@ -461,14 +676,21 @@ public class TicketsApiTests(TestDatabase database) : IClassFixture<TestDatabase
         Assert.False(await db.Tickets.AnyAsync());
     }
 
-    private WebApplicationFactory<Program> CreateFactory(SaveChangesInterceptor? interceptor = null) =>
+    private WebApplicationFactory<Program> CreateFactory(SaveChangesInterceptor? interceptor = null, TimeProvider? time = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseSetting("ConnectionStrings:Default", database.Context.Database.GetConnectionString());
+            builder.ConfigureTestServices(services =>
+                services.AddSingleton<TimeProvider>(time ?? new FixedTimeProvider(DateTimeOffset.Parse("2026-12-20T12:00:00+01:00"))));
             if (interceptor is not null)
                 builder.ConfigureTestServices(services =>
                     services.AddDbContext<TicketServiceDbContext>(options => options.AddInterceptors(interceptor)));
         });
+
+    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now.ToUniversalTime();
+    }
 
     private sealed class OverlapTicketInserts : SaveChangesInterceptor
     {

@@ -32,7 +32,7 @@ _Avoid_: schedule, timetable
 One date on which a **Service** runs. Its **Trips** count their times from midnight of that date, so 24:30 already belongs to the next calendar day.
 
 **Now**:
-The current date and time in Belgium, supplied by the bot because the backend never assumes a clock.
+The current date and time in Belgium. The bot supplies it for timetable requests; Ticket changes use the backend's clock.
 _Avoid_: server time, current time, clock
 
 **Timetable coverage**:

@@ -95,6 +95,121 @@ public class ChatCardContractTests
     [Theory]
     [InlineData("$logout")]
     [InlineData("$login other@example.com")]
+    public async Task TicketChange_SelectionNeverEntersModelHistory(string accountChange)
+    {
+        const string ticketId = "019b3f2a-1111-7000-8000-000000000099";
+        var tickets = $$"""[{"id":"{{ticketId}}","from":"Lommel","to":"Mol","date":"2026-12-21","revision":0}]""";
+        using var model = new ScriptedModel(changeTicket: true);
+        await using var app = await StartAsync(model, Journeys, new List<string>(), tickets: tickets);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+        Assert.Contains(ticketId, await PostAsync(client, "Change my ticket"));
+        Assert.False(model.SawTicketDetails);
+        await PostAsync(client, accountChange);
+        await PostAsync(client, "Hallo");
+        Assert.False(model.SawTicketDetails);
+    }
+
+    [Theory]
+    [InlineData("$logout")]
+    [InlineData("$login other@example.com")]
+    public async Task TicketChange_FailedModelTurnDoesNotLeakSelection(string accountChange)
+    {
+        const string ticketId = "019b3f2a-1111-7000-8000-000000000099";
+        var tickets = $$"""[{"id":"{{ticketId}}","from":"Lommel","to":"Mol","date":"2026-12-21","revision":0}]""";
+        using var model = new ScriptedModel(changeTicket: true, failChangeTurn: true);
+        await using var app = await StartAsync(model, Journeys, new List<string>(), tickets: tickets);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+        using var failed = await client.PostAsJsonAsync("/api/chat", new { sessionId = "traveller", message = "Change my ticket" });
+        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        await PostAsync(client, accountChange);
+        Assert.DoesNotContain(ticketId, await PostAsync(client, "Hallo"));
+        Assert.False(model.SawTicketDetails);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TicketChange_FilterCanBeCorrectedAndEveryPageIsSelectable(bool loginReplay)
+    {
+        var tickets = JsonSerializer.Serialize(Enumerable.Range(0, 701).Select(index => new
+        {
+            id = new Guid(index + 1, 0, 0, new byte[8]), from = "Lommel", to = "Mol",
+            date = index == 0 ? "2026-12-20" : "2026-12-21", revision = 0
+        }));
+        using var model = new ScriptedModel(changeTicket: true);
+        await using var app = await StartAsync(model, Journeys, new List<string>(), tickets: tickets);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        if (!loginReplay)
+            await PostAsync(client, "$login user@example.com");
+        var initial = await PostAsync(client, "Change my ticket");
+        if (loginReplay)
+            initial = await PostAsync(client, "user@example.com");
+        Assert.InRange(Encoding.Unicode.GetByteCount(initial), 1, 80 * 1024);
+        var firstDate = await PostAsync(client, "2026-12-20");
+        Assert.Contains("2026-12-20", firstDate);
+        var firstPage = await PostAsync(client, "2026-12-21");
+        Assert.Contains("niet getoond", firstPage);
+        Assert.InRange(Encoding.Unicode.GetByteCount(firstPage), 1, 80 * 1024);
+        var secondPage = await PostAsync(client, "volgende");
+        Assert.InRange(Encoding.Unicode.GetByteCount(secondPage), 1, 80 * 1024);
+        Assert.Contains("Kies een getoond ticket", await PostAsync(client, "1"));
+        var lastId = new Guid(701, 0, 0, new byte[8]).ToString();
+        Assert.Contains(lastId, secondPage);
+        var preview = await PostAsync(client, "700");
+        Assert.Contains(lastId, preview);
+        Assert.Contains("2026-12-28", preview);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task TicketChange_BoundsSelectionAndRejectsHiddenNumbers(bool loginReplay, bool oversized)
+    {
+        var length = "Kies een ticket op nummer:".Length;
+        var count = 0;
+        while (true)
+        {
+            var row = $"\n{count + 1}. {Guid.Empty}: Lommel → Mol op 2026-12-21";
+            if (length + row.Length > 80 * 1024 / sizeof(char))
+                break;
+            length += row.Length;
+            count++;
+        }
+        if (oversized)
+            count++;
+        var tickets = JsonSerializer.Serialize(Enumerable.Range(0, count).Select(index => new
+        {
+            id = new Guid(index + 1, 0, 0, new byte[8]), from = "Lommel", to = "Mol",
+            date = index == 0 ? "2026-12-20" : "2026-12-21", revision = 0
+        }));
+        using var model = new ScriptedModel(changeTicket: true);
+        await using var app = await StartAsync(model, Journeys, new List<string>(), tickets: tickets);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        if (!loginReplay)
+            await PostAsync(client, "$login user@example.com");
+        var reply = await PostAsync(client, "Change my ticket");
+        if (loginReplay)
+            reply = await PostAsync(client, "user@example.com");
+        Assert.InRange(Encoding.Unicode.GetByteCount(reply), 1, 80 * 1024);
+        if (oversized)
+        {
+            Assert.Contains("niet getoond", reply);
+            Assert.Contains("Kies een getoond ticket", await PostAsync(client, count.ToString()));
+            var filtered = await PostAsync(client, "2026-12-20");
+            Assert.DoesNotContain("niet getoond", filtered);
+            Assert.Contains("2026-12-20", filtered);
+        }
+        else
+            Assert.DoesNotContain("niet getoond", reply);
+    }
+
+    [Theory]
+    [InlineData("$logout")]
+    [InlineData("$login other@example.com")]
     public async Task TicketList_IsDisplayedButNeverEntersModelHistory(string accountChange)
     {
         const string ticketId = "019b3f2a-1111-7000-8000-000000000099";
@@ -2255,7 +2370,8 @@ public class ChatCardContractTests
         int? refreshLimit = null, int? firstLimit = null,
         string? firstDepartAfter = null, string? refreshDepartAfter = null, bool firstDateOmitted = false,
         bool lowercaseRefresh = false, int departureCardsBeforeSelection = 1,
-        string? secondPurchaseDepartAfter = null, bool listTickets = false, bool blankTicketJourneyReply = false) : IChatClient
+        string? secondPurchaseDepartAfter = null, bool listTickets = false, bool blankTicketJourneyReply = false,
+        bool changeTicket = false, bool failChangeTurn = false) : IChatClient
     {
         private string? _searchId;
         private int _refreshSearches;
@@ -2303,6 +2419,20 @@ public class ChatCardContractTests
                 message.Contents.OfType<FunctionResultContent>().Any(result =>
                     result.Result?.ToString()?.Contains("019b3f2a-1111-7000-8000-000000000099") == true));
             var input = messages.Last(message => message.Role == ChatRole.User).Text;
+            if (changeTicket && input == "Change my ticket")
+            {
+                if (last.Role == ChatRole.User)
+                    return Respond(new FunctionCallContent("change", "startTicketChange", new Dictionary<string, object?>
+                    {
+                        ["from"] = "Lommel", ["to"] = "Mol", ["newDate"] = "2026-12-28"
+                    }));
+                if (last.Contents.OfType<FunctionResultContent>().Any(result => result.CallId == "change"))
+                {
+                    if (failChangeTurn)
+                        throw new InvalidOperationException("Scripted model failure");
+                    return Respond(new TextContent("De opties worden getoond."));
+                }
+            }
             if (input.StartsWith(StationQuestion, StringComparison.Ordinal))
             {
                 if (last.Role == ChatRole.User)

@@ -51,6 +51,9 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return LoginPrompt;
             }
 
+            if (session.TicketChange is not null)
+                return await TicketChangeToolbox.HandleAsync(session, guard, input);
+
             var proposal = session.PurchaseProposal;
             if (proposal is not null)
             {
@@ -112,6 +115,12 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 RunAgentAsync, cardRequested, textOnly, purchaseRequested, session.Timetable, agreedWindow, input, timePrompt);
             if (session.AwaitingEmail)
                 return LoginPrompt;
+
+            if (session.TicketChangeReply is { } changeReply)
+            {
+                session.TicketChangeReply = null;
+                return changeReply;
+            }
 
             if (reply.Purchase is { } purchase)
             {
@@ -194,6 +203,11 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         }
         finally
         {
+            if (session.TicketChangeReply is not null)
+            {
+                session.TicketChangeReply = null;
+                session.TicketChange = null;
+            }
             session.Gate.Release();
         }
     }
@@ -262,6 +276,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 session.AwaitingEmail = false;
                 session.PendingAction = null;
                 session.PurchaseProposal = null;
+                session.TicketChange = null;
                 session.Timetable.DisplayedTicket = null;
                 return LoggedOut;
 
@@ -273,6 +288,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 session.AwaitingEmail = false;
                 session.PendingAction = null;
                 session.PurchaseProposal = null;
+                session.TicketChange = null;
                 session.Timetable.DisplayedTicket = null;
                 return Cancelled;
 
@@ -306,6 +322,8 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         var result = await accounts.LoginAsync(email);
         if (result.Status == AccountToolbox.LoginStatus.Success)
         {
+            if (session.AccountId is { } previousAccount && previousAccount != result.AccountId)
+                session.TicketChange = null;
             session.AccountId = result.AccountId;
             session.AwaitingEmail = false;
 
@@ -348,7 +366,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
-            if (action.ToolName == TicketToolbox.ToolName)
+            if (action.ToolName is TicketToolbox.ToolName or TicketChangeToolbox.ListTool)
             {
                 session.PendingAction = null;
                 return TicketToolbox.Unavailable;
@@ -373,6 +391,12 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
         if (action.ToolName == TicketToolbox.ToolName)
             return TicketToolbox.FormatResult(result, ticketListBudget);
+
+        if (action.ToolName == TicketChangeToolbox.ListTool)
+            return TicketChangeToolbox.Begin(session, result,
+                action.Arguments.GetProperty("from").GetString()!,
+                action.Arguments.GetProperty("to").GetString()!,
+                DateOnly.ParseExact(action.Arguments.GetProperty("newDate").GetString()!, "yyyy-MM-dd"));
 
         if (buyer is { } ticketBuyer)
         {

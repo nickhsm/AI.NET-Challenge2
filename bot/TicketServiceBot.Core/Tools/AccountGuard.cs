@@ -8,6 +8,7 @@ public sealed class AccountGuard(HttpClient http)
 {
     private readonly AsyncLocal<ChatSession?> _session = new();
     private readonly Dictionary<string, Func<JsonElement, HttpRequestMessage>> _tools = [];
+    internal ChatSession Session => _session.Value ?? throw new InvalidOperationException("Account-bound tools require a chat session.");
 
     public void RegisterAccountTool(string name, Func<JsonElement, HttpRequestMessage> createRequest) =>
         _tools[name] = createRequest;
