@@ -80,7 +80,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 if (decision == "request")
                 {
                     if (session.Timetable.DisplayedTicketHasMultipleDates)
-                        return "Kies een reisnummer of geef de reisdatum op om een ticket te kopen.";
+                        return "Kies een reisnummer om een ticket te kopen.";
                     session.Timetable.DisplayedTicket = null;
                     session.PurchaseProposal = displayedTicket;
                     return displayedTicket.ProposalPrompt();
