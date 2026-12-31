@@ -74,6 +74,8 @@ public class ChatCardContractTests
     private const string CombinedRequest = "Toon de tweede reis en geef ook de eerste vertrektijd.";
     private const string JourneyAndTickets = "Toon de tweede reis en toon ook mijn tickets.";
     private const string DeparturesAndTickets = "Toon vertrektijden en mijn tickets.";
+    private const string StationQuestion = "Welke trein vertrekt uit Brussel naar Mol?";
+    private const string StationClarification = "Bedoel je Brussel-Centraal of Brussel-Noord?";
     private const string PurchaseAndTickets = "Koop een dagticket van Lommel naar Oostende op 21 december 2026. Toon ook mijn tickets.";
     private const string TicketListTooLarge = "De ticketlijst past niet in dit antwoord. Vraag je tickets afzonderlijk op.";
     private const string DepartureAnswer = "De eerste trein vertrekt om 08:00.";
@@ -222,6 +224,29 @@ public class ChatCardContractTests
             Assert.InRange(shown, 1, count - 1);
             Assert.Equal($"{count - shown} tickets niet getoond.", lines[^1]);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StationClarificationAndTickets_PreservesQuestionAndRespectsBudget(bool oversized)
+    {
+        using var model = new ScriptedModel(listTickets: true);
+        var tickets = oversized
+            ? $$"""[{"id":"019b3f2a-1111-7000-8000-000000000099","from":"{{new string('x', 42000)}}","to":"Mol","date":"2026-12-21"}]"""
+            : null;
+        await using var app = await StartAsync(model, Journeys, new List<string>(), tickets: tickets);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+        Assert.Equal(StationClarification, await PostAsync(client, StationQuestion, "control"));
+
+        var reply = await PostAsync(client, StationQuestion + " Toon ook mijn tickets.");
+
+        Assert.Contains(StationClarification, reply);
+        Assert.Contains(oversized ? TicketListTooLarge : "019b3f2a-1111-7000-8000-000000000099", reply);
+        Assert.InRange(Encoding.Unicode.GetByteCount(reply), 1, 80 * 1024);
+        await PostAsync(client, "Hallo");
+        Assert.False(model.SawTicketDetails);
     }
 
     [Theory]
@@ -2153,6 +2178,11 @@ public class ChatCardContractTests
             const string accountId = "019b3f2a-1111-7000-8000-000000000001";
             switch (request.RequestUri!.AbsolutePath)
             {
+                case "/api/stations":
+                    Assert.Equal(HttpMethod.Get, request.Method);
+                    Assert.Contains("Brussel", request.RequestUri.Query);
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    { Content = new StringContent("""[{"name":"Brussel-Centraal"},{"name":"Brussel-Noord"}]""") };
                 case "/api/journeys":
                     Assert.Equal(HttpMethod.Get, request.Method);
                     Assert.Null(request.Headers.Authorization);
@@ -2273,6 +2303,22 @@ public class ChatCardContractTests
                 message.Contents.OfType<FunctionResultContent>().Any(result =>
                     result.Result?.ToString()?.Contains("019b3f2a-1111-7000-8000-000000000099") == true));
             var input = messages.Last(message => message.Role == ChatRole.User).Text;
+            if (input.StartsWith(StationQuestion, StringComparison.Ordinal))
+            {
+                if (last.Role == ChatRole.User)
+                    return Respond(new FunctionCallContent("station", "searchStations",
+                        new Dictionary<string, object?> { ["query"] = "Brussel" }));
+                if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault(result => result.CallId == "station") is { } station)
+                {
+                    Assert.Contains("Brussel-Centraal", station.Result!.ToString());
+                    Assert.Contains("Brussel-Noord", station.Result.ToString());
+                    return input == StationQuestion
+                        ? Respond(new TextContent(StationClarification))
+                        : Respond(new FunctionCallContent("station-list", "listTickets", new Dictionary<string, object?>()));
+                }
+                if (last.Contents.OfType<FunctionResultContent>().Any(result => result.CallId == "station-list"))
+                    return Respond(new TextContent(StationClarification));
+            }
             if (listTickets && last.Role == ChatRole.User && input == "Mijn tickets")
                 return Respond(new FunctionCallContent("list", "listTickets", new Dictionary<string, object?>()));
             if (listTickets && last.Contents.OfType<FunctionResultContent>().Any(result => result.CallId == "list"))

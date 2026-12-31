@@ -111,8 +111,12 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                $"Morgen: {Day(today.AddDays(1))}. Overmorgen: {Day(today.AddDays(2))}.";
     }
 
-    public Task<string> SearchStations(string query, CancellationToken cancellationToken = default) =>
-        Get($"api/stations?query={Uri.EscapeDataString(query)}", cancellationToken);
+    public Task<string> SearchStations(string query, CancellationToken cancellationToken = default)
+    {
+        if (_turn.Value is { } turn)
+            turn.SearchAttempted = true;
+        return Get($"api/stations?query={Uri.EscapeDataString(query)}", cancellationToken);
+    }
 
     public async Task<string> FindJourneys(
         string from,
