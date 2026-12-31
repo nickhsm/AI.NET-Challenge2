@@ -1613,15 +1613,36 @@ public class ChatCardContractTests
         Assert.Equal(purchases[0], purchases[1]);
     }
 
+    [Theory]
+    [InlineData("Development", "Je chatsessie is gewist.", "Geef je e-mailadres")]
+    [InlineData("Production", "Onbekend commando.", "Er is geen aankoop")]
+    public async Task Clear_ResetsOnlyTheCurrentSessionInDevelopment(string environmentName, string clearReply, string retryReply)
+    {
+        using var model = new ScriptedModel();
+        await using var app = await StartAsync(model, Journeys, purchases: [], environmentName: environmentName);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+        await PostAsync(client, "$login other@example.com", "other");
+
+        var reply = await PostAsync(client, "$clear");
+        Assert.StartsWith(clearReply, reply);
+        if (environmentName == "Production")
+            Assert.Equal(await PostAsync(client, "$unknown"), reply);
+
+        Assert.StartsWith(retryReply, await PostAsync(client, "$retry"));
+        Assert.StartsWith("Er is geen aankoop", await PostAsync(client, "$retry", "other"));
+    }
+
     private static string CardReference(string reply) => ReadCardLines(reply)[1]["Kaart ".Length..];
 
     private static async Task<WebApplication> StartAsync(ScriptedModel model, string journeys,
         List<string>? purchases = null, bool noLateDepartures = false,
         (HttpStatusCode Status, string Body)? purchaseResponse = null, bool filteredOnly = false,
         bool emptyAfter23 = false, string? emptyQuery = null, string? refreshedJourneys = null,
-        bool exactQuery = false, IReadOnlyList<HttpStatusCode>? purchaseFailures = null, int refreshAfterRequests = 1, TimeProvider? time = null, List<string>? requests = null)
+        bool exactQuery = false, IReadOnlyList<HttpStatusCode>? purchaseFailures = null, int refreshAfterRequests = 1, TimeProvider? time = null, List<string>? requests = null,
+        string? environmentName = null)
     {
-        var builder = WebApplication.CreateBuilder();
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environmentName });
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddControllers().AddApplicationPart(typeof(ChatController).Assembly);
         builder.Services.AddTicketServiceChatbot();
