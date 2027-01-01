@@ -160,13 +160,13 @@ internal static class JourneyCardBuilder
         };
     }
 
-    internal static void AddStationPhoto(List<object> body, JourneyPhoto? photo, string endpoint)
+    internal static void AddStationPhoto(List<object> body, JourneyPhoto? photo, string endpoint, string size = "large")
     {
         if (photo is null || HttpsUrl(photo.ImageUrl) is not { } url)
             return;
 
         var altText = photo.Credit is null ? $"Treinafbeelding · {endpoint}" : $"Stationsfoto · {endpoint}";
-        body.Add(new { type = "Image", url, altText, size = "large" });
+        body.Add(new { type = "Image", url, altText, size });
         if (photo.Credit is not { } credit)
             return;
 
