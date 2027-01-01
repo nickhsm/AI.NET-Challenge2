@@ -27,7 +27,7 @@ public class ChatCardContractTests
         var lines = ReadCardLines(await PostAsync(client, "Mijn tickets"));
 
         Assert.Contains(lines, line => line.Contains("019b3f2a-1111-7000-8000-000000000099"));
-        Assert.Contains("1. Lommel → Mol", lines);
+        Assert.Contains("Lommel → Mol", lines);
         Assert.Contains("Reisdatum: 21/12/2026", lines);
     }
 
@@ -41,13 +41,14 @@ public class ChatCardContractTests
 
         using var card = JsonDocument.Parse(await PostAsync(client, "Mijn tickets"));
         var body = card.RootElement.GetProperty("body").EnumerateArray().ToArray();
-        Assert.Equal(new[] { "Je tickets", "1. Lommel → Mol", "Reisdatum: 21/12/2026",
-            "Ticket-ID: 019b3f2a-1111-7000-8000-000000000099" },
+        Assert.Equal(new[] { "Je tickets", "Ticket-ID: 019b3f2a-1111-7000-8000-000000000099",
+            "Lommel → Mol", "Reisdatum: 21/12/2026" },
             body.Select(item => item.GetProperty("text").GetString()));
         Assert.Equal("Large", body[0].GetProperty("size").GetString());
         Assert.Equal("Bolder", body[1].GetProperty("weight").GetString());
         Assert.True(body[1].GetProperty("separator").GetBoolean());
-        Assert.True(body[3].GetProperty("isSubtle").GetBoolean());
+        Assert.Equal("small", body[2].GetProperty("spacing").GetString());
+        Assert.Equal("small", body[3].GetProperty("spacing").GetString());
     }
 
     [Fact]
@@ -548,9 +549,9 @@ public class ChatCardContractTests
         Assert.Equal(30, rows.Length);
         for (var index = 0; index < rows.Length; index += 3)
         {
-            Assert.Equal($"{index / 3 + 1}. Lommel → Mol", rows[index]);
-            Assert.Equal("Reisdatum: 21/12/2026", rows[index + 1]);
-            Assert.Matches(@"^Ticket-ID: [0-9a-f-]{36}$", rows[index + 2]);
+            Assert.Matches(@"^Ticket-ID: [0-9a-f-]{36}$", rows[index]);
+            Assert.Equal("Lommel → Mol", rows[index + 1]);
+            Assert.Equal("Reisdatum: 21/12/2026", rows[index + 2]);
         }
         Assert.Contains($"{1800 - rows.Length / 3} tickets over", lines[^1]);
         Assert.Contains("volgende tickets", lines[^1]);

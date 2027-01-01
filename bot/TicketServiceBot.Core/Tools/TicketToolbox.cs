@@ -48,7 +48,7 @@ public sealed class TicketToolbox
                 var remaining = ordered.Length - index - 1;
                 var suffix = remaining > 0 ? "\n" + RemainingTickets(remaining) : "";
                 var candidate = string.Join("\n", lines.Append(row)) + suffix;
-                var card = ListCard(ordered.AsSpan(offset, index - offset + 1), offset, remaining);
+                var card = ListCard(ordered.AsSpan(offset, index - offset + 1), remaining);
                 if (candidate.Length > JourneyCardBuilder.MaxResponseLength ||
                     (!textOnly && card.Length > JourneyCardBuilder.MaxResponseLength))
                     break;
@@ -64,7 +64,7 @@ public sealed class TicketToolbox
             }
             if (index < ordered.Length)
                 lines.Add(RemainingTickets(ordered.Length - index));
-            return (string.Join("\n", lines), ListCard(ordered.AsSpan(offset, index - offset), offset, ordered.Length - index),
+            return (string.Join("\n", lines), ListCard(ordered.AsSpan(offset, index - offset), ordered.Length - index),
                 index < ordered.Length ? index : null);
         }
         catch (JsonException)
@@ -76,7 +76,7 @@ public sealed class TicketToolbox
     private static string RemainingTickets(int count) =>
         $"{count} tickets over. Typ 'volgende tickets' voor de volgende pagina.";
 
-    private static string ListCard(ReadOnlySpan<Ticket> tickets, int offset, int remaining)
+    private static string ListCard(ReadOnlySpan<Ticket> tickets, int remaining)
     {
         var body = new List<object>
         {
@@ -85,9 +85,9 @@ public sealed class TicketToolbox
         for (var index = 0; index < tickets.Length; index++)
         {
             var ticket = tickets[index];
-            body.Add(new { type = "TextBlock", text = $"{offset + index + 1}. {ticket.From} → {ticket.To}", weight = "Bolder", separator = true, wrap = true });
-            body.Add(new { type = "TextBlock", text = $"Reisdatum: {ticket.Date!.Value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}", wrap = true });
-            body.Add(new { type = "TextBlock", text = $"Ticket-ID: {ticket.Id}", isSubtle = true, wrap = true });
+            body.Add(new { type = "TextBlock", text = $"Ticket-ID: {ticket.Id}", weight = "Bolder", separator = true, wrap = true });
+            body.Add(new { type = "TextBlock", text = $"{ticket.From} → {ticket.To}", spacing = "small", wrap = true });
+            body.Add(new { type = "TextBlock", text = $"Reisdatum: {ticket.Date!.Value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}", spacing = "small", wrap = true });
         }
         if (remaining > 0)
             body.Add(new { type = "TextBlock", text = RemainingTickets(remaining), wrap = true });
