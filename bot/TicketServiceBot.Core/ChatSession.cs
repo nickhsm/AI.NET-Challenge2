@@ -17,6 +17,9 @@ internal sealed class ChatSession(AgentSession agentSession)
     public bool TicketListRequested { get; set; }
     public int TicketListOffset { get; set; }
     public int? TicketListNextOffset { get; set; }
+    public string? TicketListSnapshot { get; set; }
+    public Guid? TicketListAccount { get; set; }
+    public Dictionary<int, ChangeTicket> TicketReferences { get; } = [];
     public bool TicketListTextOnly { get; set; }
     public bool PurchaseTextOnly { get; set; }
     // Keep the original operation ID available for $retry after a chat reset.
@@ -35,6 +38,9 @@ internal sealed class ChatSession(AgentSession agentSession)
         TicketListRequested = false;
         TicketListOffset = 0;
         TicketListNextOffset = null;
+        TicketListSnapshot = null;
+        TicketListAccount = null;
+        TicketReferences.Clear();
         TicketListTextOnly = false;
         PurchaseTextOnly = false;
         TicketChange = null;

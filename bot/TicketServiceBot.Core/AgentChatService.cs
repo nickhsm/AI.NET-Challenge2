@@ -52,16 +52,20 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             }
 
             if (session.TicketChange is not null)
-                return await TicketChangeToolbox.HandleAsync(session, guard, input);
+            {
+                if (!Regex.IsMatch(input, @"\b(mijn|my)\s+tickets\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                    return await TicketChangeToolbox.HandleAsync(session, guard, input);
+                session.TicketChange = null;
+            }
 
             if (session.TicketListNextOffset is { } nextOffset &&
                 (input.Equals("volgende tickets", StringComparison.OrdinalIgnoreCase) ||
                  input.Equals("next tickets", StringComparison.OrdinalIgnoreCase)))
             {
                 session.TicketListOffset = nextOffset;
-                return await RunAccountActionAsync(session,
-                    new PendingAction(TicketToolbox.ToolName, JsonSerializer.SerializeToElement(new { })),
-                    renderTicketCard: true);
+                if (session.AccountId != session.TicketListAccount || session.TicketListSnapshot is null)
+                    return "Vraag je tickets opnieuw op.";
+                return RenderTicketPage(session, new AccountGuard.ToolResult(true, session.TicketListSnapshot), true);
             }
 
             var proposal = session.PurchaseProposal;
@@ -153,6 +157,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             {
                 if (ticketReply?.StartsWith("Je tickets:\n", StringComparison.Ordinal) == true)
                 {
+                    session.TicketReferences.Clear();
                     session.TicketListNextOffset = 0;
                     return TicketListTooLarge + " Typ 'volgende tickets' om de lijst te zien.";
                 }
@@ -243,6 +248,15 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         }
     }
 
+    private static string RenderTicketPage(ChatSession session, AccountGuard.ToolResult result, bool renderTicketCard)
+    {
+        var (text, card, next, displayed) = TicketToolbox.Page(result, session.TicketListOffset, session.TicketListTextOnly);
+        session.TicketListNextOffset = next;
+        for (var index = 0; index < displayed.Length; index++)
+            session.TicketReferences[session.TicketListOffset + index + 1] = displayed[index];
+        return renderTicketCard && !session.TicketListTextOnly && card is not null ? card : text;
+    }
+
     private async Task<string?> ClassifyPurchaseReplyAsync(TicketPurchase ticket, string input, bool pendingProposal = true)
     {
         if (chatClient is null)
@@ -309,6 +323,9 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 session.PurchaseProposal = null;
                 session.TicketChange = null;
                 session.TicketListNextOffset = null;
+                session.TicketListSnapshot = null;
+                session.TicketListAccount = null;
+                session.TicketReferences.Clear();
                 session.Timetable.DisplayedTicket = null;
                 return LoggedOut;
 
@@ -358,6 +375,9 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             {
                 session.TicketChange = null;
                 session.TicketListNextOffset = null;
+                session.TicketListSnapshot = null;
+                session.TicketListAccount = null;
+                session.TicketReferences.Clear();
             }
             session.AccountId = result.AccountId;
             session.AwaitingEmail = false;
@@ -426,9 +446,9 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
         if (action.ToolName == TicketToolbox.ToolName)
         {
-            var (text, card, next) = TicketToolbox.Page(result, session.TicketListOffset, session.TicketListTextOnly);
-            session.TicketListNextOffset = next;
-            return renderTicketCard && !session.TicketListTextOnly && card is not null ? card : text;
+            session.TicketListSnapshot = result.IsSuccess ? result.Payload : null;
+            session.TicketListAccount = result.IsSuccess ? session.AccountId : null;
+            return RenderTicketPage(session, result, renderTicketCard);
         }
 
         if (action.ToolName == TicketChangeToolbox.ListTool)
