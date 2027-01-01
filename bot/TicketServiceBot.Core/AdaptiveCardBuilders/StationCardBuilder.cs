@@ -10,12 +10,16 @@ internal static class StationCardBuilder
         const string departuresTitle = "Vertrektijden";
         const string neighboursTitle = "Geschatte buurstations";
         var departures = station.Departures;
-        var summary = departures.Length switch
+        var summary = (station.DepartureCoverage, departures.Length) switch
         {
-            0 => "Geen vertrekken om te tonen in de komende 24 uur.",
-            1 => "Er vertrekt 1 trein in de komende 24 uur.",
-            _ when station.HasMoreDepartures => $"Dit zijn de eerste {departures.Length} treinen die in de komende 24 uur vertrekken.",
-            _ => $"Dit zijn de {departures.Length} treinen die in de komende 24 uur vertrekken."
+            ("full", 0) => "Geen vertrekken om te tonen in de komende 24 uur.",
+            ("full", 1) => "Er vertrekt 1 trein in de komende 24 uur.",
+            ("full", _) when station.HasMoreDepartures => $"Dit zijn de eerste {departures.Length} treinen die in de komende 24 uur vertrekken.",
+            ("full", _) => $"Dit zijn de {departures.Length} treinen die in de komende 24 uur vertrekken.",
+            ("partial", 0) => "De dienstregeling is maar voor een deel van de komende 24 uur beschikbaar. In dat deel zijn geen vertrekken gevonden.",
+            ("partial", _) => "De dienstregeling is maar voor een deel van de komende 24 uur beschikbaar. Hieronder staan de vertrekken die we kunnen tonen.",
+            (_, 0) => "De dienstregeling is niet beschikbaar voor de komende 24 uur.",
+            _ => "De dienstregeling is niet bevestigd voor de volledige komende 24 uur. Hieronder staan de vertrekken die we kunnen tonen."
         };
         var departureItems = new List<string>();
         foreach (var departure in departures)

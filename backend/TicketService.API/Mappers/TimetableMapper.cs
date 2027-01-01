@@ -16,7 +16,8 @@ public static class TimetableMapper
         photos.FindOrPlaceholder(details.Station.GtfsStopId),
         details.Departures.Select(item => new StationDepartureDto(item.Departure, item.TrainNumber, item.Destination)).ToList(),
         details.HasMoreDepartures,
-        details.EstimatedNeighbours);
+        details.EstimatedNeighbours,
+        details.DepartureCoverage.ToString().ToLowerInvariant());
 
     public static JourneyDto ToJourneyDto(this JourneyResult journey, StationPhotoCatalog photos) => new(
         journey.Date,
