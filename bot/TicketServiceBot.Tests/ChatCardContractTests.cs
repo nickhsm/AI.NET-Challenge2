@@ -1450,6 +1450,40 @@ public class ChatCardContractTests
         Assert.DoesNotContain(lines, line => line.Contains("\"type\":\"AdaptiveCard\""));
     }
 
+    [Fact]
+    public async Task ExactStationAndTickets_WhenLoggedOut_ShowsPlainTextAndReplaysAfterLogin()
+    {
+        using var model = new ScriptedModel(listTickets: true);
+        await using var app = await StartAsync(model, Journeys, new List<string>());
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        var reply = await PostAsync(client, ExactStationDetailsQuestion + " Mijn tickets");
+
+        Assert.False(reply.TrimStart().StartsWith("{"));
+        Assert.Contains("Antwerpen-Luchtbal", reply);
+        Assert.Contains("1234", reply);
+        Assert.Contains("e-mailadres", reply);
+        Assert.Contains("019b3f2a-1111-7000-8000-000000000099", await PostAsync(client, "user@example.com"));
+    }
+
+    [Theory]
+    [InlineData("invalid", "Je tickets konden niet worden opgehaald.")]
+    [InlineData("[]", "Je hebt geen tickets.")]
+    public async Task ExactStationAndTickets_WithTicketOutcome_ShowsPlainText(string tickets, string expected)
+    {
+        using var model = new ScriptedModel(listTickets: true);
+        await using var app = await StartAsync(model, Journeys, new List<string>(), tickets: tickets);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        var reply = await PostAsync(client, ExactStationDetailsQuestion + " Mijn tickets");
+
+        Assert.False(reply.TrimStart().StartsWith("{"));
+        Assert.Contains("Antwerpen-Luchtbal", reply);
+        Assert.Contains("1234", reply);
+        Assert.Contains(expected, reply);
+    }
+
     [Theory]
     [InlineData("full", "[]", "Geen vertrekken om te tonen in de komende 24 uur.")]
     [InlineData("partial", """[{"departure":"2026-12-22T00:20:00","trainNumber":"1234","destination":"Essen"}]""",
@@ -3076,7 +3110,7 @@ public class ChatCardContractTests
         {
             var last = messages.Last();
             if (messages.First().Role == ChatRole.System &&
-                messages.First().Text.StartsWith("Classify whether", StringComparison.Ordinal))
+                messages.First().Text.StartsWith("Classificeer of de reiziger", StringComparison.Ordinal))
                 return Respond(new TextContent(last.Text is "Mijn tickets" or "Show tickets" or "Toon mijn treinkaartjes" ? "list" : "other"));
             if (messages.First().Role == ChatRole.System &&
                 messages.First().Text.StartsWith("Classificeer het antwoord van de reiziger", StringComparison.Ordinal))

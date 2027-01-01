@@ -36,12 +36,12 @@ public sealed class TicketChangeToolbox
             !session.TicketReferences.TryGetValue(number, out var shown) || shown.Revision is null or < 0)
         {
             session.TicketChangeReply = "Kies een getoond ticket uit je laatste ticketlijst. Vraag je tickets zo nodig opnieuw op.";
-            return "The application displays the ticket change result separately.";
+            return "De toepassing toont het resultaat van de ticketwijziging afzonderlijk.";
         }
         if (!string.IsNullOrWhiteSpace(newDate) && !DateOnly.TryParseExact(newDate, "yyyy-MM-dd", out _))
         {
             session.TicketChangeReply = "Geef de nieuwe datum op als yyyy-MM-dd.";
-            return "The application displays the ticket change result separately.";
+            return "De toepassing toont het resultaat van de ticketwijziging afzonderlijk.";
         }
         try
         {
@@ -50,13 +50,13 @@ public sealed class TicketChangeToolbox
             {
                 session.PendingAction = null;
                 session.TicketChangeReply = AgentChatService.LoginPrompt;
-                return "The application displays the ticket change result separately.";
+                return "De toepassing toont het resultaat van de ticketwijziging afzonderlijk.";
             }
             if (!valid)
             {
                 session.TicketReferences.Clear();
                 session.TicketChangeReply = "Het ticket kon niet worden bevestigd of is gewijzigd. Vraag je tickets opnieuw op.";
-                return "The application displays the ticket change result separately.";
+                return "De toepassing toont het resultaat van de ticketwijziging afzonderlijk.";
             }
             if (string.IsNullOrWhiteSpace(newDate))
             {
@@ -79,7 +79,7 @@ public sealed class TicketChangeToolbox
         {
             session.TicketChangeReply = "Het ticket kon niet worden bevestigd. Vraag je tickets opnieuw op.";
         }
-        return "The application displays the ticket change result separately.";
+        return "De toepassing toont het resultaat van de ticketwijziging afzonderlijk.";
     }
 
     private static async Task<bool> IsCurrentAsync(ChatSession session, AccountGuard guard, Guid account, ChangeTicket shown)
