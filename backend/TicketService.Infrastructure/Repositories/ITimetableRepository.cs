@@ -8,7 +8,9 @@ public interface ITimetableRepository
     Task<IReadOnlyList<Station>> SearchStationsAsync(string query, CancellationToken cancellationToken = default);
 
     Task<StationDetailsResult?> FindStationDetailsAsync(
-        string stationName, DateTimeOffset now, CancellationToken cancellationToken = default);
+        string stationName,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<JourneyResult>> FindJourneysAsync(
         string from,

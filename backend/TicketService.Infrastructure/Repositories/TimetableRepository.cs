@@ -46,7 +46,9 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
     }
 
     public async Task<StationDetailsResult?> FindStationDetailsAsync(
-        string stationName, DateTimeOffset now, CancellationToken cancellationToken = default)
+        string stationName,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default)
     {
         var matches = await SearchStationsAsync(stationName, cancellationToken);
         var name = stationName.Trim().Normalize();

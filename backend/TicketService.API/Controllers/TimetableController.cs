@@ -23,7 +23,9 @@ public class TimetableController(ITimetableRepository timetable, StationPhotoCat
 
     [HttpGet("stations/details")]
     public async Task<ActionResult<StationDetailsDto>> StationDetails(
-        string station, DateTimeOffset? now, CancellationToken cancellationToken = default)
+        string station,
+        DateTimeOffset? now,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(station) || now is not { Year: >= 2 and <= 9998 } instant)
             return BadRequest("Provide a station name and a valid current time.");
