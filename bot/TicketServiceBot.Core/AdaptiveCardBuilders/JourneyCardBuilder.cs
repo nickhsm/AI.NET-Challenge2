@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using TicketServiceBot.Core.Models;
 
 namespace TicketServiceBot.Core.AdaptiveCardBuilders;
 

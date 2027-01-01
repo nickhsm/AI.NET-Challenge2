@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using TicketServiceBot.API.Models;
-using TicketServiceBot.Core;
+using TicketServiceBot.Core.Conversation;
 
 namespace TicketServiceBot.API.Controllers;
 

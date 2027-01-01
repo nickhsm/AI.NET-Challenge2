@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 
-namespace TicketServiceBot.Core;
+namespace TicketServiceBot.Core.Conversation;
 
 internal sealed record TimeWindow(
     string? DepartAfter = null,

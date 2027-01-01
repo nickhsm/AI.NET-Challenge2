@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using TicketServiceBot.Core.AdaptiveCardBuilders;
+using TicketServiceBot.Core.Conversation;
 
 namespace TicketServiceBot.Core.Tools;
 

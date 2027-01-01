@@ -47,6 +47,18 @@ Teams ──► GatewayBot (provided, endpoint set by lecturer)
 
 Rules: the bot side holds no business data and the backend holds no chat logic. The bot reaches the backend only through tools. `TicketService` keeps its layered architecture with repository pattern: API, Contracts, Domain, Infrastructure, Shared, Agent.
 
+### Bot Core file placement
+
+When adding or moving C# files under `bot/TicketServiceBot.Core/`, choose the folder by responsibility:
+
+- `Conversation/`: chat handling, session state, and request validation or prompts, including ticket purchase and time-window logic.
+- `Models/`: data-only journey records.
+- `Tools/`: AI-callable tools and their supporting code.
+- `AdaptiveCardBuilders/`: Adaptive Card rendering.
+- Project root: dependency injection and project-wide setup.
+
+Before committing, check every added or moved C# file in the diff against this layout. Match its namespace to its folder, update references, and run `dotnet test bot/TicketServiceBot.slnx`.
+
 ## Repo state
 
 Backend solution: `backend/TicketService.slnx`, projects `TicketService.API`, `Contracts`, `Domain`, `Infrastructure`, `Shared` and `TicketService.Tests` under `backend/`. Bot solution: `bot/TicketServiceBot.slnx`, projects `TicketServiceBot.API` (Teams endpoint) and `TicketServiceBot.Core` (agent, OpenAI, tools). CI runs in `.github/workflows/ci.yml` on every pull request and push to `main`.
