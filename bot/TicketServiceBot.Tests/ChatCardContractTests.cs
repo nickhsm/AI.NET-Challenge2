@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using TicketServiceBot.API;
 using TicketServiceBot.API.Controllers;
 using TicketServiceBot.Core;
 using TicketServiceBot.Core.Conversation;
@@ -470,6 +471,8 @@ public class ChatCardContractTests
     private const string DeparturesAndTickets = "Toon vertrektijden en mijn tickets.";
     private const string StationQuestion = "Welke trein vertrekt uit Brussel naar Mol?";
     private const string StationClarification = "Bedoel je Brussel-Centraal of Brussel-Noord?";
+    private const string StationDetailsQuestion = "Toon het station in Antwerpen.";
+    private const string ExactStationDetailsQuestion = "Toon Antwerpen-Luchtbal.";
     private const string PurchaseAndTickets = "Koop een dagticket van Lommel naar Oostende op 21 december 2026. Toon ook mijn tickets.";
     private const string TicketListTooLarge = "De ticketlijst past niet in dit antwoord. Vraag je tickets afzonderlijk op.";
     private const string TicketTooLarge = "Dit ticket is te groot om te tonen. Neem contact op met de ticketdienst.";
@@ -486,6 +489,67 @@ public class ChatCardContractTests
     private const string SelectionUnverified = "Ik kan de gekozen reis niet verifiëren.";
     private const string NoDepartures = "Ik kon de gekozen reis niet bevestigen omdat de bijgewerkte zoekopdracht geen passende vertrektijden opleverde.";
     private const string SelectionUnconfirmed = "Ik kon de gekozen reis niet bevestigen op basis van de bijgewerkte vertrektijden.";
+
+    [Theory]
+    [InlineData("{}", "SessionId", "Een sessie-ID is verplicht.", "Message", "Een bericht is verplicht.")]
+    [InlineData("", "", "Een aanvraagtekst is verplicht.", "request", "De aanvraag is verplicht.")]
+    [InlineData("{", "$", "De aanvraag bevat ongeldige JSON.", "request", "De aanvraag is verplicht.")]
+    [InlineData("""{"sessionId":"probe","message":42}""", "$.message", "De aanvraag bevat ongeldige JSON.", "request", "De aanvraag is verplicht.")]
+    public async Task InvalidChatRequest_ReturnsDutchValidationProblem(
+        string body, string key, string message, string secondKey, string secondMessage)
+    {
+        using var model = new ScriptedModel();
+        await using var app = await StartAsync(model, Journeys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        using var response = await client.PostAsync("/api/chat", new StringContent(body, Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(400, problem.RootElement.GetProperty("status").GetInt32());
+        Assert.Equal("De aanvraag bevat één of meer validatiefouten.", problem.RootElement.GetProperty("title").GetString());
+        var errors = problem.RootElement.GetProperty("errors");
+        Assert.Equal(2, errors.EnumerateObject().Count());
+        Assert.Equal(message, Assert.Single(errors.GetProperty(key).EnumerateArray()).GetString());
+        Assert.Equal(secondMessage, Assert.Single(errors.GetProperty(secondKey).EnumerateArray()).GetString());
+    }
+
+    [Fact]
+    public async Task EnglishGreeting_UsesDutchModelInstructionsAndReturnsTheDutchReply()
+    {
+        using var model = new ScriptedModel();
+        await using var app = await StartAsync(model, Journeys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Equal("Hallo!", await PostAsync(client, "Hello"));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, "Ticket gewijzigd:")]
+    [InlineData(HttpStatusCode.Conflict,
+        "Het ticket of de dienstregeling is mogelijk gewijzigd. Er is geen wijziging bevestigd; begin opnieuw.")]
+    public async Task EnglishTicketChange_ReturnsDutchApplicationReplies(HttpStatusCode status, string outcome)
+    {
+        const string tickets = """
+            [{"id":"019b3f2a-1111-7000-8000-000000000099","from":"Lommel","to":"Mol","date":"2026-12-21","revision":0}]
+            """;
+        using var model = new ScriptedModel(changeTicket: true);
+        await using var app = await StartAsync(model, Journeys, new List<string>(), tickets: tickets, ticketChangeStatus: status);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Equal("Geef je e-mailadres op om in te loggen.", await PostAsync(client, "Change my ticket"));
+        Assert.StartsWith("Kies een ticket op nummer:", await PostAsync(client, "user@example.com"));
+        var preview = ReadCardLines(await PostAsync(client, "1"));
+        Assert.Contains("Huidige reisdatum: 2026-12-21", preview);
+        Assert.Contains("Nieuwe reisdatum: 2026-12-28", preview);
+        Assert.Equal("Bevestigen? (ja/nee)", preview[^1]);
+        Assert.Equal("Antwoord met ja of nee.", await PostAsync(client, "Please continue"));
+        var result = await PostAsync(client, "yes");
+        if (status == HttpStatusCode.OK)
+            Assert.Equal("Ticket gewijzigd", ReadCardLines(result)[0]);
+        else
+            Assert.StartsWith(outcome, result);
+    }
 
     [Theory]
     [InlineData("$logout")]
@@ -1324,6 +1388,141 @@ public class ChatCardContractTests
         var reply = await PostAsync(client, number);
 
         Assert.Contains(train, ReadCardLines(reply));
+    }
+
+    [Fact]
+    public async Task ReplyingWithAStationNumber_UsesTheDisplayedOrderAndClosesTheList()
+    {
+        using var model = new ScriptedModel(selectJourney: false);
+        await using var app = await StartAsync(model, Journeys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Contains("Vertrektijden", ReadCardLines(await PostAsync(client, CardRequest)));
+        var choices = await PostAsync(client, StationDetailsQuestion);
+        Assert.Contains("4. Antwerpen-Luchtbal", choices);
+        Assert.Contains("Kies een stationsnummer", await PostAsync(client, "99"));
+
+        var reply = await PostAsync(client, "4");
+        var lines = ReadCardLines(reply);
+        Assert.Equal("Antwerpen-Luchtbal", lines[0]);
+        Assert.Contains("Er vertrekt 1 trein in de komende 24 uur.", lines);
+        Assert.Contains("- Morgen 00:20 · Trein 1234 · Essen", lines);
+        Assert.Contains("Geschatte buurstations", lines);
+        Assert.Contains("- Antwerpen-Centraal\n- Noorderkempen", lines);
+        using var card = JsonDocument.Parse(reply);
+        var body = card.RootElement.GetProperty("body");
+        foreach (var title in new[] { "Vertrektijden", "Geschatte buurstations" })
+        {
+            var heading = Assert.Single(body.EnumerateArray(),
+                item => item.TryGetProperty("text", out var text) && text.ValueEquals(title));
+            Assert.Equal("Medium", heading.GetProperty("size").GetString());
+            Assert.Equal("Bolder", heading.GetProperty("weight").GetString());
+        }
+        var image = Assert.Single(body.EnumerateArray(),
+            item => item.GetProperty("type").ValueEquals("Image"));
+        Assert.Equal("https://example.com/station.png", image.GetProperty("url").GetString());
+        Assert.Equal("stretch", image.GetProperty("size").GetString());
+        Assert.Contains("Kies", await PostAsync(client, "4"));
+    }
+
+    [Fact]
+    public async Task ExactStationRequest_OpensTheStationWithoutASelection()
+    {
+        using var model = new ScriptedModel();
+        await using var app = await StartAsync(model, Journeys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Equal("Antwerpen-Luchtbal", ReadCardLines(await PostAsync(client, ExactStationDetailsQuestion))[0]);
+    }
+
+    [Fact]
+    public async Task ExactStationAndTicketList_ShowTicketTextInsideStationCard()
+    {
+        using var model = new ScriptedModel(listTickets: true);
+        await using var app = await StartAsync(model, Journeys, new List<string>());
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        var lines = ReadCardLines(await PostAsync(client, ExactStationDetailsQuestion + " Mijn tickets"));
+
+        Assert.Equal("Antwerpen-Luchtbal", lines[0]);
+        Assert.Contains(lines, line => line.Contains("019b3f2a-1111-7000-8000-000000000099"));
+        Assert.DoesNotContain(lines, line => line.Contains("\"type\":\"AdaptiveCard\""));
+    }
+
+    [Theory]
+    [InlineData("full", "[]", "Geen vertrekken om te tonen in de komende 24 uur.")]
+    [InlineData("partial", """[{"departure":"2026-12-22T00:20:00","trainNumber":"1234","destination":"Essen"}]""",
+        "De dienstregeling is maar voor een deel van de komende 24 uur beschikbaar.")]
+    [InlineData("unavailable", "[]", "De dienstregeling is niet beschikbaar voor de komende 24 uur.")]
+    public async Task StationCard_ExplainsDepartureCoverage(string coverage, string departures, string expected)
+    {
+        using var model = new ScriptedModel();
+        await using var app = await StartAsync(model, Journeys, stationDetails: $$"""
+            {"name":"Antwerpen-Luchtbal","photo":{"imageUrl":"https://example.com/station.png"},
+             "departures":{{departures}},"hasMoreDepartures":false,"estimatedNeighbours":[],"departureCoverage":"{{coverage}}"}
+            """);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        var lines = ReadCardLines(await PostAsync(client, ExactStationDetailsQuestion));
+
+        Assert.Contains(lines, line => line.StartsWith(expected, StringComparison.Ordinal));
+        if (coverage == "partial")
+            Assert.Contains("- Morgen 00:20 · Trein 1234 · Essen", lines);
+    }
+
+    [Fact]
+    public async Task NumberedJourneyClarification_ContinuesTheJourneyWithTheSelectedStation()
+    {
+        using var model = new ScriptedModel(numberedStationClarification: true);
+        var requests = new List<string>();
+        await using var app = await StartAsync(model, Journeys, requests: requests);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Contains("2. Brussel-Noord", await PostAsync(client, StationQuestion));
+        Assert.Contains("Kies een stationsnummer", await PostAsync(client, "0"));
+        Assert.Empty(requests);
+
+        Assert.Contains("Vertrektijden", ReadCardLines(await PostAsync(client, "2")));
+        Assert.Contains("from=Brussel-Noord&to=Mol", Assert.Single(requests));
+    }
+
+    [Theory]
+    [InlineData("Brussel-Noord", "2026-12-21", true, "")]
+    [InlineData("Brussel-Noord", "2026-12-21", true, " op 21 december 2026")]
+    [InlineData("Brussel-Centraal", "2026-12-21", false, " op 21 december 2026")]
+    [InlineData("Brussel-Noord", "2026-12-22", false, " op 21 december 2026")]
+    public async Task NumberedPurchaseClarification_RequiresConfirmationOfTheSelectedStationAndOriginalDate(
+        string searchFrom, string searchDate, bool canConfirm, string dateWording)
+    {
+        using var model = new ScriptedModel(numberedStationClarification: true, searchDate: searchDate,
+            clarifiedFrom: searchFrom);
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        Assert.Contains("2. Brussel-Noord", await PostAsync(client, "Koop een dagticket van Brussel naar Mol" + dateWording));
+        var reply = await PostAsync(client, "2");
+        Assert.Empty(purchases);
+
+        if (!canConfirm)
+        {
+            Assert.DoesNotContain("Wil je dit dagticket kopen?", reply);
+            Assert.Equal(TicketPurchase.OptInPrompt, await PostAsync(client, "Ik bevestig"));
+            Assert.Empty(purchases);
+            return;
+        }
+
+        var proposal = ReadCardLines(reply);
+        Assert.Contains("Brussel-Noord → Mol", proposal);
+        Assert.Contains("Reisdatum: 21/12/2026", proposal);
+        Assert.Contains("Wil je dit dagticket kopen?", proposal);
+        await PostAsync(client, "Ik bevestig");
+        using var purchase = JsonDocument.Parse(Assert.Single(purchases));
+        Assert.Equal("Brussel-Noord", purchase.RootElement.GetProperty("from").GetString());
+        Assert.Equal("Mol", purchase.RootElement.GetProperty("to").GetString());
+        Assert.Equal("2026-12-21", purchase.RootElement.GetProperty("date").GetString());
     }
 
     [Fact]
@@ -2701,16 +2900,18 @@ public class ChatCardContractTests
         (HttpStatusCode Status, string Body)? purchaseResponse = null, bool filteredOnly = false,
         bool emptyAfter23 = false, string? emptyQuery = null, string? refreshedJourneys = null,
         bool exactQuery = false, IReadOnlyList<HttpStatusCode>? purchaseFailures = null, int refreshAfterRequests = 1, TimeProvider? time = null, List<string>? requests = null,
-        string? environmentName = null, string? tickets = null, Func<string>? currentTickets = null)
+        string? environmentName = null, string? tickets = null, HttpStatusCode? ticketChangeStatus = null,
+        string? stationDetails = null, Func<string>? currentTickets = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environmentName });
         builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.Services.AddControllers().AddApplicationPart(typeof(ChatController).Assembly);
+        builder.Services.AddChatControllers().AddApplicationPart(typeof(ChatController).Assembly);
         builder.Services.AddTicketServiceChatbot();
         builder.Services.AddSingleton<TimeProvider>(time ?? new FixedTimeProvider(DateTimeOffset.Parse("2026-12-21T10:00:00+01:00")));
         builder.Services.AddSingleton<IChatClient>(model);
         builder.Services.AddSingleton(new HttpClient(new TimetableBackend(journeys, purchases, noLateDepartures,
-            purchaseResponse, filteredOnly, emptyAfter23, emptyQuery, refreshedJourneys, exactQuery, purchaseFailures, refreshAfterRequests, requests, tickets, currentTickets))
+            purchaseResponse, filteredOnly, emptyAfter23, emptyQuery, refreshedJourneys, exactQuery, purchaseFailures,
+            refreshAfterRequests, requests, tickets, ticketChangeStatus, stationDetails, currentTickets))
         {
             BaseAddress = new Uri("http://timetable")
         });
@@ -2736,7 +2937,9 @@ public class ChatCardContractTests
 
     private sealed class TimetableBackend(string journeys, List<string>? purchases, bool noLateDepartures,
         (HttpStatusCode Status, string Body)? purchaseResponse, bool filteredOnly, bool emptyAfter23,
-        string? emptyQuery, string? refreshedJourneys, bool exactQuery, IReadOnlyList<HttpStatusCode>? purchaseFailures, int refreshAfterRequests, List<string>? requests, string? tickets, Func<string>? currentTickets) : HttpMessageHandler
+        string? emptyQuery, string? refreshedJourneys, bool exactQuery, IReadOnlyList<HttpStatusCode>? purchaseFailures,
+        int refreshAfterRequests, List<string>? requests, string? tickets, HttpStatusCode? ticketChangeStatus,
+        string? stationDetails, Func<string>? currentTickets) : HttpMessageHandler
     {
         private int _requests;
 
@@ -2747,9 +2950,31 @@ public class ChatCardContractTests
             {
                 case "/api/stations":
                     Assert.Equal(HttpMethod.Get, request.Method);
+                    if (request.RequestUri.Query.Contains("Antwerpen-Luchtbal"))
+                        return new HttpResponseMessage(HttpStatusCode.OK)
+                        { Content = new StringContent("""[{"name":"Antwerpen-Luchtbal"}]""") };
+                    if (request.RequestUri.Query.Contains("Antwerpen"))
+                        return new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = new StringContent("""
+                                [{"name":"Antwerpen-Zuid"},{"name":"Antwerpen-Centraal"},
+                                 {"name":"Antwerpen-Berchem"},{"name":"Antwerpen-Luchtbal"}]
+                                """)
+                        };
                     Assert.Contains("Brussel", request.RequestUri.Query);
                     return new HttpResponseMessage(HttpStatusCode.OK)
                     { Content = new StringContent("""[{"name":"Brussel-Centraal"},{"name":"Brussel-Noord"}]""") };
+                case "/api/stations/details":
+                    Assert.Contains("station=Antwerpen-Luchtbal", request.RequestUri.Query);
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(stationDetails ?? """
+                            {"name":"Antwerpen-Luchtbal","photo":{"imageUrl":"https://example.com/station.png"},
+                             "departures":[{"departure":"2026-12-22T00:20:00","trainNumber":"1234","destination":"Essen"}],
+                             "hasMoreDepartures":false,"estimatedNeighbours":["Antwerpen-Centraal","Noorderkempen"],
+                             "departureCoverage":"full"}
+                            """)
+                    };
                 case "/api/journeys":
                     Assert.Equal(HttpMethod.Get, request.Method);
                     Assert.Null(request.Headers.Authorization);
@@ -2788,6 +3013,15 @@ public class ChatCardContractTests
                     var buyer = login.Contains("other@example.com") ? "019b3f2a-1111-7000-8000-000000000002" : accountId;
                     return new HttpResponseMessage(HttpStatusCode.OK)
                     { Content = new StringContent($$"""{"accountId":"{{buyer}}"}""") };
+                case "/api/tickets/019b3f2a-1111-7000-8000-000000000099" when ticketChangeStatus is { } changeStatus:
+                    Assert.Equal(HttpMethod.Patch, request.Method);
+                    Assert.Equal("Bearer " + accountId, request.Headers.Authorization?.ToString());
+                    return new HttpResponseMessage(changeStatus)
+                    {
+                        Content = new StringContent(changeStatus == HttpStatusCode.OK
+                            ? """{"id":"019b3f2a-1111-7000-8000-000000000099","from":"Lommel","to":"Mol","date":"2026-12-28","revision":1}"""
+                            : """{"title":"ticket-changed","detail":"The ticket changed before the request was applied."}""")
+                    };
                 case "/api/tickets" when purchases is not null:
                     if (request.Method == HttpMethod.Get)
                     {
@@ -2826,7 +3060,8 @@ public class ChatCardContractTests
         string? firstDepartAfter = null, string? refreshDepartAfter = null, bool firstDateOmitted = false,
         bool lowercaseRefresh = false, int departureCardsBeforeSelection = 1,
         string? secondPurchaseDepartAfter = null, bool listTickets = false, bool blankTicketJourneyReply = false,
-        bool changeTicket = false, bool failChangeTurn = false) : IChatClient
+        bool changeTicket = false, bool failChangeTurn = false, bool numberedStationClarification = false,
+        string clarifiedFrom = "Brussel-Noord") : IChatClient
     {
         private string? _searchId;
         private int _refreshSearches;
@@ -2844,7 +3079,7 @@ public class ChatCardContractTests
                 messages.First().Text.StartsWith("Classify whether", StringComparison.Ordinal))
                 return Respond(new TextContent(last.Text is "Mijn tickets" or "Show tickets" or "Toon mijn treinkaartjes" ? "list" : "other"));
             if (messages.First().Role == ChatRole.System &&
-                messages.First().Text.StartsWith("Classify the traveller's response", StringComparison.Ordinal))
+                messages.First().Text.StartsWith("Classificeer het antwoord van de reiziger", StringComparison.Ordinal))
             {
                 Assert.Equal(ChatToolMode.None, options?.ToolMode);
                 Assert.True(options?.Tools is null or { Count: 0 });
@@ -2877,6 +3112,14 @@ public class ChatCardContractTests
                 message.Contents.OfType<FunctionResultContent>().Any(result =>
                     result.Result?.ToString()?.Contains("019b3f2a-1111-7000-8000-000000000099") == true));
             var input = messages.Last(message => message.Role == ChatRole.User).Text;
+            if (input == ExactStationDetailsQuestion + " Mijn tickets")
+            {
+                if (last.Role == ChatRole.User)
+                    return Respond(new FunctionCallContent("details", "showStation",
+                        new Dictionary<string, object?> { ["query"] = "Antwerpen-Luchtbal" }));
+                if (last.Contents.OfType<FunctionResultContent>().Any(result => result.CallId == "details"))
+                    return Respond(new FunctionCallContent("list", "listTickets", new Dictionary<string, object?>()));
+            }
             if (input.StartsWith("Change ticket ", StringComparison.Ordinal))
             {
                 if (last.Role == ChatRole.User)
@@ -2888,6 +3131,18 @@ public class ChatCardContractTests
                 if (last.Contents.OfType<FunctionResultContent>().Any(result => result.CallId == "reference"))
                     return Respond(new TextContent("De wijziging wordt getoond."));
             }
+            if (input == "Hello")
+            {
+                const string dutchInstruction = "Antwoord altijd in het Nederlands, ook als de gebruiker een andere taal gebruikt.";
+                Assert.True(options?.Instructions?.Contains(dutchInstruction, StringComparison.Ordinal) == true ||
+                    messages.Any(message => message.Role == ChatRole.System && message.Text.Contains(dutchInstruction, StringComparison.Ordinal)));
+                return Respond(new TextContent(greeting));
+            }
+            if (input is StationDetailsQuestion or ExactStationDetailsQuestion)
+                return last.Role == ChatRole.User
+                    ? Respond(new FunctionCallContent("details", "showStation",
+                        new Dictionary<string, object?> { ["query"] = input == StationDetailsQuestion ? "Antwerpen" : "Antwerpen-Luchtbal" }))
+                    : Respond(new TextContent("Kies een station."));
             if (changeTicket && input == "Change my ticket")
             {
                 if (last.Role == ChatRole.User)
@@ -2902,16 +3157,30 @@ public class ChatCardContractTests
                     return Respond(new TextContent("De opties worden getoond."));
                 }
             }
-            if (input.StartsWith(StationQuestion, StringComparison.Ordinal))
+            var stationPurchase = input.StartsWith("Koop een dagticket van Brussel naar Mol", StringComparison.Ordinal);
+            if (stationPurchase || input.StartsWith(StationQuestion, StringComparison.Ordinal))
             {
+                if (input.Contains("Gekozen station voor Brussel: Brussel-Noord."))
+                {
+                    if (last.Role == ChatRole.User)
+                        return Respond(new FunctionCallContent("clarified", "findJourneys",
+                            new Dictionary<string, object?> { ["from"] = clarifiedFrom, ["to"] = "Mol", ["date"] = searchDate }));
+                    if (stationPurchase && last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "clarified" } clarified)
+                    {
+                        using var clarifiedSearch = JsonDocument.Parse(clarified.Result!.ToString()!);
+                        return Respond(Buy("clarified-buy", clarifiedSearch.RootElement.GetProperty("searchId").GetString()));
+                    }
+                    return Respond(new TextContent(""));
+                }
+
                 if (last.Role == ChatRole.User)
                     return Respond(new FunctionCallContent("station", "searchStations",
-                        new Dictionary<string, object?> { ["query"] = "Brussel" }));
+                        new Dictionary<string, object?> { ["query"] = "Brussel", ["offerChoice"] = numberedStationClarification }));
                 if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault(result => result.CallId == "station") is { } station)
                 {
                     Assert.Contains("Brussel-Centraal", station.Result!.ToString());
                     Assert.Contains("Brussel-Noord", station.Result.ToString());
-                    return input == StationQuestion
+                    return input == StationQuestion || stationPurchase
                         ? Respond(new TextContent(StationClarification))
                         : Respond(new FunctionCallContent("station-list", "listTickets", new Dictionary<string, object?>()));
                 }
@@ -3030,7 +3299,7 @@ public class ChatCardContractTests
                 .FirstOrDefault(content => content.CallId is "show" or "reuse" or "search-again" or "show-invalid");
             if (shown?.CallId == "search-again")
                 return Respond(new TextContent(DepartureAnswer));
-            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("will show") == true)
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("De bot toont") == true)
             {
                 if (listTickets && input.StartsWith(JourneyAndTickets, StringComparison.Ordinal))
                     return Respond(new FunctionCallContent("list", "listTickets", new Dictionary<string, object?>()));
@@ -3042,22 +3311,22 @@ public class ChatCardContractTests
                     : cardOnlyReply));
             }
 
-            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("no departures match", StringComparison.OrdinalIgnoreCase) == true)
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("Geen vertrektijden passen", StringComparison.OrdinalIgnoreCase) == true)
                 return Respond(new TextContent(""));
 
             if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("no longer available") == true)
                 return Respond(new TextContent(cardOnlyReply));
 
-            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("ask for clarification") == true)
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("Vraag welke kaart de reiziger bedoelt") == true)
                 return Respond(new TextContent(Clarification));
 
-            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("card has expired") == true)
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("vertrekkaart is verlopen") == true)
                 return Respond(new TextContent(CardExpired));
 
-            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("could not be verified") == true)
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("kon niet worden geverifieerd") == true)
                 return Respond(new TextContent(SelectionUnverified));
 
-            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("valid journey number") == true)
+            if (shown?.CallId == "show" && shown.Result?.ToString()?.Contains("geldig reisnummer") == true)
                 return Respond(new TextContent("Kies een geldig reisnummer van de eerdere kaart."));
 
             if (shown?.CallId == "show-invalid")
@@ -3065,7 +3334,7 @@ public class ChatCardContractTests
 
             return Respond(new TextContent(shown?.CallId == "reuse"
                 ? ModelCard
-                : shown?.Result?.ToString()?.Contains("no valid station details") == true
+                : shown?.Result?.ToString()?.Contains("geen geldige stationsgegevens") == true
                     ? "Ik kan het traject niet tonen."
                     : greeting));
         }

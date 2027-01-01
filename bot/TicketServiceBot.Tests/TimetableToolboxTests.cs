@@ -244,7 +244,7 @@ public class TimetableToolboxTests
 
         var body = await Toolbox(handler).FindJourneys("Lommel", "Antwerpen", "2026-12-21");
 
-        Assert.Contains("unreachable", body);
+        Assert.Contains("niet bereikbaar", body);
     }
 
     [Theory]
@@ -255,7 +255,7 @@ public class TimetableToolboxTests
         var handler = new GatedJourneyHandler(holdNarrow: broadCompletesFirst);
         var toolbox = Toolbox(handler);
 
-        var result = await toolbox.RunJourneyTurnAsync(async () =>
+        var result = await toolbox.RunTimetableTurnAsync(async () =>
         {
             var narrow = toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-21", departAfter: "23:00");
             var broad = toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-21", departAfter: "08:00");
@@ -280,7 +280,7 @@ public class TimetableToolboxTests
         var handler = new GatedJourneyHandler(holdNarrow: broadCompletesFirst, holdBroad: !broadCompletesFirst);
         var toolbox = Toolbox(handler);
 
-        var result = await toolbox.RunJourneyTurnAsync(async () =>
+        var result = await toolbox.RunTimetableTurnAsync(async () =>
         {
             var broad = toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-21", departAfter: "08:00");
             var narrow = toolbox.FindJourneys("Lommel", "Antwerpen-Centraal", "2026-12-21", departAfter: "23:00");

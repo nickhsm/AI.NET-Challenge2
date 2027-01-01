@@ -71,14 +71,19 @@ internal sealed record TicketPurchase(
         "Wil je dit dagticket kopen?";
 
     // shortcut: binds explicit Dutch/English route and date wording; unparsed phrasings fall back to the model's search.
-    public bool MatchesRequest(string input)
+    public bool MatchesRequest(string input, StationSelection[]? selections = null)
     {
         var routeText = TimeWindow.WithoutExpressions(input);
         var route = MatchRoute(routeText);
         if (route.Success &&
-            (!StationMatches(route.Groups["from"].Value, From) || !StationMatches(route.Groups["to"].Value, To)))
+            (!StationMatches(route.Groups["from"].Value, From, selections) ||
+             !StationMatches(route.Groups["to"].Value, To, selections)))
             return false;
         if (!route.Success && RouteWords.IsMatch(routeText))
+            return false;
+        if (selections is not null && selections.Any(selection =>
+                !StringComparer.OrdinalIgnoreCase.Equals(selection.Name, From) &&
+                !StringComparer.OrdinalIgnoreCase.Equals(selection.Name, To)))
             return false;
 
         var dates = ParseDates(input);
@@ -223,9 +228,14 @@ internal sealed record TicketPurchase(
         ["december"] = 12
     };
 
-    private static bool StationMatches(string stated, string actual)
+    private static bool StationMatches(string stated, string actual, StationSelection[]? selections)
     {
         var expected = NormalizeStation(stated);
+        var selected = selections?.LastOrDefault(selection =>
+            StringComparer.OrdinalIgnoreCase.Equals(NormalizeStation(selection.Query), expected));
+        if (selected is not null)
+            return StringComparer.OrdinalIgnoreCase.Equals(selected.Name, actual);
+
         var actualName = NormalizeStation(actual);
         return string.Equals(actualName, expected, StringComparison.OrdinalIgnoreCase) ||
                actualName.StartsWith(expected + " ", StringComparison.OrdinalIgnoreCase);

@@ -24,5 +24,7 @@ public sealed class StationPhotoCatalog
         return entry is null ? Placeholder : new StationPhotoDto(ImageBaseUrl + entry.FileName, entry.Credit);
     }
 
+    public StationPhotoDto FindOrPlaceholder(string gtfsStopId) => Find(gtfsStopId) ?? Placeholder;
+
     private sealed record Entry(string FileName, StationPhotoCreditDto Credit);
 }

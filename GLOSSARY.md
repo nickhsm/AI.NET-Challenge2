@@ -12,6 +12,12 @@ _Avoid_: schedule, data, GTFS files
 A place travellers name as an origin or destination, such as Lommel or Antwerpen-Centraal.
 _Avoid_: stop, city, location
 
+**Neighbouring station**:
+A current passenger **Station** directly connected to another by railway track, with no other current passenger **Station** in between. A station still counts on days with no passenger service.
+
+**Estimated neighbouring station**:
+A **Station** that appears immediately before or after another **Station** on at least one scheduled passenger **Trip** by rail. This is a timetable-based heuristic, not a representation of real-world track connections: an express **Trip** can skip an intermediate station, and tracks without scheduled service can be missed.
+
 **Platform**:
 A track within a **Station** where trains stop. A **Station** has several.
 _Avoid_: track, berth, quay
@@ -23,6 +29,9 @@ _Avoid_: service, connection, train, run
 **StopTime**:
 The scheduled arrival and departure of one **Trip** at one **Platform**.
 _Avoid_: call, stop
+
+**Upcoming departures**:
+Scheduled **Trips** a traveller can board at a **Station**, in order of departure from **Now**.
 
 **Service**:
 The calendar identity of a **Trip**, saying which dates it runs.
