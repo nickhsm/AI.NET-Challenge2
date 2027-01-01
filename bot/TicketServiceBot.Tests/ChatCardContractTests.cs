@@ -147,6 +147,43 @@ public class ChatCardContractTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailedAccountSwitch_ReplacementOfferSupersedesPausedOffer(bool fromJourney)
+    {
+        var purchases = new List<string>();
+        using var model = new ScriptedModel();
+        await using var app = await StartAsync(model, Journeys, purchases, accounts: new DemoAccountFixture());
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, "$login user@example.com");
+        var oldOffer = await PostAsync(client, ConditionalPurchase + " after 08:00");
+        Assert.Contains("08:00", oldOffer);
+        Assert.Contains("Wil je dit dagticket kopen?", oldOffer);
+        await PostAsync(client, "$login offline@example.com");
+
+        string replacement;
+        if (fromJourney)
+        {
+            await PostAsync(client, CardRequest);
+            replacement = await PostAsync(client, "ik wil deze kopen");
+            Assert.DoesNotContain("08:00", replacement);
+        }
+        else
+        {
+            replacement = await PostAsync(client, ConditionalPurchase);
+            Assert.DoesNotContain("08:00", replacement);
+        }
+
+        Assert.Contains("Wil je dit dagticket kopen?", replacement);
+        Assert.Empty(purchases);
+        Assert.StartsWith("Dagticket ticket-1 gekocht:", await PostAsync(client, "Ik bevestig"));
+        using var purchase = JsonDocument.Parse(Assert.Single(purchases));
+        Assert.False(purchase.RootElement.TryGetProperty("departAfter", out var departAfter) &&
+            departAfter.ValueKind != JsonValueKind.Null);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task DemoAccount_NaturalSignInUsesTheSelectedAccountOnlyInTheCurrentChat(bool oneTurn)

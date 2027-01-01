@@ -122,6 +122,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                     if (session.Timetable.DisplayedTicketHasMultipleDates)
                         return "Kies een reisnummer om een ticket te kopen.";
                     session.Timetable.DisplayedTicket = null;
+                    session.PurchaseAwaitingSignIn = null;
                     session.PurchaseProposal = displayedTicket;
                     return displayedTicket.ProposalPrompt();
                 }
@@ -161,6 +162,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
             if (reply.Purchase is { } purchase)
             {
+                session.PurchaseAwaitingSignIn = null;
                 if (purchase.IsPurchaseCommand(input, requireExactItinerary: true))
                     return await BuyAsync(session, purchase);
 
