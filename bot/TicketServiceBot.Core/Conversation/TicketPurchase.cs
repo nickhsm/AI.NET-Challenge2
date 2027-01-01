@@ -99,6 +99,8 @@ internal sealed record TicketPurchase(
             (!StationMatches(route.Groups["from"].Value, From) ||
              !StationMatches(route.Groups["to"].Value, To)))
             return false;
+        if (HasModifiedWeekday(input))
+            return false;
         if (DatePattern.IsMatch(input))
             return ReadExplicitDate(input) == Date;
         return !UnresolvedDatePattern.IsMatch(input) || ResolvePlainWeekday(input, Date) == Date;
@@ -289,14 +291,18 @@ internal sealed record TicketPurchase(
     private static readonly string[] DutchWeekdays =
         ["zondag", "maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag"];
 
+    private const string DateUnits = "dag(?:en)?|week|weken|maand(?:en)?|jaar|jaren|days?|weeks?|months?|years?";
     private static readonly Regex WeekdayModifier = new(
-        @"\b(?:volgende|komende|aanstaande|vorige|deze|next|this|last|coming)\s+$", IntentOptions);
-
-    private static readonly Regex WeekdayOffset = new(
-        $@"\b(?:{Weekdays})\s+(?:over|in)\s+(?:\d|(?:\p{{L}}+\s+)+(?:dag(?:en)?|week|weken|maand(?:en)?|jaar|jaren|days?|weeks?|months?|years?)\b)",
+        $@"\b(?:(?:volgende|komende|aanstaande|vorige|deze|next|this|last|coming|elke|every)\s+|(?:{DateUnits})(?:\s+(?:later|erna|daarna|geleden|after|ago|from now))?(?:\s+(?:op|on))?\s+)$",
         IntentOptions);
 
-    public static bool HasWeekdayOffset(string input) => WeekdayOffset.IsMatch(input);
+    private static readonly Regex WeekdaySuffix = new(
+        $@"^\s*,?\s*(?:(?:of|or|later|erna|daarna|volgende|next)\b|(?:in|over)\s+(?:[\p{{L}}\d]+\s+)*(?:{DateUnits})\b|(?:[\p{{L}}\d]+\s+){{0,3}}(?:{DateUnits})\s+(?:later|erna|daarna|geleden|after|ago|from now)\b)",
+        IntentOptions);
+
+    public static bool HasModifiedWeekday(string input) =>
+        UnresolvedDatePattern.Matches(input).Any(match => ReadWeekday(match.Value) is not null &&
+            (WeekdayModifier.IsMatch(input[..match.Index]) || WeekdaySuffix.IsMatch(input[(match.Index + match.Length)..])));
 
     public static DateOnly? ResolvePlainWeekday(string input, DateOnly today)
     {
@@ -304,11 +310,10 @@ internal sealed record TicketPurchase(
         if (DatePattern.IsMatch(input) || dates.Count != 1)
             return null;
 
-        var match = dates[0];
-        if (WeekdayModifier.IsMatch(input[..match.Index]) || HasWeekdayOffset(input))
+        if (HasModifiedWeekday(input))
             return null;
 
-        return ReadWeekday(match.Value) is { } weekday
+        return ReadWeekday(dates[0].Value) is { } weekday
             ? today.AddDays(((int)weekday - (int)today.DayOfWeek + 7) % 7)
             : null;
     }

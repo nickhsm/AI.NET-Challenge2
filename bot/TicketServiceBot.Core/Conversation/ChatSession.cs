@@ -58,6 +58,7 @@ internal sealed class ChatSession(AgentSession agentSession)
 }
 
 internal sealed record PurchaseDraft(string Request, DateOnly? Date, TimeWindow? Window,
-    bool NeedsDateClarification, string? TimePrompt, bool RequestSkipped);
+    bool NeedsDateClarification, string? TimePrompt, bool RequestSkipped,
+    (TicketPurchase Ticket, PurchaseReply Kind)? Revision = null);
 
 internal sealed record PendingAction(string ToolName, JsonElement Arguments, bool OutcomeUnknown = false, bool TextOnly = false);

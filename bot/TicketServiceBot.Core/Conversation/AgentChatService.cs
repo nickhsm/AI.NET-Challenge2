@@ -165,13 +165,15 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 number is null && !TicketPurchase.IsBareAffirmation(input))
             {
                 var decision = await ClassifyPurchaseReplyAsync(displayedTicket, input, pendingProposal: false);
-                if (decision == PurchaseReply.Request && !TicketPurchase.HasWeekdayOffset(input))
+                if (decision == PurchaseReply.Request)
                 {
                     if (session.Timetable.DisplayedTicketHasMultipleDates)
                         return "Kies een reisnummer om een ticket te kopen.";
                     session.PurchaseTextOnly = RequestsTimetableCard(input).TextOnly;
                     session.Timetable.DisplayedTicket = null;
-                    return OfferPurchase(session, displayedTicket);
+                    if (!TicketPurchase.HasModifiedWeekday(input))
+                        return OfferPurchase(session, displayedTicket);
+                    revision = (displayedTicket, PurchaseReply.ChangeDate);
                 }
                 if (decision == PurchaseReply.Decline)
                     session.Timetable.DisplayedTicket = null;
@@ -183,15 +185,19 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             var purchaseRequested = revision is not null || TicketPurchase.StartsPurchaseInstruction(request);
             var purchaseWording = purchaseRequested || TicketPurchase.LooksLikePurchaseRequest(request);
             var mentionsDate = TicketPurchase.MentionsDate(request);
-            var weekday = purchaseWording && resumedDraft is null ? timetable.ResolvePlainWeekday(request) : null;
             var revisionDate = !mentionsDate && revision is { Kind: not PurchaseReply.ChangeDate } change
                 ? change.Ticket.Date : (DateOnly?)null;
-            var resolvedDate = weekday ?? revisionDate;
+            var resolvedDate = purchaseWording && resumedDraft is null
+                ? timetable.ResolvePlainWeekday(request) ?? revisionDate
+                : null;
+            var statedDate = resolvedDate ?? (purchaseWording ? TicketPurchase.ReadExplicitDate(request) : null);
             var (agreedWindow, ambiguousTime, invalidTime) = TimeWindow.ParseRequested(TicketPurchase.WithoutDates(request));
             var timePrompt = invalidTime ? TimeWindow.InvalidTimePrompt :
                 ambiguousTime ? TimeWindow.AmbiguousDirectionPrompt : null;
-            var immediatePrompt = purchaseWording && TicketPurchase.HasWeekdayOffset(request)
-                ? FullTravelDatePrompt : purchaseRequested ? timePrompt : null;
+            var needsDate = resumedDraft is null && statedDate is null &&
+                (revision is { Kind: PurchaseReply.ChangeDate } ||
+                 purchaseWording && TicketPurchase.HasModifiedWeekday(request));
+            var immediatePrompt = needsDate ? FullTravelDatePrompt : purchaseRequested ? timePrompt : null;
             var window = agreedWindow ?? revision?.Ticket.Window;
             var clarifyingPurchase = false;
             if (resumedDraft is not null)
@@ -209,9 +215,8 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             {
                 var prefersText = RequestsTimetableCard(request).TextOnly;
                 session.PurchaseTextOnly = prefersText || (revision is not null && session.PurchaseTextOnly);
-                var date = resolvedDate ?? TicketPurchase.ReadExplicitDate(input);
-                session.UnofferedPurchase = new(input, date, window, mentionsDate && date is null, timePrompt,
-                    immediatePrompt is not null);
+                session.UnofferedPurchase = new(input, statedDate, window,
+                    needsDate || mentionsDate && statedDate is null, timePrompt, immediatePrompt is not null, revision);
             }
             else if (number is null && session.UnofferedPurchase is { } draft)
             {
@@ -242,6 +247,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                         return timePrompt;
                     if (needsDateClarification)
                         return FullTravelDatePrompt;
+                    revision = draft.Revision;
                     clarifyingPurchase = true;
                 }
             }
