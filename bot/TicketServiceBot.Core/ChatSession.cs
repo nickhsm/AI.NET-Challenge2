@@ -27,6 +27,14 @@ internal sealed class ChatSession(AgentSession agentSession)
     public Dictionary<Guid, PendingAction> UnresolvedPurchases { get; } = [];
     public TimetableSessionState Timetable { get; private set; } = new();
 
+    public void InvalidateTicketList()
+    {
+        TicketListSnapshot = null;
+        TicketListAccount = null;
+        TicketReferences.Clear();
+        TicketListNextOffset = null;
+    }
+
     public void Reset(AgentSession newAgentSession)
     {
         AgentSession = newAgentSession;
@@ -37,10 +45,7 @@ internal sealed class ChatSession(AgentSession agentSession)
         PurchaseProposal = null;
         TicketListRequested = false;
         TicketListOffset = 0;
-        TicketListNextOffset = null;
-        TicketListSnapshot = null;
-        TicketListAccount = null;
-        TicketReferences.Clear();
+        InvalidateTicketList();
         TicketListTextOnly = false;
         PurchaseTextOnly = false;
         TicketChange = null;

@@ -44,18 +44,14 @@ public sealed class TicketChangeToolbox
         }
         try
         {
-            var result = await _guard.CallAsync(ListTool, JsonSerializer.SerializeToElement(new { }));
+            var valid = await IsCurrentAsync(session, _guard, account, shown);
             if (session.AwaitingEmail)
             {
                 session.PendingAction = null;
                 session.TicketChangeReply = AgentChatService.LoginPrompt;
                 return "The application displays the ticket change result separately.";
             }
-            var current = result.IsSuccess
-                ? JsonSerializer.Deserialize<ChangeTicket[]>(result.Payload, JsonSerializerOptions.Web)
-                : null;
-            var matches = current?.Where(t => t is not null && t.Id == shown.Id).ToArray();
-            if (session.AccountId != account || matches is not { Length: 1 } || matches[0] != shown)
+            if (!valid)
             {
                 session.TicketReferences.Clear();
                 session.TicketChangeReply = "Het ticket kon niet worden bevestigd of is gewijzigd. Vraag je tickets opnieuw op.";
@@ -83,6 +79,16 @@ public sealed class TicketChangeToolbox
             session.TicketChangeReply = "Het ticket kon niet worden bevestigd. Vraag je tickets opnieuw op.";
         }
         return "The application displays the ticket change result separately.";
+    }
+
+    private static async Task<bool> IsCurrentAsync(ChatSession session, AccountGuard guard, Guid account, ChangeTicket shown)
+    {
+        using var _ = guard.UseSession(session);
+        var result = await guard.CallAsync(ListTool, JsonSerializer.SerializeToElement(new { }));
+        var tickets = result.IsSuccess
+            ? JsonSerializer.Deserialize<ChangeTicket[]>(result.Payload, JsonSerializerOptions.Web) : null;
+        var matches = tickets?.Where(t => t is not null && t.Id == shown.Id).ToArray();
+        return session.AccountId == account && matches is { Length: 1 } && matches[0] == shown;
     }
 
     public async Task<string> StartChange(string from, string to, string newDate)
@@ -188,12 +194,7 @@ public sealed class TicketChangeToolbox
             {
                 try
                 {
-                    using var _ = guard.UseSession(session);
-                    var result = await guard.CallAsync(ListTool, JsonSerializer.SerializeToElement(new { }));
-                    var tickets = result.IsSuccess
-                        ? JsonSerializer.Deserialize<ChangeTicket[]>(result.Payload, JsonSerializerOptions.Web) : null;
-                    var matches = tickets?.Where(t => t is not null && t.Id == change.Selected!.Id).ToArray();
-                    if (session.AccountId != change.AccountId || matches is not { Length: 1 } || matches[0] != change.Selected)
+                    if (!await IsCurrentAsync(session, guard, change.AccountId, change.Selected!))
                     {
                         session.PendingAction = null;
                         session.TicketChange = null;

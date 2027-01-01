@@ -95,8 +95,11 @@ public class ChatCardContractTests
         Assert.DoesNotContain("Bevestigen", reply);
     }
 
-    [Fact]
-    public async Task TicketList_NewRequestWhileAwaitingDateInvalidatesPreviousReferences()
+    [Theory]
+    [InlineData("Mijn tickets")]
+    [InlineData("Show tickets")]
+    [InlineData("Toon mijn treinkaartjes")]
+    public async Task TicketList_NewRequestWhileAwaitingDateInvalidatesPreviousReferences(string request)
     {
         var current = ReferenceTickets(2);
         using var model = new ScriptedModel(listTickets: true);
@@ -106,8 +109,23 @@ public class ChatCardContractTests
         await PostAsync(client, "Mijn tickets");
         await PostAsync(client, "Change ticket 2");
         current = ReferenceTickets(1);
-        Assert.Contains("Ticket 1", await PostAsync(client, "Mijn tickets"));
+        Assert.Contains("Ticket 1", await PostAsync(client, request));
         Assert.Contains("Kies een getoond ticket", await PostAsync(client, "Change ticket 2 to 2026-12-28"));
+    }
+
+    [Fact]
+    public async Task TicketList_NextPageWhileAwaitingDateKeepsSelection()
+    {
+        using var model = new ScriptedModel(listTickets: true);
+        await using var app = await StartAsync(model, Journeys, new List<string>(), tickets: ReferenceTickets(12));
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+        await PostAsync(client, "Mijn tickets");
+        await PostAsync(client, "Change ticket 2");
+        Assert.Contains("Ticket 11", await PostAsync(client, "volgende tickets"));
+        var reply = await PostAsync(client, "2026-12-28");
+        Assert.Contains(new Guid(2, 0, 0, new byte[8]).ToString(), reply);
+        Assert.Contains("Bevestigen", reply);
     }
 
     [Fact]
@@ -2686,6 +2704,9 @@ public class ChatCardContractTests
         {
             var last = messages.Last();
             if (messages.First().Role == ChatRole.System &&
+                messages.First().Text.StartsWith("Classify whether", StringComparison.Ordinal))
+                return Respond(new TextContent(last.Text is "Mijn tickets" or "Show tickets" or "Toon mijn treinkaartjes" ? "list" : "other"));
+            if (messages.First().Role == ChatRole.System &&
                 messages.First().Text.StartsWith("Classify the traveller's response", StringComparison.Ordinal))
             {
                 Assert.Equal(ChatToolMode.None, options?.ToolMode);
@@ -2760,7 +2781,8 @@ public class ChatCardContractTests
                 if (last.Contents.OfType<FunctionResultContent>().Any(result => result.CallId == "station-list"))
                     return Respond(new TextContent(StationClarification));
             }
-            if (listTickets && last.Role == ChatRole.User && input.StartsWith("Mijn tickets", StringComparison.Ordinal))
+            if (listTickets && last.Role == ChatRole.User &&
+                (input.StartsWith("Mijn tickets", StringComparison.Ordinal) || input is "Show tickets" or "Toon mijn treinkaartjes"))
                 return Respond(new FunctionCallContent("list", "listTickets", new Dictionary<string, object?>()));
             if (listTickets && last.Contents.OfType<FunctionResultContent>().Any(result => result.CallId == "list"))
                 return Respond(new TextContent(input.StartsWith(DeparturesAndTickets, StringComparison.Ordinal)

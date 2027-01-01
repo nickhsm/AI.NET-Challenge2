@@ -23,10 +23,7 @@ public sealed class AccountGuard(HttpClient http)
     internal void RequestTicketList()
     {
         var session = _session.Value ?? throw new InvalidOperationException("Account-bound tools require a chat session.");
-        session.TicketListSnapshot = null;
-        session.TicketListAccount = null;
-        session.TicketReferences.Clear();
-        session.TicketListNextOffset = null;
+        session.InvalidateTicketList();
         session.TicketListRequested = true;
     }
 
@@ -51,10 +48,7 @@ public sealed class AccountGuard(HttpClient http)
         if (response.StatusCode == HttpStatusCode.Unauthorized && IsRejectedAccount(body))
         {
             session.AccountId = null;
-            session.TicketListSnapshot = null;
-            session.TicketListAccount = null;
-            session.TicketReferences.Clear();
-            session.TicketListNextOffset = null;
+            session.InvalidateTicketList();
             SavePending(session, toolName, arguments);
             return new ToolResult(false, AgentChatService.LoginPrompt);
         }
