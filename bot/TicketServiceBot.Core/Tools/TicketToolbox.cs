@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using System.Text.Json;
 using TicketServiceBot.Core.AdaptiveCardBuilders;
 
@@ -25,42 +24,68 @@ public sealed class TicketToolbox
     internal const string Unavailable = "De ticketdienst is momenteel niet bereikbaar. Probeer het later opnieuw.";
     private const string Failed = "Je tickets konden niet worden opgehaald. Probeer het later opnieuw.";
 
-    internal static string FormatResult(AccountGuard.ToolResult result, int? maxLength = JourneyCardBuilder.MaxResponseLength)
+    internal static (string Text, int? NextOffset) Page(AccountGuard.ToolResult result, int offset)
     {
         if (!result.IsSuccess)
-            return Failed;
+            return (Failed, null);
         try
         {
             var tickets = JsonSerializer.Deserialize<Ticket[]>(result.Payload, JsonSerializerOptions.Web);
             if (tickets is null || tickets.Any(ticket => ticket is null || ticket.Id == Guid.Empty ||
                     string.IsNullOrWhiteSpace(ticket.From) || string.IsNullOrWhiteSpace(ticket.To) || ticket.Date is null))
-                return Failed;
+                return (Failed, null);
             if (tickets.Length == 0)
-                return "Je hebt geen tickets.";
-            var rows = tickets.Select(ticket =>
-                $"- {ticket.Id}: {ticket.From} → {ticket.To} op {ticket.Date!.Value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}").ToArray();
-            var fullLength = "Je tickets:".Length + rows.Sum(row => (long)row.Length + 1);
-            if (maxLength is null || fullLength <= maxLength)
-                return "Je tickets:\n" + string.Join("\n", rows);
-
-            var output = new StringBuilder("Je tickets:");
-            var allOmitted = $"\n{rows.Length} tickets niet getoond.";
-            if (output.Length + allOmitted.Length > maxLength)
-                return "";
-            for (var index = 0; index < rows.Length; index++)
+                return ("Je hebt geen tickets.", null);
+            var ordered = tickets.OrderBy(ticket => ticket.Date).ThenBy(ticket => ticket.Id).ToArray();
+            if (offset >= ordered.Length)
+                return ("Er zijn geen volgende tickets.", null);
+            var lines = new List<string> { "Je tickets:" };
+            var index = offset;
+            while (index < ordered.Length && index < offset + 10)
             {
-                var remaining = rows.Length - index - 1;
-                var suffix = remaining == 0 ? "" : $"\n{remaining} tickets niet getoond.";
-                if ((long)output.Length + 1 + rows[index].Length + suffix.Length > maxLength)
-                    return output.Append($"\n{rows.Length - index} tickets niet getoond.").ToString();
-                output.Append('\n').Append(rows[index]);
+                var ticket = ordered[index];
+                var row = $"- {ticket.Id}: {ticket.From} → {ticket.To} op {ticket.Date!.Value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}";
+                var remaining = ordered.Length - index - 1;
+                var suffix = remaining > 0 ? $"\n{remaining} tickets over. Typ 'volgende tickets' voor de volgende pagina." : "";
+                var candidate = string.Join("\n", lines.Append(row)) + suffix;
+                if (candidate.Length > JourneyCardBuilder.MaxResponseLength || AsCard(candidate).Length > JourneyCardBuilder.MaxResponseLength)
+                    break;
+                lines.Add(row);
+                index++;
             }
-            return output.ToString();
+            if (index == offset)
+                return ("Dit ticket is te groot om te tonen. Neem contact op met de ticketdienst.", null);
+            if (index < ordered.Length)
+                lines.Add($"{ordered.Length - index} tickets over. Typ 'volgende tickets' voor de volgende pagina.");
+            return (string.Join("\n", lines), index < ordered.Length ? index : null);
         }
         catch (JsonException)
         {
-            return Failed;
+            return (Failed, null);
         }
+    }
+
+    internal static string AsCard(string text)
+    {
+        if (!text.StartsWith("Je tickets:\n", StringComparison.Ordinal))
+            return text;
+        return Card(text);
+    }
+
+    internal static string Card(string text)
+    {
+        var body = text.Split('\n').Select((line, index) => new
+        {
+            type = "TextBlock", text = line, wrap = true, separator = index > 0
+        }).ToArray();
+        var card = JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["$schema"] = "http://adaptivecards.io/schemas/adaptive-card.json",
+            ["type"] = "AdaptiveCard",
+            ["version"] = "1.0",
+            ["body"] = body
+        });
+        return card;
     }
 
     private sealed record Ticket(Guid Id, string? From, string? To, DateOnly? Date);

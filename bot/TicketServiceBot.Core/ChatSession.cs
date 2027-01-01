@@ -15,6 +15,10 @@ internal sealed class ChatSession(AgentSession agentSession)
     public TicketChangeState? TicketChange { get; set; }
     public string? TicketChangeReply { get; set; }
     public bool TicketListRequested { get; set; }
+    public int TicketListOffset { get; set; }
+    public int? TicketListNextOffset { get; set; }
+    public bool TicketListTextOnly { get; set; }
+    public bool PurchaseTextOnly { get; set; }
     // Keep the original operation ID available for $retry after a chat reset.
     // shortcut: unresolved purchases live in the chat session, move to durable storage if retries must survive a restart.
     public Dictionary<Guid, PendingAction> UnresolvedPurchases { get; } = [];
@@ -29,6 +33,10 @@ internal sealed class ChatSession(AgentSession agentSession)
         PendingAction = null;
         PurchaseProposal = null;
         TicketListRequested = false;
+        TicketListOffset = 0;
+        TicketListNextOffset = null;
+        TicketListTextOnly = false;
+        PurchaseTextOnly = false;
         TicketChange = null;
         TicketChangeReply = null;
     }
