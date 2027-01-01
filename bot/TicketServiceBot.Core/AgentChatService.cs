@@ -59,10 +59,16 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                     return PromptForEmail(session);
             }
 
-            if (session.AwaitingEmail)
+            if (session.SignInRequired)
             {
-                if (session.PendingAction is { ToolName: TicketPurchase.ToolName, OutcomeUnknown: false })
-                    session.PendingAction = null;
+                var pendingPurchase = session.PurchaseAwaitingSignIn ?? session.PurchaseProposal;
+                if (pendingPurchase is not null && await ClassifyPurchaseReplyAsync(pendingPurchase, input) == "decline")
+                {
+                    session.PurchaseAwaitingSignIn = null;
+                    session.PurchaseProposal = null;
+                    session.Timetable.DisplayedTicket = null;
+                    return Cancelled;
+                }
                 return LoginPrompt;
             }
 
@@ -128,7 +134,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             session.TicketListRequested = false;
             var reply = await timetable.RunJourneyTurnAsync(
                 RunAgentAsync, cardRequested, textOnly, purchaseRequested, session.Timetable, agreedWindow, input, timePrompt);
-            if (session.AwaitingEmail)
+            if (session.SignInRequired)
                 return LoginPrompt;
 
             if (session.TicketChangeReply is { } changeReply)
@@ -327,7 +333,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             case "$retry":
                 if (hasArgument)
                     return "Gebruik: $retry zonder argumenten.";
-                if (session.AccountId is not Guid accountId || session.AwaitingEmail)
+                if (session.AccountId is not Guid accountId)
                     return LoginPrompt;
                 if (!session.UnresolvedPurchases.TryGetValue(accountId, out var purchase))
                     return "Er is geen aankoop voor dit account om opnieuw op te vragen.";
@@ -390,9 +396,9 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return session.Account is null ? tickets : $"{confirmation}\n{tickets}";
             }
 
-            if (session.RejectedPurchase is { } purchase)
+            if ((session.PurchaseAwaitingSignIn ?? session.PurchaseProposal) is { } purchase)
             {
-                session.RejectedPurchase = null;
+                session.PurchaseAwaitingSignIn = null;
                 session.PurchaseProposal = purchase;
                 return $"{DescribeAccount(session)}\n{purchase.ProposalPrompt()}";
             }
@@ -406,20 +412,23 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         if (session.Account is not { } account)
             return failure;
 
-        if (result.Status != AccountToolbox.LoginStatus.InvalidEmail)
-            session.AwaitingEmail = false;
         return $"{failure} Je blijft ingelogd als {account.Email}.";
     }
 
     private async Task<string> BuyAsync(ChatSession session, TicketPurchase purchase)
     {
-        var buyer = session.AccountId;
+        if (session.AccountId is null)
+        {
+            session.PurchaseAwaitingSignIn = purchase;
+            return PromptForEmail(session);
+        }
+
         var reply = await RunAccountActionAsync(session,
             new PendingAction(TicketPurchase.ToolName, purchase.ToRequest(Guid.CreateVersion7())));
-        if (buyer is not null && session.AccountId is null)
+        if (session.AccountId is null)
         {
             // A rejected Account's purchase needs fresh approval after sign-in.
-            session.RejectedPurchase = purchase;
+            session.PurchaseAwaitingSignIn = purchase;
         }
         return reply;
     }
@@ -457,7 +466,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             return ActionOutcomeUnknown;
         }
 
-        if (session.AwaitingEmail)
+        if (session.SignInRequired)
         {
             // Never replay a rejected purchase during sign-in, which may select a different Account.
             if (buyer is not null)

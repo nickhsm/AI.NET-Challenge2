@@ -11,9 +11,10 @@ internal sealed class ChatSession(AgentSession agentSession)
     public DemoAccount? Account { get; private set; }
     public Guid? AccountId => Account?.Id;
     public bool AwaitingEmail { get; set; }
+    public bool SignInRequired => AwaitingEmail && Account is null;
     public PendingAction? PendingAction { get; set; }
     public TicketPurchase? PurchaseProposal { get; set; }
-    public TicketPurchase? RejectedPurchase { get; set; }
+    public TicketPurchase? PurchaseAwaitingSignIn { get; set; }
     public TicketChangeState? TicketChange { get; set; }
     public string? TicketChangeReply { get; set; }
     public bool TicketListRequested { get; set; }
@@ -37,7 +38,7 @@ internal sealed class ChatSession(AgentSession agentSession)
         AwaitingEmail = false;
         PendingAction = null;
         PurchaseProposal = null;
-        RejectedPurchase = null;
+        PurchaseAwaitingSignIn = null;
         TicketChange = null;
         Timetable.DisplayedTicket = null;
     }

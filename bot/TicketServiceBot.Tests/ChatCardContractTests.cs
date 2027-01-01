@@ -154,22 +154,30 @@ public class ChatCardContractTests
             $"Bearer {DemoAccountId}", "other@example.com", $"Bearer {OtherDemoAccountId}"], accountRequests);
     }
 
-    [Fact]
-    public async Task DemoAccount_PromptedSwitchAcceptsACorrectedEmail()
+    [Theory]
+    [InlineData("invalid@example.com", "Ongeldig e-mailadres")]
+    [InlineData("offline@example.com", "Probeer het later opnieuw")]
+    public async Task DemoAccount_PromptedSwitchAcceptsACorrectedEmail(string failedEmail, string failureMessage)
     {
         var accounts = new DemoAccountFixture();
-        using var model = new ScriptedModel();
+        using var model = new ScriptedModel(listTickets: true);
         await using var app = await StartAsync(model, Journeys, [], accounts: accounts);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
         await PostAsync(client, "$login user@example.com");
         Assert.Equal(AgentChatService.LoginPrompt, await PostAsync(client, "Ik wil van account wisselen."));
-        Assert.Contains("Je blijft ingelogd als user@example.com", await PostAsync(client, "invalid@example.com"));
+        var failure = await PostAsync(client, failedEmail);
+        Assert.Contains(failureMessage, failure);
+        Assert.Contains("Je blijft ingelogd als user@example.com", failure);
+        Assert.Contains("user@example.com", await PostAsync(client, "Wie is er ingelogd?"));
+        Assert.Contains("Lommel", await PostAsync(client, "Mijn tickets"));
 
         await PostAsync(client, "other@example.com");
 
-        Assert.Equal(["user@example.com", "invalid@example.com", "other@example.com"], accounts.Requests);
         Assert.Contains("other@example.com", await PostAsync(client, "Wie is er ingelogd?"));
+        Assert.Contains("geen tickets", await PostAsync(client, "Mijn tickets"));
+        Assert.Equal(["user@example.com", failedEmail, $"Bearer {DemoAccountId}", "other@example.com",
+            $"Bearer {OtherDemoAccountId}"], accounts.Requests);
     }
 
     [Theory]
@@ -1486,8 +1494,12 @@ public class ChatCardContractTests
         if (!loggedIn)
         {
             Assert.Contains("e-mailadres", reply);
+            Assert.Equal(AgentChatService.LoginPrompt, await PostAsync(client, "Ik bevestig"));
             Assert.Empty(purchases);
-            reply = await PostAsync(client, "user@example.com");
+            Assert.Contains("Dagticket: Lommel → Oostende op 21/12/2026; vertrek vanaf 08:00",
+                await PostAsync(client, "user@example.com"));
+            Assert.Empty(purchases);
+            reply = await PostAsync(client, "Ik bevestig");
         }
 
         Assert.Equal("Dagticket ticket-1 gekocht: Lommel → Oostende op 21/12/2026.", reply);
@@ -1604,7 +1616,8 @@ public class ChatCardContractTests
         Assert.Empty(purchases);
         if (!loggedIn)
         {
-            Assert.Equal("Je bent ingelogd.", await PostAsync(client, "$login user@example.com"));
+            Assert.Equal($"Je bent ingelogd als user@example.com.\n{reply}",
+                await PostAsync(client, "$login user@example.com"));
             Assert.Empty(purchases);
         }
 
@@ -1769,7 +1782,8 @@ public class ChatCardContractTests
         Assert.Contains("Wil je dit dagticket kopen?", reply);
         if (!loggedIn)
         {
-            Assert.Equal("Je bent ingelogd.", await PostAsync(client, "$login user@example.com"));
+            Assert.Equal($"Je bent ingelogd als user@example.com.\n{reply}",
+                await PostAsync(client, "$login user@example.com"));
             Assert.Empty(purchases);
         }
 
@@ -1936,9 +1950,14 @@ public class ChatCardContractTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task PendingPurchase_OnlyReplaysAtLoginWhenNotInterrupted(bool interrupted)
+    [InlineData("$login user@example.com", null)]
+    [InlineData("$inloggen user@example.com", null)]
+    [InlineData("user@example.com", null)]
+    [InlineData("Mijn e-mailadres is user@example.com.", null)]
+    [InlineData("Ik wil inloggen met User@example.com.", null)]
+    [InlineData("$login user@example.com", "$cancel")]
+    [InlineData("$login user@example.com", "Cancel the purchase. Do not buy the ticket.")]
+    public async Task PendingPurchase_NeedsFreshApprovalAfterSignIn(string signIn, string? cancellation)
     {
         using var model = new ScriptedModel();
         var purchases = new List<string>();
@@ -1946,20 +1965,46 @@ public class ChatCardContractTests
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
 
         Assert.Contains("e-mailadres", await PostAsync(client, "Koop een dagticket van Lommel naar Oostende op 21 december 2026."));
-        if (interrupted)
-            await PostAsync(client, "Cancel the purchase. Do not buy the ticket.");
+        if (cancellation is not null)
+            await PostAsync(client, cancellation);
 
-        var reply = await PostAsync(client, "$login user@example.com");
-        if (interrupted)
+        var reply = await PostAsync(client, signIn);
+        Assert.Empty(purchases);
+        if (cancellation is not null)
         {
             Assert.Equal("Je bent ingelogd.", reply);
+            Assert.Equal(TicketPurchase.OptInPrompt, await PostAsync(client, "Ik bevestig"));
             Assert.Empty(purchases);
         }
         else
         {
-            Assert.StartsWith("Dagticket ticket-1 gekocht:", reply);
+            Assert.Contains("user@example.com", reply);
+            Assert.Contains("Dagticket: Lommel → Oostende op 21/12/2026", reply);
+            Assert.Contains("Wil je dit dagticket kopen?", reply);
+            Assert.StartsWith("Dagticket ticket-1 gekocht:", await PostAsync(client, "Ik bevestig"));
+            Assert.Equal(TicketPurchase.OptInPrompt, await PostAsync(client, "Ik bevestig"));
             Assert.Single(purchases);
         }
+    }
+
+    [Fact]
+    public async Task PurchaseProposal_IsShownAgainWhenSwitchingAccounts()
+    {
+        using var model = new ScriptedModel(departAfterFilter: "08:00");
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login other@example.com");
+        var proposal = await PostAsync(client, ConditionalPurchase);
+        Assert.Contains("Wil je dit dagticket kopen?", proposal);
+
+        var signedIn = await PostAsync(client, "$login user@example.com");
+
+        Assert.Contains("user@example.com", signedIn);
+        Assert.Contains(proposal, signedIn);
+        Assert.Empty(purchases);
+        Assert.StartsWith("Dagticket ticket-1 gekocht:", await PostAsync(client, "Ik bevestig"));
+        Assert.Single(purchases);
     }
 
     [Theory]
@@ -2209,7 +2254,9 @@ public class ChatCardContractTests
         if (!loggedIn)
         {
             Assert.Contains("e-mailadres", reply);
-            reply = await PostAsync(client, "user@example.com");
+            Assert.Contains("Wil je dit dagticket kopen?", await PostAsync(client, "user@example.com"));
+            Assert.Empty(purchases);
+            reply = await PostAsync(client, "Ik bevestig");
         }
         Assert.Equal(expected, reply);
         Assert.Single(purchases);
@@ -2390,7 +2437,9 @@ public class ChatCardContractTests
         Assert.Equal("Hallo!", await PostAsync(client, "Hallo"));
         Assert.Equal("Je bent ingelogd.", await PostAsync(client, "$login user@example.com"));
         Assert.Empty(purchases);
-        Assert.StartsWith("Dagticket ticket-1 gekocht:", await PostAsync(client, "user@example.com", "other"));
+        Assert.Contains("Wil je dit dagticket kopen?", await PostAsync(client, "user@example.com", "other"));
+        Assert.Empty(purchases);
+        Assert.StartsWith("Dagticket ticket-1 gekocht:", await PostAsync(client, "Ik bevestig", "other"));
         Assert.Single(purchases);
     }
 
@@ -2575,7 +2624,7 @@ public class ChatCardContractTests
                         "Ik wil van account wisselen." or "Ik wil van gebruiker wisselen." or
                         "I want to switch to another user." => "sign_in",
                     var text when text.StartsWith("Wissel naar account ", StringComparison.Ordinal) => "sign_in",
-                    "Mijn e-mailadres is other@example.com." => "provide_email",
+                    "Mijn e-mailadres is user@example.com." or "Mijn e-mailadres is other@example.com." => "provide_email",
                     "Wie is er ingelogd?" or "Met welk adres ben ik hier verbonden?" => "status",
                     "Ik wil uitloggen." => "sign_out",
                     _ => "other"
@@ -2602,7 +2651,7 @@ public class ChatCardContractTests
                 {
                     "Bevestig aankoop" or "Ik bevestig" or "I confirm" or "Ik wil het kopen" or "Koop het" or
                         "Ja hoor, doe maar." or @"Yes\" => "confirm",
-                    "Nee bedankt, laat maar." => "decline",
+                    "Nee bedankt, laat maar." or "Cancel the purchase. Do not buy the ticket." => "decline",
                     "Misschien, ik weet het nog niet." => "unclear",
                     "De ticket die ik net wou kopen. Is dat een dagticket?" => "day_ticket_question",
                     _ => "other"

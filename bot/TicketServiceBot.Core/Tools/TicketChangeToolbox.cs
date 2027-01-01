@@ -39,7 +39,7 @@ public sealed class TicketChangeToolbox
         try
         {
             var result = await _guard.CallAsync(ListTool, arguments);
-            if (session.AwaitingEmail)
+            if (session.SignInRequired)
                 return AgentChatService.LoginPrompt;
             session.TicketChangeReply = Begin(session, result, from, to, date);
             return "The application displays the ticket change options separately.";
@@ -190,7 +190,7 @@ public sealed class TicketChangeToolbox
             using var _ = guard.UseSession(session);
             var result = await guard.CallAsync(SaveTool, args);
             // A rejected Account must never cause this confirmed change to resume after login.
-            if (session.AwaitingEmail)
+            if (session.SignInRequired)
             {
                 session.PendingAction = null;
                 return AgentChatService.LoginPrompt;
