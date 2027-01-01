@@ -75,8 +75,12 @@ public class ChatCardContractTests
         await PostAsync(client, "Mijn tickets");
         Assert.Contains("nieuwe datum", await PostAsync(client, "Change ticket 2"));
         var preview = await PostAsync(client, "2026-12-28");
-        Assert.Contains(new Guid(2, 0, 0, new byte[8]).ToString(), preview);
-        Assert.Contains("Bevestigen", preview);
+        var rows = ReadCardLines(preview);
+        Assert.Equal("Ticket wijzigen", rows[0]);
+        Assert.Contains($"Ticket-ID: {new Guid(2, 0, 0, new byte[8])}", rows);
+        Assert.Contains("Huidige reisdatum: 2026-12-21", rows);
+        Assert.Contains("Nieuwe reisdatum: 2026-12-28", rows);
+        Assert.Equal("Bevestigen? (ja/nee)", rows[^1]);
     }
 
     [Fact]
@@ -247,12 +251,23 @@ public class ChatCardContractTests
         await using var app = await StartAsync(model, Journeys, purchases);
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
         await PostAsync(client, "$login user@example.com");
-        await PostAsync(client, PurchaseAndTickets);
+        var proposalReply = await PostAsync(client, PurchaseAndTickets);
+        var proposal = ReadCardLines(proposalReply);
+        using var proposalCard = JsonDocument.Parse(proposalReply);
+        var ticketRow = proposalCard.RootElement.GetProperty("body")[1];
+        Assert.Equal("TextBlock", ticketRow.GetProperty("type").GetString());
+        Assert.Equal("Large", ticketRow.GetProperty("size").GetString());
+        Assert.True(ticketRow.GetProperty("separator").GetBoolean());
+        Assert.Equal("Er is geen ticket gekocht.", proposal[0]);
+        Assert.Equal("Dagticket", proposal[1]);
+        Assert.Equal("Lommel → Oostende", proposal[2]);
+        Assert.Equal("Reisdatum: 21/12/2026", proposal[3]);
+        Assert.Equal("Wil je dit dagticket kopen?", proposal[^1]);
 
         var lines = ReadCardLines(await PostAsync(client, "Bevestig aankoop"));
 
-        Assert.Contains(lines, line => line.Contains("ticket-1"));
-        Assert.Contains(lines, line => line.Contains("Lommel") && line.Contains("Oostende") && line.Contains("21/12/2026"));
+        Assert.Equal(new[] { "Aankoopbewijs", "Dagticket", "Ticket-ID: ticket-1",
+            "Lommel → Oostende", "Reisdatum: 21/12/2026" }, lines);
         Assert.Single(purchases);
     }
 
@@ -1087,6 +1102,7 @@ public class ChatCardContractTests
         item.GetProperty("type").GetString() switch
         {
             "ColumnSet" => CardLines(item.GetProperty("columns")[1].GetProperty("items").EnumerateArray()),
+            "Container" => CardLines(item.GetProperty("items").EnumerateArray()),
             "TextBlock" => [item.GetProperty("text").GetString()!],
             _ => []
         });
@@ -1760,7 +1776,8 @@ public class ChatCardContractTests
             await PostAsync(client, "$login user@example.com");
 
         var reply = await PostAsync(client, request);
-        Assert.Contains($"Lommel → {searchTo} op 21/12/2026", reply);
+        Assert.Contains($"Lommel → {searchTo}", ReadCardLines(reply));
+        Assert.Contains("Reisdatum: 21/12/2026", ReadCardLines(reply));
         Assert.Contains("Wil je dit dagticket kopen?", reply);
         Assert.Empty(purchases);
         if (!loggedIn)
@@ -1925,7 +1942,8 @@ public class ChatCardContractTests
         var reply = await PostAsync(client, request);
 
         Assert.Empty(purchases);
-        Assert.Contains("Lommel → Oostende op 21/12/2026", reply);
+        Assert.Contains("Lommel → Oostende", ReadCardLines(reply));
+        Assert.Contains("Reisdatum: 21/12/2026", ReadCardLines(reply));
         Assert.Contains("08:00", reply);
         Assert.Contains("Wil je dit dagticket kopen?", reply);
         if (!loggedIn)
@@ -1964,8 +1982,9 @@ public class ChatCardContractTests
 
         var proposal = await PostAsync(client, request);
 
-        Assert.Contains("Dagticket: Lommel → Oostende op 21/12/2026", proposal);
-        Assert.EndsWith("Wil je dit dagticket kopen?", proposal);
+        Assert.Contains("Lommel → Oostende", ReadCardLines(proposal));
+        Assert.Contains("Reisdatum: 21/12/2026", ReadCardLines(proposal));
+        Assert.Equal("Wil je dit dagticket kopen?", ReadCardLines(proposal)[^1]);
         Assert.Empty(purchases);
         Assert.StartsWith("Dagticket ticket-1 gekocht:", ReceiptText(await PostAsync(client, confirmation)));
         Assert.DoesNotContain("gekocht:", await PostAsync(client, confirmation));
@@ -2020,7 +2039,7 @@ public class ChatCardContractTests
         if (empty)
             Assert.Equal(TicketPurchase.OptInPrompt, reply);
         else
-            Assert.Contains("Dagticket: Lommel → Oostende op 21/12/2026", reply);
+            Assert.Contains("Lommel → Oostende", ReadCardLines(reply));
     }
 
     [Fact]
@@ -2036,7 +2055,8 @@ public class ChatCardContractTests
 
         var proposal = await PostAsync(client, "Ah ok, ik will die ticket van maandag.");
 
-        Assert.Contains("Dagticket: Lommel → Oostende op 21/12/2026", proposal);
+        Assert.Contains("Lommel → Oostende", ReadCardLines(proposal));
+        Assert.Contains("Reisdatum: 21/12/2026", ReadCardLines(proposal));
         Assert.Empty(purchases);
         Assert.StartsWith("Dagticket ticket-1 gekocht:", ReceiptText(await PostAsync(client, @"Yes\")));
         Assert.Single(purchases);
@@ -2555,7 +2575,11 @@ public class ChatCardContractTests
         Assert.Single(purchases);
     }
 
-    private static string ReceiptText(string reply) => Assert.Single(ReadCardLines(reply), line => line.StartsWith("Dagticket "));
+    private static string ReceiptText(string reply)
+    {
+        var lines = ReadCardLines(reply);
+        return $"Dagticket {lines[2]["Ticket-ID: ".Length..]} gekocht: {lines[3]} op {lines[4]["Reisdatum: ".Length..]}.";
+    }
 
     private static string CardReference(string reply) => ReadCardLines(reply)[1]["Kaart ".Length..];
 

@@ -70,7 +70,7 @@ public sealed class TicketChangeToolbox
                 else
                 {
                     session.TicketChange = new TicketChangeState(account, [shown], date, shown, ListedReference: true);
-                    session.TicketChangeReply = $"Ticket {shown.Id}: {shown.From} → {shown.To}, {shown.Date:yyyy-MM-dd} → {date:yyyy-MM-dd}. Bevestigen? (ja/nee)";
+                    session.TicketChangeReply = Confirmation(shown, date);
                 }
             }
         }
@@ -213,7 +213,7 @@ public sealed class TicketChangeToolbox
                 return "Het ticket heeft al deze datum. Geef een andere datum op.";
             change = change with { NewDate = date, AwaitingDate = false };
             session.TicketChange = change;
-            return $"Ticket {change.Selected.Id}: {change.Selected.From} → {change.Selected.To}, {change.Selected.Date:yyyy-MM-dd} → {date:yyyy-MM-dd}. Bevestigen? (ja/nee)";
+            return Confirmation(change.Selected, date);
         }
 
         if (change.Selected is null)
@@ -246,7 +246,7 @@ public sealed class TicketChangeToolbox
                 return "Het ticket heeft al deze datum. Wijzigen is niet nodig.";
             }
             session.TicketChange = change with { Selected = selected };
-            return $"Ticket {selected.Id}: {selected.From} → {selected.To}, {selected.Date:yyyy-MM-dd} → {change.NewDate:yyyy-MM-dd}. Bevestigen? (ja/nee)";
+            return Confirmation(selected, change.NewDate);
         }
 
         if (input.Equals("no", StringComparison.OrdinalIgnoreCase) || input.Equals("nee", StringComparison.OrdinalIgnoreCase))
@@ -283,11 +283,22 @@ public sealed class TicketChangeToolbox
             if (updated is null || updated.Id != ticket.Id || updated.From != ticket.From ||
                 updated.To != ticket.To || updated.Date != change.NewDate || updated.Revision != ticket.Revision + 1)
                 return "De uitkomst is onbekend. Vraag je tickets op om de huidige datum te controleren voordat je het opnieuw probeert.";
-            return $"Ticket gewijzigd: {updated.Id}, {updated.From} → {updated.To} op {updated.Date:yyyy-MM-dd}.";
+            var card = TicketToolbox.ChangedTicketCard(updated);
+            return card.Length <= JourneyCardBuilder.MaxResponseLength
+                ? card
+                : $"Ticket gewijzigd: {updated.Id}, {updated.From} → {updated.To} op {updated.Date:yyyy-MM-dd}.";
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or JsonException)
         {
             return "De uitkomst is onbekend. Vraag je tickets op om de huidige datum te controleren voordat je het opnieuw probeert.";
         }
+    }
+
+    private static string Confirmation(ChangeTicket ticket, DateOnly newDate)
+    {
+        var card = TicketToolbox.ChangeConfirmationCard(ticket, newDate);
+        return card.Length <= JourneyCardBuilder.MaxResponseLength
+            ? card
+            : $"Ticket {ticket.Id}: {ticket.From} → {ticket.To}, {ticket.Date:yyyy-MM-dd} → {newDate:yyyy-MM-dd}. Bevestigen? (ja/nee)";
     }
 }

@@ -39,7 +39,12 @@ public class AgentChatServiceTests
         Assert.Contains("2030-01-02", preview);
         Assert.DoesNotContain(backend.Requests, request => request.Method == HttpMethod.Patch);
         var confirmation = await service.GetChatResponseAsync("session", "yes");
-        Assert.Contains("2030-01-02", confirmation);
+        using var resultCard = JsonDocument.Parse(confirmation);
+        Assert.Equal("AdaptiveCard", resultCard.RootElement.GetProperty("type").GetString());
+        var rows = resultCard.RootElement.GetProperty("body").EnumerateArray()
+            .Select(row => row.GetProperty("text").GetString()).ToArray();
+        Assert.Equal(new[] { "Ticket gewijzigd", "Dagticket", $"Ticket-ID: {ticketId}",
+            "Lommel → Mol", "Reisdatum: 2030-01-02" }, rows);
         Assert.Single(backend.Requests, request => request.Method == HttpMethod.Patch);
         var save = Assert.Single(backend.Requests, request => request.Method == HttpMethod.Patch);
         Assert.Equal(0, JsonDocument.Parse(save.Body).RootElement.GetProperty("revision").GetInt64());

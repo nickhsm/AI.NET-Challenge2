@@ -89,7 +89,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                     case "other":
                         break;
                     default:
-                        return proposal.ProposalPrompt();
+                        return RenderProposal(proposal, session.PurchaseTextOnly);
                 }
             }
 
@@ -105,7 +105,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                     session.PurchaseTextOnly = RequestsTimetableCard(input).TextOnly;
                     session.Timetable.DisplayedTicket = null;
                     session.PurchaseProposal = displayedTicket;
-                    return displayedTicket.ProposalPrompt();
+                    return RenderProposal(displayedTicket, session.PurchaseTextOnly);
                 }
                 if (decision == "decline")
                     session.Timetable.DisplayedTicket = null;
@@ -150,7 +150,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                     return await BuyAsync(session, purchase);
 
                 session.PurchaseProposal = purchase;
-                return purchase.ProposalPrompt();
+                return RenderProposal(purchase, session.PurchaseTextOnly);
             }
 
             string? ticketReply = null;
@@ -418,6 +418,12 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         return BackendUnavailable;
     }
 
+    private static string RenderProposal(TicketPurchase purchase, bool textOnly)
+    {
+        var card = purchase.ProposalCard();
+        return textOnly || card.Length > JourneyCardBuilder.MaxResponseLength ? purchase.ProposalPrompt() : card;
+    }
+
     private Task<string> BuyAsync(ChatSession session, TicketPurchase purchase) =>
         RunAccountActionAsync(session, new PendingAction(TicketPurchase.ToolName, purchase.ToRequest(Guid.CreateVersion7())));
 
@@ -487,7 +493,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             session.UnresolvedPurchases.Remove(ticketBuyer);
             if (result.IsSuccess && message.StartsWith("Dagticket ", StringComparison.Ordinal) && !session.PurchaseTextOnly)
             {
-                var card = TicketToolbox.Card("Aankoopbewijs\n" + message);
+                var card = TicketPurchase.ReceiptCard(result.Payload);
                 if (card.Length <= JourneyCardBuilder.MaxResponseLength)
                     return card;
             }

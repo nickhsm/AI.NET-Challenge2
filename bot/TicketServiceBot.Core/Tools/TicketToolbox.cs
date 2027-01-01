@@ -96,6 +96,53 @@ public sealed class TicketToolbox
         return SerializeCard(body);
     }
 
+    internal static string ProposalCard(string from, string to, DateOnly date, string times)
+    {
+        var body = new List<object>
+        {
+            new { type = "TextBlock", text = "Er is geen ticket gekocht.", wrap = true },
+            new { type = "TextBlock", text = "Dagticket", size = "Large", weight = "Bolder", separator = true, wrap = true },
+            new { type = "TextBlock", text = $"{from} → {to}", spacing = "small", wrap = true },
+            new { type = "TextBlock", text = $"Reisdatum: {date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}", spacing = "small", wrap = true }
+        };
+        if (times.Length > 0)
+            body.Add(new { type = "TextBlock", text = times[2..], spacing = "small", wrap = true });
+        body.Add(new { type = "TextBlock", text = "Wil je dit dagticket kopen?", separator = true, wrap = true });
+        return SerializeCard(body);
+    }
+
+    internal static string ReceiptCard(string id, string from, string to, DateOnly date) =>
+        SerializeCard(new object[]
+        {
+            new { type = "TextBlock", text = "Aankoopbewijs", size = "Large", weight = "Bolder", wrap = true },
+            new { type = "TextBlock", text = "Dagticket", weight = "Bolder", separator = true, wrap = true },
+            new { type = "TextBlock", text = $"Ticket-ID: {id}", spacing = "small", wrap = true },
+            new { type = "TextBlock", text = $"{from} → {to}", spacing = "small", wrap = true },
+            new { type = "TextBlock", text = $"Reisdatum: {date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}", spacing = "small", wrap = true }
+        });
+
+    internal static string ChangeConfirmationCard(ChangeTicket ticket, DateOnly newDate) =>
+        SerializeCard(new object[]
+        {
+            new { type = "TextBlock", text = "Ticket wijzigen", size = "Large", weight = "Bolder", wrap = true },
+            new { type = "TextBlock", text = "Dagticket", weight = "Bolder", separator = true, wrap = true },
+            new { type = "TextBlock", text = $"Ticket-ID: {ticket.Id}", spacing = "small", wrap = true },
+            new { type = "TextBlock", text = $"{ticket.From} → {ticket.To}", spacing = "small", wrap = true },
+            new { type = "TextBlock", text = $"Huidige reisdatum: {ticket.Date:yyyy-MM-dd}", spacing = "small", wrap = true },
+            new { type = "TextBlock", text = $"Nieuwe reisdatum: {newDate:yyyy-MM-dd}", spacing = "small", wrap = true },
+            new { type = "TextBlock", text = "Bevestigen? (ja/nee)", separator = true, wrap = true }
+        });
+
+    internal static string ChangedTicketCard(ChangeTicket ticket) =>
+        SerializeCard(new object[]
+        {
+            new { type = "TextBlock", text = "Ticket gewijzigd", size = "Large", weight = "Bolder", wrap = true },
+            new { type = "TextBlock", text = "Dagticket", weight = "Bolder", separator = true, wrap = true },
+            new { type = "TextBlock", text = $"Ticket-ID: {ticket.Id}", spacing = "small", wrap = true },
+            new { type = "TextBlock", text = $"{ticket.From} → {ticket.To}", spacing = "small", wrap = true },
+            new { type = "TextBlock", text = $"Reisdatum: {ticket.Date:yyyy-MM-dd}", spacing = "small", wrap = true }
+        });
+
     internal static string Card(string text)
     {
         var body = text.Split('\n').Select((line, index) => new
