@@ -52,7 +52,7 @@ internal static class JourneyCardBuilder
         return (best, high, companionIncluded);
     }
 
-    private static string Serialize(List<object> body, string companionText)
+    internal static string Serialize(List<object> body, string companionText)
     {
         if (!string.IsNullOrWhiteSpace(companionText))
             body.Add(new { type = "TextBlock", text = companionText, wrap = true, separator = true });
@@ -119,7 +119,7 @@ internal static class JourneyCardBuilder
             body.Add(TimelineRow(leg.Departure, date, departure, mode, emphasis: true, separator: index > 0,
                 showDate: index == 0));
             if (index == 0)
-                AddEndpointPhoto(body, journey.DeparturePhoto, $"Vertrek: {first.From}");
+                AddStationPhoto(body, journey.DeparturePhoto, $"Vertrek: {first.From}");
 
             var times = leg.IntermediateArrivalTimes;
             for (var stop = 1; stop < leg.StationNames.Length - 1; stop++)
@@ -132,7 +132,7 @@ internal static class JourneyCardBuilder
             body.Add(TimelineRow(leg.Arrival, date, $"{(isFinal ? "●" : "○")} {leg.To}", emphasis: isFinal));
         }
 
-        AddEndpointPhoto(body, journey.ArrivalPhoto, $"Aankomst: {last.To}");
+        AddStationPhoto(body, journey.ArrivalPhoto, $"Aankomst: {last.To}");
         return body;
     }
 
@@ -160,13 +160,13 @@ internal static class JourneyCardBuilder
         };
     }
 
-    private static void AddEndpointPhoto(List<object> body, JourneyPhoto? photo, string endpoint)
+    internal static void AddStationPhoto(List<object> body, JourneyPhoto? photo, string endpoint, string size = "large")
     {
         if (photo is null || HttpsUrl(photo.ImageUrl) is not { } url)
             return;
 
         var altText = photo.Credit is null ? $"Treinafbeelding · {endpoint}" : $"Stationsfoto · {endpoint}";
-        body.Add(new { type = "Image", url, altText, size = "large" });
+        body.Add(new { type = "Image", url, altText, size });
         if (photo.Credit is not { } credit)
             return;
 

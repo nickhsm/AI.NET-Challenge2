@@ -15,6 +15,8 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
     private const int MaxLegs = 5;
     private const int GtfsBusRouteType = 3;
     private const int GtfsRailReplacementBusRouteType = 714;
+    private const int StationDepartureLimit = 5;
+    private static readonly TimeZoneInfo Belgium = TimeZoneInfo.FindSystemTimeZoneById("Europe/Brussels");
 
     // Nobody waits longer than this at one station while changing trains.
     private static readonly TimeSpan MaxChangeWait = TimeSpan.FromHours(2);
@@ -42,6 +44,101 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
             .Select(match => match.station)
             .ToList();
     }
+
+    public async Task<StationDetailsResult?> FindStationDetailsAsync(
+        string stationName,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default)
+    {
+        var matches = await SearchStationsAsync(stationName, cancellationToken);
+        var name = stationName.Trim().Normalize();
+        var station = matches.FirstOrDefault(match => string.Equals(match.NameNl.Normalize(), name, StringComparison.OrdinalIgnoreCase));
+        if (station is null) return null;
+
+        var tripsHere = from stop in db.StopTimes
+                        join platform in db.Platforms on stop.PlatformId equals platform.Id
+                        join place in db.Stations on platform.StationId equals place.Id
+                        where place.GtfsStopId == station.GtfsStopId
+                        select stop.TripId;
+        var rows = await (from stop in db.StopTimes
+                          join trip in db.Trips on stop.TripId equals trip.Id
+                          join route in db.Routes on trip.RouteId equals route.Id
+                          join platform in db.Platforms on stop.PlatformId equals platform.Id
+                          join place in db.Stations on platform.StationId equals place.Id
+                          where (route.Type == 2 || route.Type >= 100 && route.Type <= 117) &&
+                                tripsHere.Contains(trip.Id) &&
+                                db.ServiceDates.Any(serviceDate => serviceDate.ServiceId == trip.ServiceId)
+                          orderby trip.Id, stop.StopSequence
+                          select new
+                          {
+                              trip.Id, trip.ServiceId, trip.TrainNumber, place.NameNl,
+                              AtStation = place.GtfsStopId == station.GtfsStopId,
+                              stop.DepartureTime, stop.PickupType, stop.DropOffType
+                          }).ToListAsync(cancellationToken);
+
+        var end = now.AddHours(24);
+        var firstDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, Belgium).DateTime).AddDays(-1);
+        // On the spring clock change, the next service date can start before local midnight.
+        var lastDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(end, Belgium).DateTime).AddDays(1);
+        var dates = await db.ServiceDates
+            .Where(item => item.Date >= firstDate && item.Date <= lastDate)
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+        // GTFS measures service time from local noon minus 12 hours, including on clock-change days.
+        var serviceStarts = dates.ToLookup(item => item.ServiceId, item => ServiceStartUtc(item.Date));
+        var feed = await db.ServiceDates.GroupBy(_ => 1)
+            .Select(days => new { First = days.Min(day => day.Date), Last = days.Max(day => day.Date) })
+            .SingleOrDefaultAsync(cancellationToken);
+
+        var departures = new List<StationDepartureResult>();
+        var neighbours = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var trip in rows.GroupBy(row => row.Id))
+        {
+            var stops = trip.ToArray();
+            var lastAlighting = Array.FindLastIndex(stops, stop => !stop.AtStation && stop.DropOffType == 0);
+            for (var index = 0; index < stops.Length; index++)
+            {
+                var call = stops[index];
+                if (!call.AtStation) continue;
+
+                // shortcut: consecutive scheduled stops can skip real stations; use a track source for physical adjacency.
+                if (index > 0 && !stops[index - 1].AtStation)
+                    neighbours.Add(stops[index - 1].NameNl);
+                if (index + 1 < stops.Length && !stops[index + 1].AtStation)
+                    neighbours.Add(stops[index + 1].NameNl);
+
+                if (call.PickupType != 0 || index >= lastAlighting) continue;
+                foreach (var serviceStart in serviceStarts[call.ServiceId])
+                {
+                    var departure = serviceStart + call.DepartureTime;
+                    if (departure >= now.UtcDateTime && departure < end.UtcDateTime)
+                        departures.Add(new(departure, call.TrainNumber, stops[^1].NameNl));
+                }
+            }
+        }
+
+        var upcoming = departures.OrderBy(item => item.Departure).ThenBy(item => item.TrainNumber, StringComparer.Ordinal)
+            .Take(StationDepartureLimit)
+            .Select(item => item with { Departure = TimeZoneInfo.ConvertTimeFromUtc(item.Departure, Belgium) })
+            .ToList();
+        var coverage = DepartureCoverage.Unavailable;
+        if (feed is not null)
+        {
+            // Service dates bound the feed; confirmed late trains can still appear beyond the last date.
+            var start = ServiceStartUtc(feed.First);
+            var cutoff = feed.Last == DateOnly.MaxValue ? DateTime.MaxValue : ServiceStartUtc(feed.Last.AddDays(1));
+            if (now.UtcDateTime >= start && end.UtcDateTime <= cutoff)
+                coverage = DepartureCoverage.Full;
+            else if ((now.UtcDateTime < cutoff && end.UtcDateTime > start) || departures.Count > 0)
+                coverage = DepartureCoverage.Partial;
+        }
+        return new(station, upcoming, departures.Count > StationDepartureLimit,
+            neighbours.Order(StringComparer.Create(CultureInfo.GetCultureInfo("nl-BE"), ignoreCase: true)).ToList(),
+            coverage);
+    }
+
+    private static DateTime ServiceStartUtc(DateOnly date) =>
+        TimeZoneInfo.ConvertTimeToUtc(date.ToDateTime(new TimeOnly(12, 0)), Belgium).AddHours(-12);
 
     public async Task<IReadOnlyList<JourneyResult>> FindJourneysAsync(
         string from,
