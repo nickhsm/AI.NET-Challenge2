@@ -76,9 +76,11 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
 
         var end = now.AddHours(24);
         var firstDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, Belgium).DateTime).AddDays(-1);
-        var lastDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(end, Belgium).DateTime);
+        // On the spring clock change, the next service date can start before local midnight.
+        var lastDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(end, Belgium).DateTime).AddDays(1);
         var dates = await db.ServiceDates
             .Where(item => item.Date >= firstDate && item.Date <= lastDate)
+            .AsNoTracking()
             .ToListAsync(cancellationToken);
         // GTFS measures service time from local noon minus 12 hours, including on clock-change days.
         var serviceStarts = dates.ToLookup(item => item.ServiceId,

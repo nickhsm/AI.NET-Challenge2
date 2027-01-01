@@ -89,17 +89,12 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 if (selectedNumber < 1 || selectedNumber > choice.Names.Length)
                     return "Kies een stationsnummer uit deze lijst.\n" + StationChoices(choice);
 
-                var name = choice.Names[selectedNumber - 1];
-                if (choice.ResumeRequest is not { } original)
+                if (choice.ResumeRequest is { } original)
                 {
-                    var selectedStation = await timetable.LoadStationAsync(name);
-                    return selectedStation.Details is null
-                        ? selectedStation.Message!
-                        : RenderStation(session, selectedStation, choice.TextOnly);
+                    var name = choice.Names[selectedNumber - 1];
+                    session.Timetable.ClearSelection();
+                    agentInput = $"{original}\nGekozen station voor {choice.Query}: {name}.";
                 }
-
-                session.Timetable.ClearSelection();
-                agentInput = $"{original}\nGekozen station voor {choice.Query}: {name}.";
             }
             else if (number is not null && session.Timetable.ActiveCard is null)
                 return "Kies eerst een getoonde lijst of geef aan wat je wilt opzoeken.";
@@ -141,7 +136,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
             var (cardRequested, textOnly) = RequestsTimetableCard(agentInput);
             session.TicketListRequested = false;
-            var reply = await timetable.RunJourneyTurnAsync(
+            var reply = await timetable.RunTimetableTurnAsync(
                 RunAgentAsync, cardRequested, textOnly, purchaseRequested, session.Timetable, agreedWindow, input, timePrompt, agentInput);
             if (session.AwaitingEmail)
                 return LoginPrompt;
@@ -256,8 +251,8 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         {
             if (station.Details is { } details)
                 return StationCardBuilder.Build(details, station.Today, textOnly, companion);
-            var text = choice is not null ? StationChoices(choice) : station.Message;
-            return PlainText(companion.Length == 0 ? text! : $"{text}\n{companion}");
+            var text = station.Message ?? (choice is not null ? StationChoices(choice) : "");
+            return PlainText(companion.Length == 0 ? text : $"{text}\n{companion}");
         }
 
         var response = Render(ticketReply ?? "");

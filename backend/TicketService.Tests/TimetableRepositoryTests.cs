@@ -143,6 +143,25 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
     }
 
     [Fact]
+    public async Task StationDetails_IncludesAnEarlyServiceForTheSpringClockChange()
+    {
+        await database.ResetAsync();
+        var db = database.Context;
+        SeedNetwork(db);
+        db.ServiceDates.Add(new ServiceDate { ServiceId = 1, Date = new DateOnly(2027, 3, 28) });
+        AddTrip(db, 100, "100", ("Lommel", "00:30"), ("Mol", "00:50"));
+        AddTrip(db, 200, "200", ("Lommel", "01:00"), ("Mol", "01:20"));
+        await db.SaveChangesAsync();
+
+        var response = await new TimetableController(Repository(), new StationPhotoCatalog())
+            .StationDetails("Lommel", new DateTimeOffset(2027, 3, 26, 23, 45, 0, TimeSpan.FromHours(1)));
+        var station = Assert.IsType<StationDetailsDto>(Assert.IsType<OkObjectResult>(response.Result).Value);
+        var departure = Assert.Single(station.Departures);
+        Assert.Equal("100", departure.TrainNumber);
+        Assert.Equal(new DateTime(2027, 3, 27, 23, 30, 0), departure.Departure);
+    }
+
+    [Fact]
     public async Task FindJourneys_ReturnsOnlyDirectJourneysWhenTheyExist()
     {
         await SeedAsync();

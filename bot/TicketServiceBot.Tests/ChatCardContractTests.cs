@@ -902,6 +902,7 @@ public class ChatCardContractTests
         var reply = await PostAsync(client, "4");
         var lines = ReadCardLines(reply);
         Assert.Equal("Antwerpen-Luchtbal", lines[0]);
+        Assert.Contains("Er vertrekt 1 trein in de komende 24 uur.", lines);
         Assert.Contains("Morgen 00:20 · Trein 1234 · Essen", lines);
         Assert.Contains("Geschatte buurstations", lines);
         Assert.Contains("Noorderkempen", lines);

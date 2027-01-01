@@ -11,8 +11,8 @@ internal static class StationCardBuilder
         var summary = departures.Length switch
         {
             0 => "Geen vertrekken om te tonen in de komende 24 uur.",
-            1 => "Dit is de trein die in de komende 24 uur vertrekt.",
-            _ when station.HasMoreDepartures => "Dit zijn de eerste 5 treinen die in de komende 24 uur vertrekken.",
+            1 => "Er vertrekt 1 trein in de komende 24 uur.",
+            _ when station.HasMoreDepartures => $"Dit zijn de eerste {departures.Length} treinen die in de komende 24 uur vertrekken.",
             _ => $"Dit zijn de {departures.Length} treinen die in de komende 24 uur vertrekken."
         };
         var lines = new List<string> { "Vertrektijden", summary };
@@ -38,7 +38,7 @@ internal static class StationCardBuilder
         {
             new { type = "TextBlock", text = station.Name, size = "Large", weight = "Bolder", wrap = true }
         };
-        JourneyCardBuilder.AddEndpointPhoto(body, station.Photo, station.Name);
+        JourneyCardBuilder.AddStationPhoto(body, station.Photo, station.Name);
         body.AddRange(lines.Select(line => new { type = "TextBlock", text = line, wrap = true }));
         return JourneyCardBuilder.Serialize(body, companion);
     }
