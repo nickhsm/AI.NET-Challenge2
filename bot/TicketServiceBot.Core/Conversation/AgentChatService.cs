@@ -40,7 +40,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         try
         {
             if (session.AwaitingEmail && LooksLikeEmail(input))
-                return await LoginAsync(session, input.TrimEnd('.', '!', '?'));
+                return await LoginAsync(session, input.TrimEnd('.', '!', '?').Trim('"', '“', '”'));
 
             if (TryParseCommand(input, out var command, out var argument))
                 return await HandleCommandAsync(session, command, argument);
@@ -53,7 +53,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                     return SignOut(session);
                 case "sign_in":
                 case "provide_email" when session.AwaitingEmail:
-                    var emails = Regex.Matches(input, """[^\s<>"(),;:]+@[^\s<>"(),;:]+""");
+                    var emails = Regex.Matches(input, """[^\s<>"“”(),;:]+@[^\s<>"“”(),;:]+""");
                     if (emails.Count == 1)
                         return await LoginAsync(session, emails[0].Value.TrimEnd('.', '!', '?'));
                     return PromptForEmail(session);
@@ -74,6 +74,21 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
             if (session.TicketChange is not null)
                 return await TicketChangeToolbox.HandleAsync(session, guard, input);
+
+            if (session.PurchaseAwaitingSignIn is { } pausedPurchase)
+            {
+                switch (await ClassifyPurchaseReplyAsync(pausedPurchase, input))
+                {
+                    case "confirm":
+                        session.PurchaseAwaitingSignIn = null;
+                        session.PurchaseProposal = pausedPurchase;
+                        return $"{DescribeAccount(session)}\n{pausedPurchase.ProposalPrompt()}";
+                    case "decline":
+                        session.PurchaseAwaitingSignIn = null;
+                        session.Timetable.DisplayedTicket = null;
+                        return Cancelled;
+                }
+            }
 
             var proposal = session.PurchaseProposal;
             if (proposal is not null)
@@ -357,8 +372,18 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
     private static string PromptForEmail(ChatSession session)
     {
+        PausePurchase(session);
         session.AwaitingEmail = true;
         return LoginPrompt;
+    }
+
+    private static void PausePurchase(ChatSession session)
+    {
+        if (session.PurchaseProposal is { } purchase)
+        {
+            session.PurchaseAwaitingSignIn = purchase;
+            session.PurchaseProposal = null;
+        }
     }
 
     private static string DescribeAccount(ChatSession session) => session.Account is { } account
@@ -373,6 +398,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
     private async Task<string> LoginAsync(ChatSession session, string email)
     {
+        PausePurchase(session);
         var wasAwaiting = session.AwaitingEmail;
         var result = await accounts.LoginAsync(email);
         if (result is { Status: AccountToolbox.LoginStatus.Success, AccountId: { } id, Email: { } selectedEmail })

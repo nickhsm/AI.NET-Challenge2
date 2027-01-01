@@ -96,6 +96,59 @@ public class ChatCardContractTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task DemoAccount_TypographicQuotesAreNotPartOfEmail(bool prompted)
+    {
+        var accounts = new DemoAccountFixture();
+        using var model = new ScriptedModel();
+        await using var app = await StartAsync(model, Journeys, [], accounts: accounts);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        if (prompted)
+            await PostAsync(client, "Ik wil graag inloggen.");
+        await PostAsync(client, prompted ? "“User@example.com”." : "Ik wil inloggen met “User@example.com”.");
+
+        Assert.Equal(["User@example.com"], accounts.Requests);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task FailedAccountSwitch_PausesPurchaseUntilRenewedApproval(bool prompted, bool cancel)
+    {
+        var accounts = new DemoAccountFixture();
+        var purchases = new List<string>();
+        using var model = new ScriptedModel(listTickets: true);
+        await using var app = await StartAsync(model, Journeys, purchases, accounts: accounts);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, "$login user@example.com");
+        var offer = await PostAsync(client, ConditionalPurchase);
+        if (prompted)
+            await PostAsync(client, "Ik wil van account wisselen.");
+        Assert.Contains("user@example.com", await PostAsync(client,
+            prompted ? "offline@example.com" : "$login offline@example.com"));
+        Assert.Contains("Lommel", await PostAsync(client, "Mijn tickets"));
+
+        if (cancel)
+        {
+            await PostAsync(client, "Nee bedankt, laat maar.");
+            await PostAsync(client, "Ik bevestig");
+            Assert.Empty(purchases);
+            return;
+        }
+
+        var renewed = await PostAsync(client, "Ik bevestig");
+        Assert.Contains("user@example.com", renewed);
+        Assert.Contains(offer, renewed);
+        Assert.Empty(purchases);
+        Assert.StartsWith("Dagticket ticket-1 gekocht:", await PostAsync(client, "Ik bevestig"));
+        Assert.Single(purchases);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task DemoAccount_NaturalSignInUsesTheSelectedAccountOnlyInTheCurrentChat(bool oneTurn)
     {
         var accounts = new DemoAccountFixture();
@@ -2622,6 +2675,7 @@ public class ChatCardContractTests
                 return Respond(new TextContent(last.Text switch
                 {
                     "Ik wil graag inloggen." or "Ik wil inloggen met User@example.com." or
+                        "Ik wil inloggen met “User@example.com”." or
                         "Ik wil van account wisselen." or "Ik wil van gebruiker wisselen." or
                         "I want to switch to another user." => "sign_in",
                     var text when text.StartsWith("Wissel naar account ", StringComparison.Ordinal) => "sign_in",
