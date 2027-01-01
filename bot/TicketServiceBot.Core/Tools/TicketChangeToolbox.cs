@@ -10,7 +10,7 @@ namespace TicketServiceBot.Core.Tools;
 internal sealed record ChangeTicket(Guid Id, string From, string To, DateOnly Date, long? Revision);
 internal sealed record TicketChangeState(Guid AccountId, ChangeTicket[] Tickets, DateOnly NewDate,
     ChangeTicket? Selected = null, bool AwaitingDate = false, DateOnly? FilterDate = null,
-    int PageStart = 0, int DisplayedCount = 0);
+    int PageStart = 0, int DisplayedCount = 0, bool ListedReference = false);
 
 public sealed class TicketChangeToolbox
 {
@@ -27,6 +27,70 @@ public sealed class TicketChangeToolbox
         {
             Content = JsonContent.Create(args)
         });
+    }
+
+    public async Task<string> ChangeListedTicket(int number, string? newDate = null)
+    {
+        var session = _guard.Session;
+        session.TicketChange = null;
+        if (session.AccountId is not { } account || session.TicketListAccount != account ||
+            !session.TicketReferences.TryGetValue(number, out var shown) || shown.Revision is null or < 0)
+        {
+            session.TicketChangeReply = "Kies een getoond ticket uit je laatste ticketlijst. Vraag je tickets zo nodig opnieuw op.";
+            return "De toepassing toont het resultaat van de ticketwijziging afzonderlijk.";
+        }
+        if (!string.IsNullOrWhiteSpace(newDate) && !DateOnly.TryParseExact(newDate, "yyyy-MM-dd", out _))
+        {
+            session.TicketChangeReply = "Geef de nieuwe datum op als yyyy-MM-dd.";
+            return "De toepassing toont het resultaat van de ticketwijziging afzonderlijk.";
+        }
+        try
+        {
+            var valid = await IsCurrentAsync(session, _guard, account, shown);
+            if (session.AwaitingEmail)
+            {
+                session.PendingAction = null;
+                session.TicketChangeReply = AgentChatService.LoginPrompt;
+                return "De toepassing toont het resultaat van de ticketwijziging afzonderlijk.";
+            }
+            if (!valid)
+            {
+                session.TicketReferences.Clear();
+                session.TicketChangeReply = "Het ticket kon niet worden bevestigd of is gewijzigd. Vraag je tickets opnieuw op.";
+                return "De toepassing toont het resultaat van de ticketwijziging afzonderlijk.";
+            }
+            if (string.IsNullOrWhiteSpace(newDate))
+            {
+                session.TicketChange = new TicketChangeState(account, [shown], default, shown, AwaitingDate: true, ListedReference: true);
+                session.TicketChangeReply = "Geef de nieuwe datum op als yyyy-MM-dd.";
+            }
+            else
+            {
+                var date = DateOnly.ParseExact(newDate, "yyyy-MM-dd");
+                if (date == shown.Date)
+                    session.TicketChangeReply = "Het ticket heeft al deze datum. Wijzigen is niet nodig.";
+                else
+                {
+                    session.TicketChange = new TicketChangeState(account, [shown], date, shown, ListedReference: true);
+                    session.TicketChangeReply = Confirmation(shown, date);
+                }
+            }
+        }
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            session.TicketChangeReply = "Het ticket kon niet worden bevestigd. Vraag je tickets opnieuw op.";
+        }
+        return "De toepassing toont het resultaat van de ticketwijziging afzonderlijk.";
+    }
+
+    private static async Task<bool> IsCurrentAsync(ChatSession session, AccountGuard guard, Guid account, ChangeTicket shown)
+    {
+        using var _ = guard.UseSession(session);
+        var result = await guard.CallAsync(ListTool, JsonSerializer.SerializeToElement(new { }));
+        var tickets = result.IsSuccess
+            ? JsonSerializer.Deserialize<ChangeTicket[]>(result.Payload, JsonSerializerOptions.Web) : null;
+        var matches = tickets?.Where(t => t is not null && t.Id == shown.Id).ToArray();
+        return session.AccountId == account && matches is { Length: 1 } && matches[0] == shown;
     }
 
     public async Task<string> StartChange(string from, string to, string newDate)
@@ -132,11 +196,30 @@ public sealed class TicketChangeToolbox
         {
             if (!DateOnly.TryParseExact(input, "yyyy-MM-dd", out var date))
                 return "Geef een andere datum op als yyyy-MM-dd.";
+            if (change.ListedReference)
+            {
+                try
+                {
+                    if (!await IsCurrentAsync(session, guard, change.AccountId, change.Selected!))
+                    {
+                        session.PendingAction = null;
+                        session.TicketChange = null;
+                        session.TicketReferences.Clear();
+                        return session.AwaitingEmail ? AgentChatService.LoginPrompt :
+                            "Het ticket kon niet worden bevestigd of is gewijzigd. Vraag je tickets opnieuw op.";
+                    }
+                }
+                catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or JsonException)
+                {
+                    session.TicketChange = null;
+                    return "Het ticket kon niet worden bevestigd. Vraag je tickets opnieuw op.";
+                }
+            }
             if (date == change.Selected!.Date)
                 return "Het ticket heeft al deze datum. Geef een andere datum op.";
             change = change with { NewDate = date, AwaitingDate = false };
             session.TicketChange = change;
-            return $"Ticket {change.Selected.Id}: {change.Selected.From} → {change.Selected.To}, {change.Selected.Date:yyyy-MM-dd} → {date:yyyy-MM-dd}. Bevestigen? (ja/nee)";
+            return Confirmation(change.Selected, date);
         }
 
         if (change.Selected is null)
@@ -169,7 +252,7 @@ public sealed class TicketChangeToolbox
                 return "Het ticket heeft al deze datum. Wijzigen is niet nodig.";
             }
             session.TicketChange = change with { Selected = selected };
-            return $"Ticket {selected.Id}: {selected.From} → {selected.To}, {selected.Date:yyyy-MM-dd} → {change.NewDate:yyyy-MM-dd}. Bevestigen? (ja/nee)";
+            return Confirmation(selected, change.NewDate);
         }
 
         if (input.Equals("no", StringComparison.OrdinalIgnoreCase) || input.Equals("nee", StringComparison.OrdinalIgnoreCase))
@@ -206,11 +289,22 @@ public sealed class TicketChangeToolbox
             if (updated is null || updated.Id != ticket.Id || updated.From != ticket.From ||
                 updated.To != ticket.To || updated.Date != change.NewDate || updated.Revision != ticket.Revision + 1)
                 return "De uitkomst is onbekend. Vraag je tickets op om de huidige datum te controleren voordat je het opnieuw probeert.";
-            return $"Ticket gewijzigd: {updated.Id}, {updated.From} → {updated.To} op {updated.Date:yyyy-MM-dd}.";
+            var card = TicketToolbox.ChangedTicketCard(updated);
+            return card.Length <= JourneyCardBuilder.MaxResponseLength
+                ? card
+                : $"Ticket gewijzigd: {updated.Id}, {updated.From} → {updated.To} op {updated.Date:yyyy-MM-dd}.";
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or JsonException)
         {
             return "De uitkomst is onbekend. Vraag je tickets op om de huidige datum te controleren voordat je het opnieuw probeert.";
         }
+    }
+
+    private static string Confirmation(ChangeTicket ticket, DateOnly newDate)
+    {
+        var card = TicketToolbox.ChangeConfirmationCard(ticket, newDate);
+        return card.Length <= JourneyCardBuilder.MaxResponseLength
+            ? card
+            : $"Ticket {ticket.Id}: {ticket.From} → {ticket.To}, {ticket.Date:yyyy-MM-dd} → {newDate:yyyy-MM-dd}. Bevestigen? (ja/nee)";
     }
 }

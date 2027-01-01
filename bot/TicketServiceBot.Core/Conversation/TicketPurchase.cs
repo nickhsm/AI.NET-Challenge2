@@ -47,13 +47,22 @@ internal sealed record TicketPurchase(
     public string ProposalPrompt()
     {
         var date = Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
-        var times = string.Concat(
+        return $"Er is geen ticket gekocht. Dagticket: {From} → {To} op {date}{ProposalTimes()}. Wil je dit dagticket kopen?";
+    }
+
+    private string ProposalTimes() => string.Concat(
             Window.IsExactDeparture ? $"; vertrek om {DepartAfter}" : string.Concat(
                 DepartAfter is null ? "" : $"; vertrek vanaf {DepartAfter}",
                 DepartBefore is null ? "" : $"; vertrek voor {DepartBefore}"),
             ArriveAfter is null ? "" : $"; aankomst vanaf {ArriveAfter}",
             ArriveBefore is null ? "" : $"; aankomst uiterlijk {ArriveBefore}");
-        return $"Er is geen ticket gekocht. Dagticket: {From} → {To} op {date}{times}. Wil je dit dagticket kopen?";
+
+    public string ProposalCard() => TicketToolbox.ProposalCard(From, To, Date, ProposalTimes());
+
+    public static string ReceiptCard(string payload)
+    {
+        var receipt = JsonSerializer.Deserialize<Receipt>(payload, JsonSerializerOptions.Web)!;
+        return TicketToolbox.ReceiptCard(receipt.Id!, receipt.From!, receipt.To!, receipt.Date!.Value);
     }
 
     public string DayTicketExplanation() =>

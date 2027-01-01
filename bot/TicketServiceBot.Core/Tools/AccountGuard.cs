@@ -24,6 +24,7 @@ public sealed class AccountGuard(HttpClient http)
     internal void RequestTicketList()
     {
         var session = _session.Value ?? throw new InvalidOperationException("Account-bound tools require a chat session.");
+        session.InvalidateTicketList();
         session.TicketListRequested = true;
     }
 
