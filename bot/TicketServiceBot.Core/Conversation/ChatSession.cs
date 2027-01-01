@@ -2,7 +2,7 @@ using System.Text.Json;
 using Microsoft.Agents.AI;
 using TicketServiceBot.Core.Tools;
 
-namespace TicketServiceBot.Core;
+namespace TicketServiceBot.Core.Conversation;
 
 internal sealed class ChatSession(AgentSession agentSession)
 {

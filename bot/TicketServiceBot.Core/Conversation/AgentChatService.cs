@@ -7,7 +7,7 @@ using Microsoft.Extensions.Hosting;
 using TicketServiceBot.Core.AdaptiveCardBuilders;
 using TicketServiceBot.Core.Tools;
 
-namespace TicketServiceBot.Core;
+namespace TicketServiceBot.Core.Conversation;
 
 public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGuard guard, TimetableToolbox timetable,
     IHostEnvironment? environment = null, IChatClient? chatClient = null)
@@ -137,7 +137,8 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
             async Task<string> RunAgentAsync()
             {
-                using var _ = guard.UseSession(session);
+                // Make this session available to tools and restore the previous one when the agent run exits.
+                using var sessionScope = guard.UseSession(session);
                 if (revision is { } amendment)
                     return (await agent.RunAsync(
                         [new(ChatRole.System, $"Revise this unpurchased offer: {amendment.Ticket.ProposalPrompt()} " +

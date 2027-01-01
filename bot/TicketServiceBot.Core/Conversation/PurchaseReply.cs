@@ -1,4 +1,4 @@
-namespace TicketServiceBot.Core;
+namespace TicketServiceBot.Core.Conversation;
 
 internal enum PurchaseReply
 {
