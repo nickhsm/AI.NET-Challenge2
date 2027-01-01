@@ -11,6 +11,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using TicketServiceBot.API.Controllers;
 using TicketServiceBot.Core;
+using TicketServiceBot.Core.Conversation;
 
 namespace TicketServiceBot.Tests;
 
@@ -226,6 +227,29 @@ public class ChatCardContractTests
     }
 
     [Fact]
+    public async Task TicketList_CardTooLargeFallsBackToTextAndKeepsNextPage()
+    {
+        var station = new string('é', 7000);
+        var tickets = JsonSerializer.Serialize(new[]
+        {
+            new { id = new Guid(1, 0, 0, new byte[8]), from = station, to = "Mol", date = "2026-12-21" },
+            new { id = new Guid(2, 0, 0, new byte[8]), from = "Lommel", to = "Mol", date = "2026-12-21" }
+        });
+        using var model = new ScriptedModel(listTickets: true);
+        await using var app = await StartAsync(model, Journeys, new List<string>(), tickets: tickets);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        var first = await PostAsync(client, "Mijn tickets");
+
+        Assert.StartsWith("Je tickets:", first);
+        Assert.Contains(new Guid(1, 0, 0, new byte[8]).ToString(), first);
+        Assert.Contains(station + " → Mol op 21/12/2026", first);
+        Assert.Contains("volgende tickets", first);
+        Assert.Contains(new Guid(2, 0, 0, new byte[8]).ToString(), await PostAsync(client, "volgende tickets"));
+    }
+
+    [Fact]
     public async Task TicketList_OversizedTicketDoesNotBlockLaterTickets()
     {
         var tickets = JsonSerializer.Serialize(new[]
@@ -333,6 +357,41 @@ public class ChatCardContractTests
 
         Assert.Equal("Je hebt geen tickets.", await PostAsync(client, "Mijn tickets"));
         Assert.False(model.SawTicketDetails);
+    }
+
+    [Fact]
+    public async Task Purchase_PlainTextReceiptSurvivesClearAndRetry()
+    {
+        using var model = new ScriptedModel(listTickets: true);
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases, purchaseFailures: [HttpStatusCode.InternalServerError]);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+        await PostAsync(client, PurchaseAndTickets + " In gewone tekst.");
+        Assert.Contains("$retry", await PostAsync(client, "Bevestig aankoop"));
+        await PostAsync(client, "$clear");
+        await PostAsync(client, "$login user@example.com");
+
+        var receipt = await PostAsync(client, "$retry");
+
+        Assert.Equal("Dagticket ticket-1 gekocht: Lommel → Oostende op 21/12/2026.", receipt);
+        Assert.Equal(2, purchases.Count);
+        Assert.Equal(purchases[0], purchases[1]);
+    }
+
+    [Fact]
+    public async Task Purchase_PlainTextReceiptSurvivesLogin()
+    {
+        using var model = new ScriptedModel(listTickets: true);
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, PurchaseAndTickets + " In gewone tekst.");
+        Assert.Contains("e-mailadres", await PostAsync(client, "Bevestig aankoop"));
+
+        Assert.Equal("Dagticket ticket-1 gekocht: Lommel → Oostende op 21/12/2026.",
+            await PostAsync(client, "user@example.com"));
+        Assert.Single(purchases);
     }
 
     [Fact]

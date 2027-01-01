@@ -1,4 +1,4 @@
-using TicketServiceBot.Core;
+using TicketServiceBot.Core.Conversation;
 
 namespace TicketServiceBot.Tests;
 

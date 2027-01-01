@@ -49,6 +49,10 @@ public sealed class TicketToolbox
                 var suffix = remaining > 0 ? "\n" + RemainingTickets(remaining) : "";
                 var candidate = string.Join("\n", lines.Append(row)) + suffix;
                 var card = ListCard(ordered.AsSpan(offset, index - offset + 1), remaining, offset);
+                if (index == offset && !textOnly && candidate.Length <= JourneyCardBuilder.MaxResponseLength &&
+                    card.Length > JourneyCardBuilder.MaxResponseLength)
+                    return (candidate, null, remaining > 0 ? index + 1 : null,
+                        [new ChangeTicket(ticket.Id, ticket.From!, ticket.To!, ticket.Date!.Value, ticket.Revision)]);
                 if (candidate.Length > JourneyCardBuilder.MaxResponseLength ||
                     (!textOnly && card.Length > JourneyCardBuilder.MaxResponseLength))
                     break;

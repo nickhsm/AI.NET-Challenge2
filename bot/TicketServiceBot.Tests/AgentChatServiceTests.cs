@@ -2,7 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
-using TicketServiceBot.Core;
+using TicketServiceBot.Core.Conversation;
 using TicketServiceBot.Core.Tools;
 
 namespace TicketServiceBot.Tests;

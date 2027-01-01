@@ -4,6 +4,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using OpenAI;
+using TicketServiceBot.Core.Conversation;
 using TicketServiceBot.Core.Tools;
 
 namespace TicketServiceBot.Core;

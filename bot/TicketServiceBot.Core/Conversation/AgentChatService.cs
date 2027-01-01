@@ -7,7 +7,7 @@ using Microsoft.Extensions.Hosting;
 using TicketServiceBot.Core.AdaptiveCardBuilders;
 using TicketServiceBot.Core.Tools;
 
-namespace TicketServiceBot.Core;
+namespace TicketServiceBot.Core.Conversation;
 
 public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGuard guard, TimetableToolbox timetable,
     IHostEnvironment? environment = null, IChatClient? chatClient = null)
@@ -425,7 +425,8 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
     }
 
     private Task<string> BuyAsync(ChatSession session, TicketPurchase purchase) =>
-        RunAccountActionAsync(session, new PendingAction(TicketPurchase.ToolName, purchase.ToRequest(Guid.CreateVersion7())));
+        RunAccountActionAsync(session, new PendingAction(TicketPurchase.ToolName, purchase.ToRequest(Guid.CreateVersion7()),
+            TextOnly: session.PurchaseTextOnly));
 
     private async Task<string> RunAccountActionAsync(ChatSession session, PendingAction action, bool retryPurchase = false,
         bool renderTicketCard = false)
@@ -465,6 +466,8 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             // A retry can only be sent explicitly by the account that made the original purchase.
             if (retryPurchase)
                 session.PendingAction = null;
+            else if (action.ToolName == TicketPurchase.ToolName)
+                session.PendingAction = action;
             return LoginPrompt;
         }
 
@@ -491,7 +494,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             }
 
             session.UnresolvedPurchases.Remove(ticketBuyer);
-            if (result.IsSuccess && message.StartsWith("Dagticket ", StringComparison.Ordinal) && !session.PurchaseTextOnly)
+            if (result.IsSuccess && message.StartsWith("Dagticket ", StringComparison.Ordinal) && !action.TextOnly)
             {
                 var card = TicketPurchase.ReceiptCard(result.Payload);
                 if (card.Length <= JourneyCardBuilder.MaxResponseLength)
