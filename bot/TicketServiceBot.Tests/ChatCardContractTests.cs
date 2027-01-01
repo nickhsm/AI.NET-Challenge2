@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using TicketServiceBot.API;
 using TicketServiceBot.API.Controllers;
 using TicketServiceBot.Core;
 using TicketServiceBot.Core.Conversation;
@@ -94,6 +95,30 @@ public class ChatCardContractTests
     private const string SelectionUnverified = "Ik kan de gekozen reis niet verifiëren.";
     private const string NoDepartures = "Ik kon de gekozen reis niet bevestigen omdat de bijgewerkte zoekopdracht geen passende vertrektijden opleverde.";
     private const string SelectionUnconfirmed = "Ik kon de gekozen reis niet bevestigen op basis van de bijgewerkte vertrektijden.";
+
+    [Theory]
+    [InlineData("{}", "SessionId", "Een sessie-ID is verplicht.", "Message", "Een bericht is verplicht.")]
+    [InlineData("", "", "Een aanvraagtekst is verplicht.", "request", "De aanvraag is verplicht.")]
+    [InlineData("{", "$", "De aanvraag bevat ongeldige JSON.", "request", "De aanvraag is verplicht.")]
+    [InlineData("""{"sessionId":"probe","message":42}""", "$.message", "De aanvraag bevat ongeldige JSON.", "request", "De aanvraag is verplicht.")]
+    public async Task InvalidChatRequest_ReturnsDutchValidationProblem(
+        string body, string key, string message, string secondKey, string secondMessage)
+    {
+        using var model = new ScriptedModel();
+        await using var app = await StartAsync(model, Journeys);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        using var response = await client.PostAsync("/api/chat", new StringContent(body, Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(400, problem.RootElement.GetProperty("status").GetInt32());
+        Assert.Equal("De aanvraag bevat één of meer validatiefouten.", problem.RootElement.GetProperty("title").GetString());
+        var errors = problem.RootElement.GetProperty("errors");
+        Assert.Equal(2, errors.EnumerateObject().Count());
+        Assert.Equal(message, Assert.Single(errors.GetProperty(key).EnumerateArray()).GetString());
+        Assert.Equal(secondMessage, Assert.Single(errors.GetProperty(secondKey).EnumerateArray()).GetString());
+    }
 
     [Fact]
     public async Task EnglishGreeting_UsesDutchModelInstructionsAndReturnsTheDutchReply()
@@ -2349,7 +2374,7 @@ public class ChatCardContractTests
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environmentName });
         builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.Services.AddControllers().AddApplicationPart(typeof(ChatController).Assembly);
+        builder.Services.AddChatControllers().AddApplicationPart(typeof(ChatController).Assembly);
         builder.Services.AddTicketServiceChatbot();
         builder.Services.AddSingleton<TimeProvider>(time ?? new FixedTimeProvider(DateTimeOffset.Parse("2026-12-21T10:00:00+01:00")));
         builder.Services.AddSingleton<IChatClient>(model);
