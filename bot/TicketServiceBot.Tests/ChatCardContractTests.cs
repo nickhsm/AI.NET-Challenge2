@@ -50,6 +50,24 @@ public class ChatCardContractTests
     }
 
     [Fact]
+    public async Task TicketList_OversizedTicketDoesNotBlockLaterTickets()
+    {
+        var tickets = JsonSerializer.Serialize(new[]
+        {
+            new { id = new Guid(1, 0, 0, new byte[8]), from = new string('x', 42000), to = "Mol", date = "2026-12-21" },
+            new { id = new Guid(2, 0, 0, new byte[8]), from = "Lommel", to = "Mol", date = "2026-12-21" }
+        });
+        using var model = new ScriptedModel(listTickets: true);
+        await using var app = await StartAsync(model, Journeys, new List<string>(), tickets: tickets);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        var first = await PostAsync(client, "Mijn tickets");
+        Assert.Contains("volgende tickets", first);
+        Assert.Contains(new Guid(2, 0, 0, new byte[8]).ToString(), await PostAsync(client, "volgende tickets"));
+    }
+
+    [Fact]
     public async Task Purchase_ConfirmedReceiptReturnsCard()
     {
         using var model = new ScriptedModel(listTickets: true);

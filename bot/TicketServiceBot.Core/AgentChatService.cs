@@ -423,7 +423,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
         if (action.ToolName == TicketToolbox.ToolName)
         {
-            var (text, next) = TicketToolbox.Page(result, session.TicketListOffset);
+            var (text, next) = TicketToolbox.Page(result, session.TicketListOffset, session.TicketListTextOnly);
             session.TicketListNextOffset = next;
             return renderTicketCard && !session.TicketListTextOnly ? TicketToolbox.AsCard(text) : text;
         }

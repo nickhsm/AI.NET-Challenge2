@@ -24,7 +24,7 @@ public sealed class TicketToolbox
     internal const string Unavailable = "De ticketdienst is momenteel niet bereikbaar. Probeer het later opnieuw.";
     private const string Failed = "Je tickets konden niet worden opgehaald. Probeer het later opnieuw.";
 
-    internal static (string Text, int? NextOffset) Page(AccountGuard.ToolResult result, int offset)
+    internal static (string Text, int? NextOffset) Page(AccountGuard.ToolResult result, int offset, bool textOnly)
     {
         if (!result.IsSuccess)
             return (Failed, null);
@@ -46,17 +46,23 @@ public sealed class TicketToolbox
                 var ticket = ordered[index];
                 var row = $"- {ticket.Id}: {ticket.From} → {ticket.To} op {ticket.Date!.Value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}";
                 var remaining = ordered.Length - index - 1;
-                var suffix = remaining > 0 ? $"\n{remaining} tickets over. Typ 'volgende tickets' voor de volgende pagina." : "";
+                var suffix = remaining > 0 ? "\n" + RemainingTickets(remaining) : "";
                 var candidate = string.Join("\n", lines.Append(row)) + suffix;
-                if (candidate.Length > JourneyCardBuilder.MaxResponseLength || AsCard(candidate).Length > JourneyCardBuilder.MaxResponseLength)
+                if (candidate.Length > JourneyCardBuilder.MaxResponseLength ||
+                    (!textOnly && AsCard(candidate).Length > JourneyCardBuilder.MaxResponseLength))
                     break;
                 lines.Add(row);
                 index++;
             }
             if (index == offset)
-                return ("Dit ticket is te groot om te tonen. Neem contact op met de ticketdienst.", null);
+            {
+                const string tooLarge = "Dit ticket is te groot om te tonen. Neem contact op met de ticketdienst.";
+                return index + 1 < ordered.Length
+                    ? ($"{tooLarge} Ticket-ID: {ordered[index].Id}. {RemainingTickets(ordered.Length - index - 1)}", index + 1)
+                    : (tooLarge, null);
+            }
             if (index < ordered.Length)
-                lines.Add($"{ordered.Length - index} tickets over. Typ 'volgende tickets' voor de volgende pagina.");
+                lines.Add(RemainingTickets(ordered.Length - index));
             return (string.Join("\n", lines), index < ordered.Length ? index : null);
         }
         catch (JsonException)
@@ -64,6 +70,9 @@ public sealed class TicketToolbox
             return (Failed, null);
         }
     }
+
+    private static string RemainingTickets(int count) =>
+        $"{count} tickets over. Typ 'volgende tickets' voor de volgende pagina.";
 
     internal static string AsCard(string text)
     {
