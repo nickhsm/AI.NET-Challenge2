@@ -40,7 +40,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         try
         {
             if (session.AwaitingEmail && LooksLikeEmail(input))
-                return await LoginAsync(session, input);
+                return await LoginAsync(session, input.TrimEnd('.', '!', '?'));
 
             if (TryParseCommand(input, out var command, out var argument))
                 return await HandleCommandAsync(session, command, argument);
@@ -231,7 +231,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
     {
         // shortcut: gate the extra model call on Dutch and English Account vocabulary; broaden if more languages are supported.
         if (LooksLikeEmail(input) || !Regex.IsMatch(input,
-                @"@|\b(?:account\w*|profiel|profile|e-?mail\w*|aangemeld|afgemeld|inloggen|ingelogd|uitloggen|uitgelogd|aanmelden|afmelden|log\w*|sign\w*|meld\w*|switch user)\b",
+                @"@|\b(?:account\w*|profiel|profile|e-?mail\w*|adres|address|identiteit|identity|verbonden|connected|aangemeld|afgemeld|inloggen|ingelogd|uitloggen|uitgelogd|aanmelden|afmelden|log\w*|sign\w*|meld\w*|switch user)\b",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
             return null;
 
@@ -321,11 +321,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 if (hasArgument)
                     return CancelUsage;
 
-                session.AwaitingEmail = false;
-                session.PendingAction = null;
-                session.PurchaseProposal = null;
-                session.TicketChange = null;
-                session.Timetable.DisplayedTicket = null;
+                session.ClearPendingInteraction();
                 return Cancelled;
 
             case "$retry":
@@ -364,10 +360,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
     private static string SignOut(ChatSession session)
     {
         session.SelectAccount(null);
-        session.AwaitingEmail = false;
-        session.PendingAction = null;
-        session.PurchaseProposal = null;
-        session.Timetable.DisplayedTicket = null;
+        session.ClearPendingInteraction();
         return LoggedOut;
     }
 
@@ -387,10 +380,22 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             }
 
             if (session.PendingAction is { } pending)
-                return await RunAccountActionAsync(session, pending);
+            {
+                if (pending.ToolName != TicketToolbox.ToolName)
+                    return await RunAccountActionAsync(session, pending);
 
-            if (session.PurchaseProposal is { } proposal)
-                return $"{DescribeAccount(session)}\n{proposal.ProposalPrompt()}";
+                var confirmation = DescribeAccount(session);
+                var tickets = await RunAccountActionAsync(session, pending,
+                    ticketListBudget: JourneyCardBuilder.MaxResponseLength - confirmation.Length - 1);
+                return session.Account is null ? tickets : $"{confirmation}\n{tickets}";
+            }
+
+            if (session.RejectedPurchase is { } purchase)
+            {
+                session.RejectedPurchase = null;
+                session.PurchaseProposal = purchase;
+                return $"{DescribeAccount(session)}\n{purchase.ProposalPrompt()}";
+            }
 
             return LoginSucceeded;
         }
@@ -413,7 +418,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         if (buyer is not null && session.AccountId is null)
         {
             // A rejected Account's purchase needs fresh approval after sign-in.
-            session.PurchaseProposal = purchase;
+            session.RejectedPurchase = purchase;
         }
         return reply;
     }

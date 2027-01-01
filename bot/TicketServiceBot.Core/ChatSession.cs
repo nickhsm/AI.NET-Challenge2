@@ -13,6 +13,7 @@ internal sealed class ChatSession(AgentSession agentSession)
     public bool AwaitingEmail { get; set; }
     public PendingAction? PendingAction { get; set; }
     public TicketPurchase? PurchaseProposal { get; set; }
+    public TicketPurchase? RejectedPurchase { get; set; }
     public TicketChangeState? TicketChange { get; set; }
     public string? TicketChangeReply { get; set; }
     public bool TicketListRequested { get; set; }
@@ -31,16 +32,23 @@ internal sealed class ChatSession(AgentSession agentSession)
         Account = account;
     }
 
+    public void ClearPendingInteraction()
+    {
+        AwaitingEmail = false;
+        PendingAction = null;
+        PurchaseProposal = null;
+        RejectedPurchase = null;
+        TicketChange = null;
+        Timetable.DisplayedTicket = null;
+    }
+
     public void Reset(AgentSession newAgentSession)
     {
         AgentSession = newAgentSession;
         Timetable = new TimetableSessionState();
         SelectAccount(null);
-        AwaitingEmail = false;
-        PendingAction = null;
-        PurchaseProposal = null;
+        ClearPendingInteraction();
         TicketListRequested = false;
-        TicketChange = null;
         TicketChangeReply = null;
     }
 }

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -53,12 +54,15 @@ public sealed class TicketChangeToolbox
     internal static string Begin(ChatSession session, AccountGuard.ToolResult result, string from, string to,
         DateOnly date)
     {
-        if (!result.IsSuccess)
+        if ((int?)result.StatusCode is >= 500 ||
+            result.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests)
             return TicketToolbox.Failed;
 
         try
         {
-            var tickets = JsonSerializer.Deserialize<ChangeTicket[]>(result.Payload, JsonSerializerOptions.Web);
+            var tickets = result.IsSuccess
+                ? JsonSerializer.Deserialize<ChangeTicket[]>(result.Payload, JsonSerializerOptions.Web)
+                : null;
             if (tickets is null || tickets.Any(t => t is null || t.Id == Guid.Empty || t.From is null || t.To is null || t.Revision is null or < 0))
                 return "Je tickets konden niet worden opgehaald.";
 
@@ -193,7 +197,7 @@ public sealed class TicketChangeToolbox
             }
 
             if (result.StatusCode is null || (int)result.StatusCode >= 500 ||
-                result.StatusCode == System.Net.HttpStatusCode.RequestTimeout)
+                result.StatusCode == HttpStatusCode.RequestTimeout)
                 return "De uitkomst is onbekend. Vraag je tickets op om de huidige datum te controleren voordat je het opnieuw probeert.";
             if (!result.IsSuccess)
                 return "Het ticket of de dienstregeling is mogelijk gewijzigd. Er is geen wijziging bevestigd; begin opnieuw.";
