@@ -110,6 +110,39 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
     }
 
     [Fact]
+    public async Task StationDetails_ShowsBoardableDeparturesAndScheduledRailNeighbours()
+    {
+        await database.ResetAsync();
+        var db = database.Context;
+        SeedNetwork(db);
+        db.ServiceDates.Add(new ServiceDate { ServiceId = 1, Date = Monday.AddDays(1) });
+        db.Routes.Add(new Route { Id = 2, GtfsRouteId = "R2", ShortName = "BUS", LongName = "Replacement bus", Type = 714 });
+        AddTrip(db, 100, "100", ("Lommel", "23:50"), ("Mol", "24:10"), ("Antwerpen-Centraal", "25:00"));
+        AddTrip(db, 200, "200", ("Lommel", "24:20"), ("Antwerpen-Centraal", "25:15"));
+        AddTrip(db, 300, "300", ("Brussel-Noord", "22:30"), ("Lommel", "23:55"));
+        AddTrip(db, 400, "400", ("Lommel", "24:00"), ("Mol", "24:15"));
+        AddTrip(db, 500, "500", ("Lommel", "23:45"), ("Gent-Sint-Pieters", "25:00"));
+        AddTrip(db, 600, "600", ("Lommel", "06:00"), ("Mol", "06:20"));
+        AddTrip(db, 700, "700", ("Lommel", "07:00"), ("Mol", "07:20"));
+        AddTrip(db, 800, "800", ("Lommel", "08:00"), ("Mol", "08:20"));
+        AddTrip(db, 900, "900", ("Lommel", "09:00"), ("Mol", "09:20"));
+        db.StopTimes.Local.Single(stop => stop.TripId == 400 && stop.StopSequence == 1).PickupType = 1;
+        db.Trips.Local.Single(trip => trip.Id == 500).RouteId = 2;
+        await db.SaveChangesAsync();
+
+        var response = await new TimetableController(Repository(), new StationPhotoCatalog())
+            .StationDetails("Lommel", new DateTimeOffset(2026, 12, 21, 23, 45, 0, TimeSpan.FromHours(1)));
+        var station = Assert.IsType<StationDetailsDto>(Assert.IsType<OkObjectResult>(response.Result).Value);
+
+        Assert.EndsWith("belgian-station-placeholder.png", station.Photo.ImageUrl);
+        Assert.Equal(["100", "200", "600", "700", "800"], station.Departures.Select(item => item.TrainNumber));
+        Assert.Equal("Antwerpen-Centraal", station.Departures[0].Destination);
+        Assert.Equal(new DateTime(2026, 12, 22, 0, 20, 0), station.Departures[1].Departure);
+        Assert.True(station.HasMoreDepartures);
+        Assert.Equal(["Antwerpen-Centraal", "Brussel-Noord", "Mol"], station.EstimatedNeighbours);
+    }
+
+    [Fact]
     public async Task FindJourneys_ReturnsOnlyDirectJourneysWhenTheyExist()
     {
         await SeedAsync();

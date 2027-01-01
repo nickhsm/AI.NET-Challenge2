@@ -52,7 +52,7 @@ internal static class JourneyCardBuilder
         return (best, high, companionIncluded);
     }
 
-    private static string Serialize(List<object> body, string companionText)
+    internal static string Serialize(List<object> body, string companionText)
     {
         if (!string.IsNullOrWhiteSpace(companionText))
             body.Add(new { type = "TextBlock", text = companionText, wrap = true, separator = true });
@@ -160,7 +160,7 @@ internal static class JourneyCardBuilder
         };
     }
 
-    private static void AddEndpointPhoto(List<object> body, JourneyPhoto? photo, string endpoint)
+    internal static void AddEndpointPhoto(List<object> body, JourneyPhoto? photo, string endpoint)
     {
         if (photo is null || HttpsUrl(photo.ImageUrl) is not { } url)
             return;

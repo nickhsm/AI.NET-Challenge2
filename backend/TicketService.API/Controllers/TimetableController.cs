@@ -21,6 +21,19 @@ public class TimetableController(ITimetableRepository timetable, StationPhotoCat
         return Ok(stations.Select(station => station.ToStationDto()).ToList());
     }
 
+    [HttpGet("stations/details")]
+    public async Task<ActionResult<StationDetailsDto>> StationDetails(
+        string station, DateTimeOffset? now, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(station) || now is not { Year: >= 2 and <= 9998 } instant)
+            return BadRequest("Provide a station name and a valid current time.");
+
+        var details = await timetable.FindStationDetailsAsync(station, instant, cancellationToken);
+        return details is null
+            ? Problem("unknown-station", $"Unknown station: {station}")
+            : Ok(details.ToStationDetailsDto(photos));
+    }
+
     [HttpGet("journeys")]
     public async Task<ActionResult<JourneysDto>> Journeys(
         string from,
