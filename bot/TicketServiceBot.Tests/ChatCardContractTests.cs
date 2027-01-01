@@ -935,10 +935,22 @@ public class ChatCardContractTests
         var lines = ReadCardLines(reply);
         Assert.Equal("Antwerpen-Luchtbal", lines[0]);
         Assert.Contains("Er vertrekt 1 trein in de komende 24 uur.", lines);
-        Assert.Contains("Morgen 00:20 · Trein 1234 · Essen", lines);
+        Assert.Contains("- Morgen 00:20 · Trein 1234 · Essen", lines);
         Assert.Contains("Geschatte buurstations", lines);
-        Assert.Contains("Noorderkempen", lines);
-        Assert.Contains("station.png", reply);
+        Assert.Contains("- Antwerpen-Centraal\n- Noorderkempen", lines);
+        using var card = JsonDocument.Parse(reply);
+        var body = card.RootElement.GetProperty("body");
+        foreach (var title in new[] { "Vertrektijden", "Geschatte buurstations" })
+        {
+            var heading = Assert.Single(body.EnumerateArray(),
+                item => item.TryGetProperty("text", out var text) && text.ValueEquals(title));
+            Assert.Equal("Medium", heading.GetProperty("size").GetString());
+            Assert.Equal("Bolder", heading.GetProperty("weight").GetString());
+        }
+        var image = Assert.Single(body.EnumerateArray(),
+            item => item.GetProperty("type").ValueEquals("Image"));
+        Assert.Equal("https://example.com/station.png", image.GetProperty("url").GetString());
+        Assert.Equal("stretch", image.GetProperty("size").GetString());
         Assert.Contains("Kies", await PostAsync(client, "4"));
     }
 
@@ -2402,7 +2414,7 @@ public class ChatCardContractTests
                         Content = new StringContent("""
                             {"name":"Antwerpen-Luchtbal","photo":{"imageUrl":"https://example.com/station.png"},
                              "departures":[{"departure":"2026-12-22T00:20:00","trainNumber":"1234","destination":"Essen"}],
-                             "hasMoreDepartures":false,"estimatedNeighbours":["Noorderkempen"]}
+                              "hasMoreDepartures":false,"estimatedNeighbours":["Antwerpen-Centraal","Noorderkempen"]}
                             """)
                     };
                 case "/api/journeys":

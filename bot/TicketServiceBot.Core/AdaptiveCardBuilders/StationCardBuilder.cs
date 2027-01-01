@@ -7,6 +7,8 @@ internal static class StationCardBuilder
 {
     public static string Build(StationDetails station, DateOnly today, bool textOnly, string companion)
     {
+        const string departuresTitle = "Vertrektijden";
+        const string neighboursTitle = "Geschatte buurstations";
         var departures = station.Departures;
         var summary = departures.Length switch
         {
@@ -15,7 +17,7 @@ internal static class StationCardBuilder
             _ when station.HasMoreDepartures => $"Dit zijn de eerste {departures.Length} treinen die in de komende 24 uur vertrekken.",
             _ => $"Dit zijn de {departures.Length} treinen die in de komende 24 uur vertrekken."
         };
-        var lines = new List<string> { "Vertrektijden", summary };
+        var departureItems = new List<string>();
         foreach (var departure in departures)
         {
             var date = DateOnly.FromDateTime(departure.Departure);
@@ -23,23 +25,30 @@ internal static class StationCardBuilder
             var when = date == today ? clock : date.DayNumber == today.DayNumber + 1
                 ? $"Morgen {clock}"
                 : departure.Departure.ToString("dd/MM HH:mm", CultureInfo.InvariantCulture);
-            lines.Add($"{when} · Trein {departure.TrainNumber} · {departure.Destination}");
+            departureItems.Add($"- {when} · Trein {departure.TrainNumber} · {departure.Destination}");
         }
-
-        lines.Add("Geschatte buurstations");
-        lines.Add(station.EstimatedNeighbours.Length == 0
+        var departureList = string.Join("\n", departureItems);
+        var neighbours = station.EstimatedNeighbours.Length == 0
             ? "Geen geschatte buurstations beschikbaar."
-            : string.Join(" · ", station.EstimatedNeighbours));
+            : string.Join("\n", station.EstimatedNeighbours.Select(name => $"- {name}"));
 
         if (textOnly)
-            return string.Join("\n", new[] { station.Name }.Concat(lines).Append(companion).Where(line => line.Length > 0));
-
-        var body = new List<object>
         {
-            new { type = "TextBlock", text = station.Name, size = "Large", weight = "Bolder", wrap = true }
-        };
-        JourneyCardBuilder.AddStationPhoto(body, station.Photo, station.Name);
-        body.AddRange(lines.Select(line => new { type = "TextBlock", text = line, wrap = true }));
+            string[] lines = [station.Name, departuresTitle, summary, departureList, neighboursTitle, neighbours, companion];
+            return string.Join("\n", lines.Where(line => line.Length > 0));
+        }
+
+        var body = new List<object> { Title(station.Name, "Large") };
+        JourneyCardBuilder.AddStationPhoto(body, station.Photo, station.Name, size: "stretch");
+        body.Add(Title(departuresTitle, "Medium"));
+        body.Add(new { type = "TextBlock", text = summary, wrap = true });
+        if (departureList.Length > 0)
+            body.Add(new { type = "TextBlock", text = departureList, wrap = true });
+        body.Add(Title(neighboursTitle, "Medium"));
+        body.Add(new { type = "TextBlock", text = neighbours, wrap = true });
         return JourneyCardBuilder.Serialize(body, companion);
     }
+
+    private static object Title(string text, string size) =>
+        new { type = "TextBlock", text, size, weight = "Bolder", wrap = true };
 }
