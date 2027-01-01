@@ -1,4 +1,4 @@
-namespace TicketServiceBot.Core;
+namespace TicketServiceBot.Core.Models;
 
 internal sealed record JourneyDetails(
     JourneyLeg[] Legs, JourneyPhoto? DeparturePhoto = null, JourneyPhoto? ArrivalPhoto = null);

@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using TicketServiceBot.Core.Tools;
 
-namespace TicketServiceBot.Core;
+namespace TicketServiceBot.Core.Conversation;
 
 internal sealed record TicketPurchase(
     string From,

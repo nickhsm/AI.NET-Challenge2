@@ -7,7 +7,7 @@ using Microsoft.Extensions.Hosting;
 using TicketServiceBot.Core.AdaptiveCardBuilders;
 using TicketServiceBot.Core.Tools;
 
-namespace TicketServiceBot.Core;
+namespace TicketServiceBot.Core.Conversation;
 
 public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGuard guard, TimetableToolbox timetable,
     IHostEnvironment? environment = null, IChatClient? chatClient = null)
