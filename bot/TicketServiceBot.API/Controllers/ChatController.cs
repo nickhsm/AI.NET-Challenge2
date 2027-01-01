@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using TicketServiceBot.API.Models;
 using TicketServiceBot.Core.Conversation;
@@ -12,7 +13,8 @@ public class ChatController(
 ) : ControllerBase
 {
     [HttpPost]
-    public async Task<IActionResult> Post(ChatRequestDto request)
+    public async Task<IActionResult> Post(
+        [Required(ErrorMessage = "De aanvraag is verplicht.")] ChatRequestDto request)
     {
         logger.LogInformation("chat request for session {SessionId}", request.SessionId);
 

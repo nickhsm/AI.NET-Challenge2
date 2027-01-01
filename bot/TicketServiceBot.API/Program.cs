@@ -1,3 +1,4 @@
+using TicketServiceBot.API;
 using TicketServiceBot.Core;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -8,7 +9,7 @@ builder.Services.AddOpenApi();
 
 builder.Services.AddTicketServiceChatbot();
 
-builder.Services.AddControllers();
+builder.Services.AddChatControllers();
 
 var app = builder.Build();
 
