@@ -76,6 +76,10 @@ internal sealed record TicketPurchase(
         StationSelection[]? selections = null)
     {
         var routeText = TimeWindow.WithoutExpressions(input);
+        if (revisionKind is PurchaseReply.ChangeOrigin or PurchaseReply.ChangeDestination &&
+            ReadReplacementStation(input, revisionKind.Value) is null)
+            return false;
+
         var stations = StatedStations(routeText, revisionKind).ToArray();
         if (stations.Any(station => !StationMatches(station.Stated, station.Selected, selections)) ||
             selections is not null && selections.Any(selection => !SameStation(selection.Name, From) && !SameStation(selection.Name, To)))
@@ -157,19 +161,46 @@ internal sealed record TicketPurchase(
             yield break;
         }
 
-        var side = revisionKind switch
+        if (revisionKind is PurchaseReply.ChangeOrigin or PurchaseReply.ChangeDestination &&
+            ReadReplacementStation(routeText, revisionKind.Value) is { } station)
+            yield return (station, revisionKind == PurchaseReply.ChangeOrigin ? From : To);
+    }
+
+    public static string? ReadReplacementStation(string input, PurchaseReply kind)
+    {
+        var routeText = TimeWindow.WithoutExpressions(input);
+        var route = MatchRoute(routeText);
+        var origin = kind == PurchaseReply.ChangeOrigin;
+        var side = origin ? "vanuit|van|from" : "naar|to";
+        var station = route.Success
+            ? route.Groups[origin ? "from" : "to"].Value
+            : Regex.Match(routeText,
+                $@"\b(?:{side})\s+(?<station>.+?)(?=\s+(?:in plaats|instead|als|as)\b|{RouteEnd})",
+                IntentOptions).Groups["station"].Value;
+        return SpecifiedStation(station);
+    }
+
+    public static string? BareReplacementStationRequest(string input, PurchaseReply kind)
+    {
+        var name = input.TrimEnd('.', '!').TrimEnd();
+        if (!Regex.IsMatch(name, @"\A\p{L}[\p{L}\p{M}\d '’\-]*\z", IntentOptions) ||
+            SpecifiedStation(name) is not { } station || IsBareAffirmation(name))
+            return null;
+
+        return kind switch
         {
-            PurchaseReply.ChangeOrigin => "vanuit|van|from",
-            PurchaseReply.ChangeDestination => "naar|to",
+            PurchaseReply.ChangeOrigin => $"Vanuit {station}",
+            PurchaseReply.ChangeDestination => $"Naar {station}",
             _ => null
         };
-        if (side is null)
-            yield break;
+    }
 
-        var station = Regex.Match(routeText,
-            $@"\b(?:{side})\s+(?<station>.+?)(?=\s+(?:in plaats|instead|als|as)\b|{RouteEnd})", IntentOptions);
-        if (station.Success)
-            yield return (station.Groups["station"].Value.Trim(), revisionKind == PurchaseReply.ChangeOrigin ? From : To);
+    private static string? SpecifiedStation(string input)
+    {
+        var name = Regex.Replace(input.Trim(), @"\s+(?:graag|alstublieft|please)$", "", IntentOptions);
+        return name.Length == 0 || Regex.IsMatch(name,
+            @"\A(?:een|an?|another|ander(?:e)?|different|het|the|iets|something)\b|\A(?:(?:vertrek|aankomst)?station)$",
+            IntentOptions) ? null : name;
     }
 
     private static bool SameStation(string left, string right) => StringComparer.OrdinalIgnoreCase.Equals(left, right);
@@ -297,7 +328,7 @@ internal sealed record TicketPurchase(
         IntentOptions);
 
     private static readonly Regex WeekdaySuffix = new(
-        $@"^\s*,?\s*(?:(?:of|or|later|erna|daarna|volgende|next)\b|(?:in|over)\s+(?:[\p{{L}}\d]+\s+)*(?:{DateUnits})\b|(?:[\p{{L}}\d]+\s+){{0,3}}(?:{DateUnits})\s+(?:later|erna|daarna|geleden|after|ago|from now)\b)",
+        $@"^\s*,?\s*(?:(?:of|or|later|erna|daarna|volgende|next)\b|(?:in|over)\s+(?:[\p{{L}}\d]+\s+)*(?:{DateUnits})\b|van\s+(?:deze|volgende|komende|aanstaande|vorige)\s+(?:{DateUnits})\b|(?:[\p{{L}}\d]+\s+){{0,3}}(?:{DateUnits})\s+(?:later|erna|daarna|geleden|after|ago|from now)\b)",
         IntentOptions);
 
     public static bool HasModifiedWeekday(string input) =>

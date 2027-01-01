@@ -197,7 +197,10 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             var needsDate = resumedDraft is null && statedDate is null &&
                 (revision is { Kind: PurchaseReply.ChangeDate } ||
                  purchaseWording && TicketPurchase.HasModifiedWeekday(request));
-            var immediatePrompt = needsDate ? FullTravelDatePrompt : purchaseRequested ? timePrompt : null;
+            var stationPrompt = revision is { Kind: PurchaseReply.ChangeOrigin or PurchaseReply.ChangeDestination } stationChange &&
+                TicketPurchase.ReadReplacementStation(request, stationChange.Kind) is null
+                ? ReplacementStationPrompt(stationChange.Kind) : null;
+            var immediatePrompt = stationPrompt ?? (needsDate ? FullTravelDatePrompt : purchaseRequested ? timePrompt : null);
             var window = agreedWindow ?? revision?.Ticket.Window;
             var clarifyingPurchase = false;
             if (resumedDraft is not null)
@@ -229,6 +232,16 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 }
                 if (decision is PurchaseReply.Request or PurchaseReply.Change)
                 {
+                    if (draft.Revision is { Kind: PurchaseReply.ChangeOrigin or PurchaseReply.ChangeDestination } pendingStation &&
+                        TicketPurchase.ReadReplacementStation(input, pendingStation.Kind) is null)
+                    {
+                        request = (!mentionsDate && decision == PurchaseReply.Request
+                            ? TicketPurchase.BareReplacementStationRequest(input, pendingStation.Kind)
+                            : null) ?? draft.Request;
+                        if (TicketPurchase.ReadReplacementStation(request, pendingStation.Kind) is null)
+                            stationPrompt = ReplacementStationPrompt(pendingStation.Kind);
+                    }
+
                     resolvedDate = mentionsDate
                         ? TicketPurchase.ReadExplicitDate(input) ?? timetable.ResolvePlainWeekday(input)
                         : draft.Date;
@@ -238,11 +251,15 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                     var needsDateClarification = resolvedDate is null && (mentionsDate || draft.NeedsDateClarification);
                     session.UnofferedPurchase = draft with
                     {
+                        Request = draft.Revision is { Kind: PurchaseReply.ChangeOrigin or PurchaseReply.ChangeDestination } &&
+                            stationPrompt is null ? request : draft.Request,
                         Date = resolvedDate,
                         Window = window,
                         NeedsDateClarification = needsDateClarification,
                         TimePrompt = timePrompt
                     };
+                    if (stationPrompt is not null)
+                        return stationPrompt;
                     if (timePrompt is not null)
                         return timePrompt;
                     if (needsDateClarification)
@@ -252,7 +269,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 }
             }
 
-            var agentInput = stationSelections is null ? request : request + "\n" +
+            var agentInput = stationSelections is null ? input : request + "\n" +
                 string.Join("\n", stationSelections.Select(station => $"Gekozen station voor {station.Query}: {station.Name}."));
 
             async Task<string> RunAgentAsync()
@@ -264,6 +281,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                         [new(ChatRole.System, $"Pas dit aanbod voor een nog niet gekocht dagticket aan: {amendment.Ticket.ProposalPrompt()} " +
                             "Behoud wat de reiziger niet verandert. Controleer de beschikbaarheid opnieuw en bied het aangepaste dagticket aan. " +
                             "Vraag om verduidelijking als de wijziging dubbelzinnig is."),
+                         ..(request != input && stationSelections is null ? new ChatMessage[] { new(ChatRole.User, request) } : []),
                          new(ChatRole.User, agentInput)], session.AgentSession)).Text;
                 if (clarifyingPurchase && session.UnofferedPurchase is { } purchaseDraft)
                 {
@@ -475,6 +493,10 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
     private static string StationChoices(StationChoice choice) =>
         "Welk station bedoel je?\n" + string.Join("\n", choice.Names.Select((name, index) => $"{index + 1}. {name}"));
+
+    private static string ReplacementStationPrompt(PurchaseReply kind) => kind == PurchaseReply.ChangeOrigin
+        ? "Er is geen ticket gekocht. Welk vertrekstation wil je gebruiken?"
+        : "Er is geen ticket gekocht. Welk aankomststation wil je gebruiken?";
 
     private Task<PurchaseReply> ClassifyPurchaseClarificationAsync(PurchaseDraft draft, string input) =>
         ClassifyPurchaseAsync(
