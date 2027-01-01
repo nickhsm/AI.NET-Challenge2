@@ -25,11 +25,11 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     internal async Task<TimetableReply> RunTimetableTurnAsync(
         Func<Task<string>> run, bool cardRequested, bool textOnly, bool purchaseAllowed,
         TimetableSessionState state, TimeWindow? agreedWindow = null, string? request = null, string? timePrompt = null,
-        string? agentInput = null)
+        StationSelection[]? stationSelections = null)
     {
         var previous = _turn.Value;
         var turn = new JourneyTurn(purchaseAllowed, agreedWindow)
-        { TextOnly = textOnly, State = state, Request = request, TimePrompt = timePrompt, AgentInput = agentInput ?? request };
+        { TextOnly = textOnly, State = state, Request = request, TimePrompt = timePrompt, StationSelections = stationSelections };
         _turn.Value = turn;
         try
         {
@@ -80,6 +80,9 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                     text = string.IsNullOrWhiteSpace(text) ? notice : $"{notice}\n{text}";
                 return new(text, TextOnly: turn.TextOnly, JourneyAttempted: true);
             }
+
+            if (turn.Station is { Choice.ResumeRequest: not null } clarification)
+                return new(text, TextOnly: turn.TextOnly, JourneyAttempted: turn.SearchAttempted, Station: clarification);
 
             var purchase = !preview && turn.Purchases.Count == 1 ? turn.Purchases.Keys.Single() : null;
             if (purchase is not null)
@@ -136,8 +139,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         if (turn is not null)
             turn.SearchAttempted = true;
         var body = await Get($"api/stations?query={Uri.EscapeDataString(query)}", cancellationToken);
-        if (offerChoice && turn is { AgentInput: { } input } && ReadStationNames(body) is { Length: > 1 } names)
-            turn.Station = new(Choice: new(query, names, input, turn.TextOnly));
+        if (offerChoice && turn is { Request: { } input } && ReadStationNames(body) is { Length: > 1 } names)
+            turn.Station = new(Choice: new(query, names, input, turn.TextOnly, turn.StationSelections));
         return body;
     }
 
@@ -561,7 +564,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             return "Geen passende reiszoekopdracht in deze beurt. Er is geen ticket gekocht.";
         }
         var rejected = turn.TimePrompt;
-        if (rejected is null && turn.Request is { } input && !purchase.MatchesRequest(input))
+        if (rejected is null && turn.Request is { } input && !purchase.MatchesRequest(input, turn.StationSelections))
             rejected = turn.AgreedWindow is null ? purchase.ConfirmationPrompt : TimeWindow.InvalidTimePrompt;
         if (rejected is not null)
         {
@@ -656,7 +659,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         public string? RejectedPurchasePrompt { get; set; }
         public TimeWindow? AgreedWindow { get; } = agreedWindow;
         public string? Request { get; init; }
-        public string? AgentInput { get; init; }
+        public StationSelection[]? StationSelections { get; init; }
         public string? TimePrompt { get; init; }
         public ConcurrentDictionary<string, JourneySearch> Searches { get; } = new();
         public required TimetableSessionState State { get; init; }
@@ -738,14 +741,16 @@ internal sealed class TimetableSessionState
     }
 }
 
-internal sealed record StationChoice(string Query, string[] Names, string? ResumeRequest, bool TextOnly);
+internal sealed record StationChoice(string Query, string[] Names, string? ResumeRequest, bool TextOnly,
+    StationSelection[]? Selections = null);
+internal sealed record StationSelection(string Query, string Name);
 internal sealed record TimetableReply(string Text, JourneyDetails[]? CardJourneys = null, TicketPurchase? Purchase = null,
     JourneySearch? Departures = null, bool TextOnly = false, bool SelectionUnconfirmed = false, bool JourneyAttempted = false,
     StationReply? Station = null);
 internal sealed record StationReply(StationChoice? Choice = null, StationDetails? Details = null,
     DateOnly Today = default, string? Message = null);
 internal sealed record StationDetails(string Name, JourneyPhoto Photo, StationDeparture[] Departures,
-    bool HasMoreDepartures, string[] EstimatedNeighbours);
+    bool HasMoreDepartures, string[] EstimatedNeighbours, string? DepartureCoverage = null);
 internal sealed record StationDeparture(DateTime Departure, string TrainNumber, string Destination);
 
 internal sealed record JourneySearch(string Key, string InputKey, JsonArray Journeys, int? Total, string Query, string TimeFilters, int Limit, TicketPurchase? Purchase);

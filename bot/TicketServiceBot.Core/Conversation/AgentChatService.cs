@@ -83,7 +83,8 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
             session.PurchaseProposal = null;
 
-            var agentInput = input;
+            var request = input;
+            StationSelection[]? stationSelections = null;
             if (number is { } selectedNumber && session.Timetable.ActiveStationChoice is { } choice)
             {
                 if (selectedNumber < 1 || selectedNumber > choice.Names.Length)
@@ -91,9 +92,9 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
                 if (choice.ResumeRequest is { } original)
                 {
-                    var name = choice.Names[selectedNumber - 1];
+                    request = original;
+                    stationSelections = [.. choice.Selections ?? [], new(choice.Query, choice.Names[selectedNumber - 1])];
                     session.Timetable.ClearSelection();
-                    agentInput = $"{original}\nGekozen station voor {choice.Query}: {name}.";
                 }
             }
             else if (number is not null && session.Timetable.ActiveCard is null)
@@ -120,6 +121,9 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             if (TicketPurchase.LooksLikeConfirmation(input))
                 return TicketPurchase.OptInPrompt;
 
+            var agentInput = stationSelections is null ? request : request + "\n" +
+                string.Join("\n", stationSelections.Select(station => $"Gekozen station voor {station.Query}: {station.Name}."));
+
             async Task<string> RunAgentAsync()
             {
                 // Make this session available to tools and restore the previous one when the agent run exits.
@@ -127,17 +131,17 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 return (await agent.RunAsync(agentInput, session.AgentSession)).Text;
             }
 
-            var purchaseRequested = TicketPurchase.StartsPurchaseInstruction(input);
-            var (agreedWindow, ambiguousTime, invalidTime) = TimeWindow.ParseRequested(TicketPurchase.WithoutDates(agentInput));
+            var purchaseRequested = TicketPurchase.StartsPurchaseInstruction(request);
+            var (agreedWindow, ambiguousTime, invalidTime) = TimeWindow.ParseRequested(TicketPurchase.WithoutDates(request));
             var timePrompt = invalidTime ? TimeWindow.InvalidTimePrompt :
                 ambiguousTime ? TimeWindow.AmbiguousDirectionPrompt : null;
             if (purchaseRequested && timePrompt is not null)
                 return timePrompt;
 
-            var (cardRequested, textOnly) = RequestsTimetableCard(agentInput);
+            var (cardRequested, textOnly) = RequestsTimetableCard(request);
             session.TicketListRequested = false;
             var reply = await timetable.RunTimetableTurnAsync(
-                RunAgentAsync, cardRequested, textOnly, purchaseRequested, session.Timetable, agreedWindow, input, timePrompt, agentInput);
+                RunAgentAsync, cardRequested, textOnly, purchaseRequested, session.Timetable, agreedWindow, request, timePrompt, stationSelections);
             if (session.AwaitingEmail)
                 return LoginPrompt;
 
@@ -149,7 +153,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
             if (reply.Purchase is { } purchase)
             {
-                if (purchase.IsPurchaseCommand(input, requireExactItinerary: true))
+                if (stationSelections is null && purchase.IsPurchaseCommand(input, requireExactItinerary: true))
                     return await BuyAsync(session, purchase);
 
                 session.PurchaseProposal = purchase;

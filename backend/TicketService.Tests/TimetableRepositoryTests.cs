@@ -161,6 +161,29 @@ public class TimetableRepositoryTests(TestDatabase database) : IClassFixture<Tes
         Assert.Equal(new DateTime(2027, 3, 27, 23, 30, 0), departure.Departure);
     }
 
+    [Theory]
+    [InlineData("2026-12-21T00:00:00+01:00", "full", 0)]
+    [InlineData("2026-12-28T23:00:00+01:00", "partial", 1)]
+    [InlineData("2026-12-29T00:00:00+01:00", "partial", 1)]
+    [InlineData("2026-12-29T01:00:00+01:00", "unavailable", 0)]
+    public async Task StationDetails_DistinguishesFeedCoverageFromAnEmptyStation(
+        string now, string expectedCoverage, int expectedDepartures)
+    {
+        await database.ResetAsync();
+        var db = database.Context;
+        SeedNetwork(db);
+        AddTrip(db, 100, "100", ("Lommel", "24:20"), ("Mol", "24:50"));
+        await db.SaveChangesAsync();
+
+        var response = await new TimetableController(Repository(), new StationPhotoCatalog())
+            .StationDetails("Lommel", DateTimeOffset.Parse(now, CultureInfo.InvariantCulture));
+        var station = Assert.IsType<StationDetailsDto>(Assert.IsType<OkObjectResult>(response.Result).Value);
+        var json = JsonSerializer.SerializeToElement(station, JsonSerializerOptions.Web);
+
+        Assert.Equal(expectedDepartures, station.Departures.Count);
+        Assert.Equal(expectedCoverage, json.GetProperty("departureCoverage").GetString());
+    }
+
     [Fact]
     public async Task FindJourneys_ReturnsOnlyDirectJourneysWhenTheyExist()
     {

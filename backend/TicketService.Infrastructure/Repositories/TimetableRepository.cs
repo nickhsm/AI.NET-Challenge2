@@ -85,8 +85,10 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
             .AsNoTracking()
             .ToListAsync(cancellationToken);
         // GTFS measures service time from local noon minus 12 hours, including on clock-change days.
-        var serviceStarts = dates.ToLookup(item => item.ServiceId,
-            item => TimeZoneInfo.ConvertTimeToUtc(item.Date.ToDateTime(new TimeOnly(12, 0)), Belgium).AddHours(-12));
+        var serviceStarts = dates.ToLookup(item => item.ServiceId, item => ServiceStartUtc(item.Date));
+        var feed = await db.ServiceDates.GroupBy(_ => 1)
+            .Select(days => new { First = days.Min(day => day.Date), Last = days.Max(day => day.Date) })
+            .SingleOrDefaultAsync(cancellationToken);
 
         var departures = new List<StationDepartureResult>();
         var neighbours = new HashSet<string>(StringComparer.Ordinal);
@@ -119,9 +121,24 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
             .Take(StationDepartureLimit)
             .Select(item => item with { Departure = TimeZoneInfo.ConvertTimeFromUtc(item.Departure, Belgium) })
             .ToList();
+        var coverage = DepartureCoverage.Unavailable;
+        if (feed is not null)
+        {
+            // Service dates bound the feed; confirmed late trains can still appear beyond the last date.
+            var start = ServiceStartUtc(feed.First);
+            var cutoff = feed.Last == DateOnly.MaxValue ? DateTime.MaxValue : ServiceStartUtc(feed.Last.AddDays(1));
+            if (now.UtcDateTime >= start && end.UtcDateTime <= cutoff)
+                coverage = DepartureCoverage.Full;
+            else if ((now.UtcDateTime < cutoff && end.UtcDateTime > start) || departures.Count > 0)
+                coverage = DepartureCoverage.Partial;
+        }
         return new(station, upcoming, departures.Count > StationDepartureLimit,
-            neighbours.Order(StringComparer.Create(CultureInfo.GetCultureInfo("nl-BE"), ignoreCase: true)).ToList());
+            neighbours.Order(StringComparer.Create(CultureInfo.GetCultureInfo("nl-BE"), ignoreCase: true)).ToList(),
+            coverage);
     }
+
+    private static DateTime ServiceStartUtc(DateOnly date) =>
+        TimeZoneInfo.ConvertTimeToUtc(date.ToDateTime(new TimeOnly(12, 0)), Belgium).AddHours(-12);
 
     public async Task<IReadOnlyList<JourneyResult>> FindJourneysAsync(
         string from,
