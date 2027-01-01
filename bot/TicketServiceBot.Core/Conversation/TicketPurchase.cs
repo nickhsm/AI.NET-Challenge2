@@ -276,8 +276,14 @@ internal sealed record TicketPurchase(
         return dates;
     }
 
+    private const string DutchTicket = @"(?:(?:een|dit|dat|het)[ \t]+)?(?:dag)?ticket";
+
     private static readonly Regex PurchaseInstruction = new(
-        @"\A(?:koop[ \t]+(?:(?:een|dit|dat|het)[ \t]+)?(?:dag)?ticket|buy[ \t]+(?:(?:a|this|that|the)[ \t]+)?(?:day[ \t]+)?ticket)\b",
+        $@"\A(?:koop[ \t]+{DutchTicket}|buy[ \t]+(?:(?:a|this|that|the)[ \t]+)?(?:day[ \t]+)?ticket)\b",
+        IntentOptions);
+
+    private static readonly Regex PolitePurchaseRequest = new(
+        $@"\Akoop[ \t]+(?:alsjeblieft|alstublieft)[ \t]+{DutchTicket}\b",
         IntentOptions);
 
     private static readonly Regex BuyReferencedTicket = new(
@@ -292,7 +298,8 @@ internal sealed record TicketPurchase(
                command.Equals("I confirm", StringComparison.OrdinalIgnoreCase);
     }
 
-    public static bool StartsPurchaseInstruction(string input) => PurchaseInstruction.IsMatch(input);
+    public static bool StartsPurchaseRequest(string input) =>
+        PurchaseInstruction.IsMatch(input) || PolitePurchaseRequest.IsMatch(input);
     public static bool HasStatedRoute(string input) => MatchRoute(input).Success;
     public static string WithoutDates(string input) => DatePattern.Replace(input, " ");
 
