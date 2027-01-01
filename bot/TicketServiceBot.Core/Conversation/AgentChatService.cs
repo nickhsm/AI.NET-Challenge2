@@ -199,7 +199,8 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             {
                 var reference = Guid.NewGuid().ToString("N");
                 (string Response, int Shown, bool CompanionIncluded) Render(string text) => reply.TextOnly || textForTicketOutcome
-                    ? (PlainText(JourneyCardBuilder.PlainTextDepartures(journeys, reply.SelectionUnconfirmed, text, reference)), journeys.Length, true)
+                    ? JourneyCardBuilder.PlainTextDepartures(journeys, departures.Total ?? journeys.Length,
+                        reply.SelectionUnconfirmed, text, reference)
                     : JourneyCardBuilder.BuildDepartures(journeys, departures.Total ?? journeys.Length,
                         reply.SelectionUnconfirmed, text, reference);
                 var (response, shown, included) = Render(ticketReply is null ? companion : WithTickets(ticketReply));

@@ -88,17 +88,45 @@ internal static class JourneyCardBuilder
         return string.Join("\n", lines);
     }
 
-    public static string PlainTextDepartures(JourneyDetails[] journeys, bool selectionUnconfirmed, string companionText, string reference)
+    public static (string Text, int Shown, bool CompanionIncluded) PlainTextDepartures(
+        JourneyDetails[] journeys, int total, bool selectionUnconfirmed, string companionText, string reference)
     {
-        var lines = new List<string> { "Vertrektijden", $"Kaart {reference}" };
-        if (selectionUnconfirmed)
-            lines.Add(SelectionUnconfirmed);
-        for (var index = 0; index < journeys.Length; index++)
-            lines.Add(DepartureLine(journeys[index], index + 1));
-        lines.Add("Kies een reisnummer om het traject te zien.");
-        if (!string.IsNullOrWhiteSpace(companionText))
-            lines.Add(companionText);
-        return string.Join("\n", lines);
+        total = Math.Max(total, journeys.Length);
+        string Page(int shown)
+        {
+            var lines = new List<string> { "Vertrektijden" };
+            if (shown > 0)
+                lines.Add($"Kaart {reference}");
+            if (selectionUnconfirmed)
+                lines.Add(SelectionUnconfirmed);
+            for (var index = 0; index < shown; index++)
+                lines.Add(DepartureLine(journeys[index], index + 1));
+            if (total > shown)
+                lines.Add(OmittedDepartures(total - shown));
+            if (shown > 0)
+                lines.Add("Kies een reisnummer om het traject te zien.");
+            if (!string.IsNullOrWhiteSpace(companionText))
+                lines.Add(companionText);
+            return string.Join("\n", lines);
+        }
+
+        var companionIncluded = true;
+        if (Page(0).Length > MaxResponseLength)
+        {
+            companionText = "";
+            companionIncluded = false;
+        }
+        var low = 0;
+        var high = journeys.Length;
+        while (low < high)
+        {
+            var shown = low + (high - low + 1) / 2;
+            if (Page(shown).Length <= MaxResponseLength)
+                low = shown;
+            else
+                high = shown - 1;
+        }
+        return (Page(low), low, companionIncluded);
     }
 
     private static List<object> Route(JourneyDetails journey)
@@ -202,11 +230,14 @@ internal static class JourneyCardBuilder
         for (var index = 0; index < shown; index++)
             body.Add(new { type = "TextBlock", text = DepartureLine(journeys[index], index + 1), wrap = true });
         if (omitted > 0)
-            body.Add(new { type = "TextBlock", text = $"Niet getoond: {omitted}. Verfijn je zoekopdracht om andere vertrektijden te zien.", wrap = true });
+            body.Add(new { type = "TextBlock", text = OmittedDepartures(omitted), wrap = true });
         if (shown > 0)
             body.Add(new { type = "TextBlock", text = "Kies een reisnummer om het traject te zien.", wrap = true });
         return body;
     }
+
+    private static string OmittedDepartures(int count) =>
+        $"Niet getoond: {count}. Verfijn je zoekopdracht om andere vertrektijden te zien.";
 
     private static string DepartureLine(JourneyDetails journey, int number)
     {
