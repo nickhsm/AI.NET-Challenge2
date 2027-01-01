@@ -146,12 +146,14 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             var (agreedWindow, ambiguousTime, invalidTime) = TimeWindow.ParseRequested(TicketPurchase.WithoutDates(input));
             var timePrompt = invalidTime ? TimeWindow.InvalidTimePrompt :
                 ambiguousTime ? TimeWindow.AmbiguousDirectionPrompt : null;
+            var immediateTimePrompt = purchaseRequested ? timePrompt : null;
             var window = agreedWindow ?? revision?.Ticket.Window;
             var clarifyingPurchase = false;
             if (purchaseWording)
             {
                 var date = resolvedDate ?? TicketPurchase.ReadExplicitDate(input);
-                session.UnofferedPurchase = new(input, date, window, mentionsDate && date is null, timePrompt);
+                session.UnofferedPurchase = new(input, date, window, mentionsDate && date is null, timePrompt,
+                    immediateTimePrompt is not null);
             }
             else if (session.UnofferedPurchase is { } draft)
             {
@@ -196,18 +198,28 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                             "Keep details the traveller did not change. Check availability again and propose the revised day ticket. " +
                             "Ask for clarification if the change is ambiguous."),
                          new(ChatRole.User, input)], session.AgentSession)).Text;
-                if (clarifyingPurchase)
-                    return (await agent.RunAsync(
-                        [new(ChatRole.System, "De reiziger verduidelijkt een onafgewerkt verzoek om een dagticket. " +
+                if (clarifyingPurchase && session.UnofferedPurchase is { } purchaseDraft)
+                {
+                    var messages = new List<ChatMessage>
+                    {
+                        new(ChatRole.System, "De reiziger verduidelijkt een onafgewerkt verzoek om een dagticket. " +
                             "Behoud de eerder opgegeven gegevens, behalve wat de reiziger wijzigt. " +
                             (resolvedDate is { } date ? $"De reisdatum is {date:yyyy-MM-dd}. " : "") +
-                            "Vraag ontbrekende gegevens op en controleer de beschikbaarheid voordat je het dagticket aanbiedt."),
-                         new(ChatRole.User, input)], session.AgentSession)).Text;
+                            "Vraag ontbrekende gegevens op en controleer de beschikbaarheid voordat je het dagticket aanbiedt.")
+                    };
+                    if (purchaseDraft.RequestSkipped)
+                        messages.Add(new(ChatRole.User, purchaseDraft.Request));
+                    messages.Add(new(ChatRole.User, input));
+                    var response = await agent.RunAsync(messages, session.AgentSession);
+                    if (purchaseDraft.RequestSkipped)
+                        session.UnofferedPurchase = purchaseDraft with { RequestSkipped = false };
+                    return response.Text;
+                }
                 return (await agent.RunAsync(input, session.AgentSession)).Text;
             }
 
-            if (purchaseRequested && timePrompt is not null)
-                return timePrompt;
+            if (immediateTimePrompt is not null)
+                return immediateTimePrompt;
 
             var (cardRequested, textOnly) = RequestsTimetableCard(input);
             session.TicketListRequested = false;

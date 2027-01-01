@@ -39,6 +39,6 @@ internal sealed class ChatSession(AgentSession agentSession)
 }
 
 internal sealed record PurchaseDraft(string Request, DateOnly? Date, TimeWindow? Window,
-    bool NeedsDateClarification, string? TimePrompt);
+    bool NeedsDateClarification, string? TimePrompt, bool RequestSkipped);
 
 internal sealed record PendingAction(string ToolName, JsonElement Arguments, bool OutcomeUnknown = false);

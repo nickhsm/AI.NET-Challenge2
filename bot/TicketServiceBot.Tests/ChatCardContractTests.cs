@@ -78,6 +78,8 @@ public class ChatCardContractTests
     private const string StationQuestion = "Welke trein vertrekt uit Brussel naar Mol?";
     private const string StationClarification = "Bedoel je Brussel-Centraal of Brussel-Noord?";
     private const string IndirectAmbiguousPurchase = "Ik wil een dagticket kopen van Lommel naar Brussel op maandag.";
+    private const string AmbiguousTimePurchase = "Koop een dagticket van Lommel naar Oostende op 21 december 2026 om 08:00.";
+    private const string ClarifiedDeparture = "om 08:00 te vertrekken";
     private const string ChosenStation = "Brussel-Noord";
     private const string PurchaseDateCorrection = "Toch op 22 december 2026.";
     private const string UnrelatedTimetable = "Toon de treinen van Lommel naar Oostende op 23 december 2026.";
@@ -2336,6 +2338,30 @@ public class ChatCardContractTests
     }
 
     [Fact]
+    public async Task Purchase_TimeClarificationKeepsTheOriginalRoute()
+    {
+        using var model = new ScriptedModel(exactDeparture: true);
+        var purchases = new List<string>();
+        var searches = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases, requests: searches);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Equal(TimeWindow.AmbiguousDirectionPrompt, await PostAsync(client, AmbiguousTimePurchase));
+        Assert.Empty(searches);
+
+        var reply = await PostAsync(client, ClarifiedDeparture);
+
+        var availability = QueryHelpers.ParseQuery(Assert.Single(searches));
+        Assert.Equal("Lommel", availability["from"].ToString());
+        Assert.Equal("Oostende", availability["to"].ToString());
+        Assert.Equal("2026-12-21", availability["date"].ToString());
+        Assert.Equal("08:00", availability["departAfter"].ToString());
+        Assert.Equal("08:00", availability["departBefore"].ToString());
+        Assert.Contains("Wil je dit dagticket kopen?", reply);
+        Assert.Empty(purchases);
+    }
+
+    [Fact]
     public async Task Purchase_WithNoMatchingDeparturesOffersAlternativesWithoutBuying()
     {
         using var model = new ScriptedModel();
@@ -2795,7 +2821,7 @@ public class ChatCardContractTests
                 Assert.Equal(ChatToolMode.None, options?.ToolMode);
                 return Respond(new TextContent(last.Text switch
                 {
-                    PurchaseDateCorrection or ChosenStation or "Brussel-Noord, liever na 08:00." => "request",
+                    PurchaseDateCorrection or ChosenStation or ClarifiedDeparture or "Brussel-Noord, liever na 08:00." => "request",
                     "Brussel-Noord, zonder tijdsbeperking." => "change",
                     _ => "other"
                 }));
@@ -2841,10 +2867,18 @@ public class ChatCardContractTests
                 return Respond(new TextContent(StationClarification));
             if (purchaseStationClarification && input == UnrelatedTimetable)
                 return last.Role == ChatRole.User ? Search("browse", date: "2026-12-23") : Respond(new TextContent(""));
-            if (purchaseStationClarification && input.StartsWith(ChosenStation, StringComparison.Ordinal))
+            if (input == ClarifiedDeparture ||
+                purchaseStationClarification && input.StartsWith(ChosenStation, StringComparison.Ordinal))
             {
                 if (last.Role == ChatRole.User)
+                {
+                    if (input == ClarifiedDeparture)
+                    {
+                        Assert.Contains(messages, message => message.Role == ChatRole.User && message.Text == AmbiguousTimePurchase);
+                        return Search("clarified", filtered: true);
+                    }
                     return Search("clarified", to: ChosenStation, date: "2026-12-28");
+                }
                 if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "clarified" } clarified)
                 {
                     using var results = JsonDocument.Parse(clarified.Result!.ToString()!);
@@ -2897,7 +2931,7 @@ public class ChatCardContractTests
             var revisedDestination = destinationChange ? amendedDestination : null;
             var buying = input.StartsWith("Koop", StringComparison.Ordinal) ||
                          input.StartsWith("Buy", StringComparison.Ordinal) || input == IndirectPurchase ||
-                         input == purchaseDateChange || destinationChange;
+                          input == purchaseDateChange || destinationChange;
             if (last.Role == ChatRole.User && input.Contains("ticket-1"))
                 return Respond(new TextContent("Dagticket ticket-1 gekocht."));
             if (strayBuy)
