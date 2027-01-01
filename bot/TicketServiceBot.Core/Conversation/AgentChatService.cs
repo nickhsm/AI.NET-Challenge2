@@ -53,6 +53,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             switch (await ClassifyAccountRequestAsync(input, session.AwaitingEmail))
             {
                 case "status":
+                    PausePurchase(session);
                     return DescribeAccount(session);
                 case "sign_out":
                     return SignOut(session);
@@ -62,6 +63,12 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                     if (emails.Count == 1)
                         return await LoginAsync(session, emails[0].Value.TrimEnd('.', '!', '?'));
                     return PromptForEmail(session);
+            }
+
+            if (session.PurchaseAwaitingSignIn is not null && TicketPurchase.StartsPurchaseInstruction(input))
+            {
+                session.PurchaseAwaitingSignIn = null;
+                session.Timetable.DisplayedTicket = null;
             }
 
             if (session.SignInRequired)

@@ -545,6 +545,44 @@ public class ChatCardContractTests
         Assert.Single(purchases);
     }
 
+    [Fact]
+    public async Task AccountStatus_PausesPurchaseUntilRenewedApproval()
+    {
+        var purchases = new List<string>();
+        using var model = new ScriptedModel();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, "$login user@example.com");
+        var offer = await PostAsync(client, ConditionalPurchase + ". In gewone tekst.");
+        Assert.Contains("Wil je dit dagticket kopen?", offer);
+        Assert.Equal("Je bent ingelogd als user@example.com.", await PostAsync(client, "Wie is er ingelogd?"));
+
+        var renewed = await PostAsync(client, "Ik bevestig");
+        Assert.Empty(purchases);
+        Assert.Contains(offer, renewed);
+        Assert.StartsWith("Dagticket ticket-1 gekocht:", await PostAsync(client, "Ik bevestig"));
+        Assert.Single(purchases);
+    }
+
+    [Fact]
+    public async Task FailedAccountSwitch_InvalidReplacementDoesNotRevivePausedOffer()
+    {
+        var purchases = new List<string>();
+        using var model = new ScriptedModel();
+        await using var app = await StartAsync(model, Journeys, purchases, accounts: new DemoAccountFixture());
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, "$login user@example.com");
+        Assert.Contains("Wil je dit dagticket kopen?", await PostAsync(client, ConditionalPurchase));
+        Assert.Contains("Je blijft ingelogd als user@example.com.", await PostAsync(client, "$login offline@example.com"));
+
+        Assert.Equal(TimeWindow.InvalidTimePrompt, await PostAsync(client,
+            "Koop een dagticket van Lommel naar Oostende op 22 december 2026 na 25:00."));
+        Assert.Equal(TicketPurchase.OptInPrompt, await PostAsync(client, "Ik bevestig"));
+        Assert.Empty(purchases);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
