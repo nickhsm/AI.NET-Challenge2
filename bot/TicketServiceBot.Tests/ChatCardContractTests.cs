@@ -93,6 +93,119 @@ public class ChatCardContractTests
     private const string SelectionUnconfirmed = "Ik kon de gekozen reis niet bevestigen op basis van de bijgewerkte vertrektijden.";
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DemoAccount_NaturalSignInUsesTheSelectedAccountOnlyInTheCurrentChat(bool oneTurn)
+    {
+        var accountRequests = new List<string>();
+        using var model = new ScriptedModel(listTickets: true);
+        await using var app = await StartAsync(model, Journeys, [], accountRequests: accountRequests);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        if (!oneTurn)
+        {
+            Assert.Contains("e-mailadres", await PostAsync(client, "Ik wil graag inloggen."));
+            Assert.Empty(accountRequests);
+        }
+
+        var signIn = oneTurn ? "Ik wil inloggen met User@example.com." : "Mijn e-mailadres is User@example.com.";
+        Assert.Contains("ingelogd", await PostAsync(client, signIn));
+        Assert.Contains("user@example.com", await PostAsync(client, "Wie is er ingelogd?"));
+        Assert.Contains("Lommel", await PostAsync(client, "Mijn tickets"));
+        Assert.Contains("Geen account", await PostAsync(client, "Wie is er ingelogd?", "unrecognized"));
+        Assert.Contains("e-mailadres", await PostAsync(client, "Mijn tickets", "unrecognized"));
+        Assert.Equal(["User@example.com", $"Bearer {DemoAccountId}"], accountRequests);
+    }
+
+    [Theory]
+    [InlineData(false, "$uitloggen")]
+    [InlineData(true, "Ik wil uitloggen.")]
+    public async Task DemoAccount_OnlyAnExplicitSuccessfulSwitchChangesTheAccount(bool prompted, string signOut)
+    {
+        var accountRequests = new List<string>();
+        using var model = new ScriptedModel(listTickets: true);
+        await using var app = await StartAsync(model, Journeys, [], accountRequests: accountRequests);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Contains("ingelogd", await PostAsync(client, "$inloggen user@example.com"));
+        await PostAsync(client, "other@example.com");
+        await PostAsync(client, "Het e-mailadres van mijn collega is other@example.com.");
+        Assert.Equal(["user@example.com"], accountRequests);
+
+        var failedSwitch = "Wissel naar account invalid@example.com.";
+        if (prompted)
+        {
+            Assert.Contains("e-mailadres", await PostAsync(client, "Ik wil van account wisselen."));
+            Assert.Contains("user@example.com", await PostAsync(client, "Wie is er ingelogd?"));
+            failedSwitch = "offline@example.com";
+        }
+        Assert.Contains("Je blijft ingelogd als user@example.com", await PostAsync(client, failedSwitch));
+        Assert.Contains("Lommel", await PostAsync(client, "Mijn tickets"));
+
+        Assert.Contains("ingelogd", await PostAsync(client, "Wissel naar account other@example.com."));
+        Assert.Contains("other@example.com", await PostAsync(client, "Wie is er ingelogd?"));
+        Assert.Contains("geen tickets", await PostAsync(client, "Mijn tickets"));
+        Assert.Contains("uitgelogd", await PostAsync(client, signOut));
+        Assert.Contains("Geen account", await PostAsync(client, "Wie is er ingelogd?"));
+        Assert.Contains("e-mailadres", await PostAsync(client, "Mijn tickets"));
+        Assert.Equal(["user@example.com", prompted ? "offline@example.com" : "invalid@example.com",
+            $"Bearer {DemoAccountId}", "other@example.com", $"Bearer {OtherDemoAccountId}"], accountRequests);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, "account-required")]
+    [InlineData(HttpStatusCode.Unauthorized, "unknown-account")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "unavailable")]
+    public async Task DemoAccount_TicketLookupClearsOnlyARejectedSelection(HttpStatusCode status, string problem)
+    {
+        var accountRequests = new List<string>();
+        using var model = new ScriptedModel(listTickets: true);
+        await using var app = await StartAsync(model, Journeys, [], accountRequests: accountRequests,
+            ticketListFailure: (status, problem));
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, "$login user@example.com");
+        var failed = await PostAsync(client, "Mijn tickets");
+        if (status == HttpStatusCode.Unauthorized)
+        {
+            Assert.Contains("e-mailadres", failed);
+            Assert.Contains("Geen account", await PostAsync(client, "Wie is er ingelogd?"));
+            Assert.Equal(["user@example.com", $"Bearer {DemoAccountId}"], accountRequests);
+            Assert.Contains("geen tickets", await PostAsync(client, "other@example.com"));
+            Assert.Contains("other@example.com", await PostAsync(client, "Wie is er ingelogd?"));
+            Assert.Equal(["user@example.com", $"Bearer {DemoAccountId}", "other@example.com",
+                $"Bearer {OtherDemoAccountId}"], accountRequests);
+        }
+        else
+        {
+            Assert.Contains("Probeer het later opnieuw", failed);
+            Assert.Contains("user@example.com", await PostAsync(client, "Wie is er ingelogd?"));
+            Assert.Contains("Lommel", await PostAsync(client, "Mijn tickets"));
+            Assert.Equal(["user@example.com", $"Bearer {DemoAccountId}", $"Bearer {DemoAccountId}"], accountRequests);
+        }
+    }
+
+    [Fact]
+    public async Task DemoAccount_RejectedPurchaseNeedsFreshApprovalAfterSigningIn()
+    {
+        var purchases = new List<string>();
+        using var model = new ScriptedModel();
+        await using var app = await StartAsync(model, Journeys, purchases,
+            purchaseResponse: (HttpStatusCode.Unauthorized, """{"title":"unknown-account"}"""));
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, "$login user@example.com");
+        Assert.Contains("e-mailadres", await PostAsync(client,
+            "Koop een dagticket van Lommel naar Oostende op 21 december 2026 na 08:00."));
+        Assert.Contains("Geen account", await PostAsync(client, "Wie is er ingelogd?"));
+
+        var signedIn = await PostAsync(client, "other@example.com");
+        Assert.Contains("other@example.com", signedIn);
+        Assert.Contains("Dagticket: Lommel → Oostende", signedIn);
+        Assert.Single(purchases);
+    }
+
+    [Theory]
     [InlineData("$logout")]
     [InlineData("$login other@example.com")]
     public async Task TicketChange_SelectionNeverEntersModelHistory(string accountChange)
@@ -1452,7 +1565,9 @@ public class ChatCardContractTests
         Assert.Empty(purchases);
         if (!loggedIn)
         {
-            Assert.Equal("Je bent ingelogd.", await PostAsync(client, "$login user@example.com"));
+            var signedIn = await PostAsync(client, "$login user@example.com");
+            Assert.Contains("user@example.com", signedIn);
+            Assert.Contains(reply, signedIn);
             Assert.Empty(purchases);
         }
 
@@ -1617,7 +1732,9 @@ public class ChatCardContractTests
         Assert.Contains("Wil je dit dagticket kopen?", reply);
         if (!loggedIn)
         {
-            Assert.Equal("Je bent ingelogd.", await PostAsync(client, "$login user@example.com"));
+            var signedIn = await PostAsync(client, "$login user@example.com");
+            Assert.Contains("user@example.com", signedIn);
+            Assert.Contains(reply, signedIn);
             Assert.Empty(purchases);
         }
 
@@ -2249,7 +2366,8 @@ public class ChatCardContractTests
         (HttpStatusCode Status, string Body)? purchaseResponse = null, bool filteredOnly = false,
         bool emptyAfter23 = false, string? emptyQuery = null, string? refreshedJourneys = null,
         bool exactQuery = false, IReadOnlyList<HttpStatusCode>? purchaseFailures = null, int refreshAfterRequests = 1, TimeProvider? time = null, List<string>? requests = null,
-        string? environmentName = null, string? tickets = null)
+        string? environmentName = null, string? tickets = null, List<string>? accountRequests = null,
+        (HttpStatusCode Status, string Problem)? ticketListFailure = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environmentName });
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -2258,7 +2376,8 @@ public class ChatCardContractTests
         builder.Services.AddSingleton<TimeProvider>(time ?? new FixedTimeProvider(DateTimeOffset.Parse("2026-12-21T10:00:00+01:00")));
         builder.Services.AddSingleton<IChatClient>(model);
         builder.Services.AddSingleton(new HttpClient(new TimetableBackend(journeys, purchases, noLateDepartures,
-            purchaseResponse, filteredOnly, emptyAfter23, emptyQuery, refreshedJourneys, exactQuery, purchaseFailures, refreshAfterRequests, requests, tickets))
+            purchaseResponse, filteredOnly, emptyAfter23, emptyQuery, refreshedJourneys, exactQuery, purchaseFailures,
+            refreshAfterRequests, requests, tickets, accountRequests, ticketListFailure))
         {
             BaseAddress = new Uri("http://timetable")
         });
@@ -2282,15 +2401,21 @@ public class ChatCardContractTests
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
+    private const string DemoAccountId = "019b3f2a-1111-7000-8000-000000000001";
+    private const string OtherDemoAccountId = "019b3f2a-1111-7000-8000-000000000002";
+
     private sealed class TimetableBackend(string journeys, List<string>? purchases, bool noLateDepartures,
         (HttpStatusCode Status, string Body)? purchaseResponse, bool filteredOnly, bool emptyAfter23,
-        string? emptyQuery, string? refreshedJourneys, bool exactQuery, IReadOnlyList<HttpStatusCode>? purchaseFailures, int refreshAfterRequests, List<string>? requests, string? tickets) : HttpMessageHandler
+        string? emptyQuery, string? refreshedJourneys, bool exactQuery, IReadOnlyList<HttpStatusCode>? purchaseFailures,
+        int refreshAfterRequests, List<string>? requests, string? tickets, List<string>? accountRequests,
+        (HttpStatusCode Status, string Problem)? ticketListFailure) : HttpMessageHandler
     {
         private int _requests;
+        private bool _failedTicketList;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            const string accountId = "019b3f2a-1111-7000-8000-000000000001";
+            const string accountId = DemoAccountId;
             switch (request.RequestUri!.AbsolutePath)
             {
                 case "/api/stations":
@@ -2332,13 +2457,30 @@ public class ChatCardContractTests
                     }
                     return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
                 case "/api/accounts/login" when purchases is not null:
-                    var login = await request.Content!.ReadAsStringAsync(cancellationToken);
-                    var buyer = login.Contains("other@example.com") ? "019b3f2a-1111-7000-8000-000000000002" : accountId;
+                    var login = await request.Content!.ReadFromJsonAsync<JsonElement>(cancellationToken);
+                    var email = login.GetProperty("email").GetString()!;
+                    accountRequests?.Add(email);
+                    var normalizedEmail = email.ToLowerInvariant();
+                    if (normalizedEmail == "invalid@example.com")
+                        return new HttpResponseMessage(HttpStatusCode.UnprocessableEntity)
+                        { Content = JsonContent.Create(new { title = "invalid-email" }) };
+                    if (normalizedEmail == "offline@example.com")
+                        return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+                    var buyer = normalizedEmail == "other@example.com" ? OtherDemoAccountId : accountId;
                     return new HttpResponseMessage(HttpStatusCode.OK)
-                    { Content = new StringContent($$"""{"accountId":"{{buyer}}"}""") };
+                    { Content = JsonContent.Create(new { accountId = buyer, email = normalizedEmail }) };
                 case "/api/tickets" when purchases is not null:
                     if (request.Method == HttpMethod.Get)
                     {
+                        accountRequests?.Add(request.Headers.Authorization!.ToString());
+                        if (!_failedTicketList && ticketListFailure is { } failure)
+                        {
+                            _failedTicketList = true;
+                            return new HttpResponseMessage(failure.Status)
+                            { Content = JsonContent.Create(new { title = failure.Problem }) };
+                        }
+                        if (request.Headers.Authorization?.ToString() == $"Bearer {OtherDemoAccountId}")
+                            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[]") };
                         Assert.Equal("Bearer " + accountId, request.Headers.Authorization?.ToString());
                         return new HttpResponseMessage(HttpStatusCode.OK)
                         { Content = new StringContent(tickets ?? """[{"id":"019b3f2a-1111-7000-8000-000000000099","from":"Lommel","to":"Mol","date":"2026-12-21"}]""") };
@@ -2385,6 +2527,21 @@ public class ChatCardContractTests
             CancellationToken cancellationToken = default)
         {
             var last = messages.Last();
+            if (messages.First().Role == ChatRole.System &&
+                messages.First().Text.StartsWith("Classify the traveller's Account request", StringComparison.Ordinal))
+            {
+                Assert.Equal(ChatToolMode.None, options?.ToolMode);
+                return Respond(new TextContent(last.Text switch
+                {
+                    "Ik wil graag inloggen." or "Ik wil inloggen met User@example.com." or
+                        "Ik wil van account wisselen." => "sign_in",
+                    var text when text.StartsWith("Wissel naar account ", StringComparison.Ordinal) => "sign_in",
+                    "Mijn e-mailadres is User@example.com." => "provide_email",
+                    "Wie is er ingelogd?" => "status",
+                    "Ik wil uitloggen." => "sign_out",
+                    _ => "other"
+                }));
+            }
             if (messages.First().Role == ChatRole.System &&
                 messages.First().Text.StartsWith("Classify the traveller's response", StringComparison.Ordinal))
             {

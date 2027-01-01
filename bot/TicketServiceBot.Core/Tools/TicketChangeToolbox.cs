@@ -53,11 +53,12 @@ public sealed class TicketChangeToolbox
     internal static string Begin(ChatSession session, AccountGuard.ToolResult result, string from, string to,
         DateOnly date)
     {
+        if (!result.IsSuccess)
+            return TicketToolbox.Failed;
+
         try
         {
-            var tickets = result.IsSuccess
-                ? JsonSerializer.Deserialize<ChangeTicket[]>(result.Payload, JsonSerializerOptions.Web)
-                : null;
+            var tickets = JsonSerializer.Deserialize<ChangeTicket[]>(result.Payload, JsonSerializerOptions.Web);
             if (tickets is null || tickets.Any(t => t is null || t.Id == Guid.Empty || t.From is null || t.To is null || t.Revision is null or < 0))
                 return "Je tickets konden niet worden opgehaald.";
 

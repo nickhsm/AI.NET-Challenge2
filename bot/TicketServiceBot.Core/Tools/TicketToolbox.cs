@@ -23,7 +23,7 @@ public sealed class TicketToolbox
     }
 
     internal const string Unavailable = "De ticketdienst is momenteel niet bereikbaar. Probeer het later opnieuw.";
-    private const string Failed = "Je tickets konden niet worden opgehaald. Probeer het later opnieuw.";
+    internal const string Failed = "Je tickets konden niet worden opgehaald. Probeer het later opnieuw.";
 
     internal static string FormatResult(AccountGuard.ToolResult result, int? maxLength = JourneyCardBuilder.MaxResponseLength)
     {
