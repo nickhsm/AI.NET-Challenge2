@@ -11,6 +11,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using TicketServiceBot.API.Controllers;
 using TicketServiceBot.Core;
+using TicketServiceBot.Core.Conversation;
 
 namespace TicketServiceBot.Tests;
 
