@@ -25,9 +25,9 @@ public class TimetableRepository(TicketServiceDbContext db) : ITimetableReposito
         if (string.IsNullOrWhiteSpace(query))
             return stations.OrderBy(s => s.NameNl).Take(StationMatchCount).ToList();
 
-        query = query.Trim();
+        query = query.Trim().Normalize();
         var exactMatches = stations
-            .Where(station => string.Equals(station.NameNl, query, StringComparison.OrdinalIgnoreCase))
+            .Where(station => string.Equals(station.NameNl.Normalize(), query, StringComparison.OrdinalIgnoreCase))
             .Take(StationMatchCount)
             .ToList();
         if (exactMatches.Count > 0)
