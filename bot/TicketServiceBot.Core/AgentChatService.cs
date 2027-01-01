@@ -406,7 +406,8 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
         if (session.Account is not { } account)
             return failure;
 
-        session.AwaitingEmail = false;
+        if (result.Status != AccountToolbox.LoginStatus.InvalidEmail)
+            session.AwaitingEmail = false;
         return $"{failure} Je blijft ingelogd als {account.Email}.";
     }
 

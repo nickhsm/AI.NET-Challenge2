@@ -154,6 +154,24 @@ public class ChatCardContractTests
             $"Bearer {DemoAccountId}", "other@example.com", $"Bearer {OtherDemoAccountId}"], accountRequests);
     }
 
+    [Fact]
+    public async Task DemoAccount_PromptedSwitchAcceptsACorrectedEmail()
+    {
+        var accounts = new DemoAccountFixture();
+        using var model = new ScriptedModel();
+        await using var app = await StartAsync(model, Journeys, [], accounts: accounts);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, "$login user@example.com");
+        Assert.Equal(AgentChatService.LoginPrompt, await PostAsync(client, "Ik wil van account wisselen."));
+        Assert.Contains("Je blijft ingelogd als user@example.com", await PostAsync(client, "invalid@example.com"));
+
+        await PostAsync(client, "other@example.com");
+
+        Assert.Equal(["user@example.com", "invalid@example.com", "other@example.com"], accounts.Requests);
+        Assert.Contains("other@example.com", await PostAsync(client, "Wie is er ingelogd?"));
+    }
+
     [Theory]
     [InlineData("Ik wil van gebruiker wisselen.")]
     [InlineData("I want to switch to another user.")]
