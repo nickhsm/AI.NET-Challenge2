@@ -231,7 +231,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
     {
         // shortcut: gate the extra model call on Dutch and English Account vocabulary; broaden if more languages are supported.
         if (LooksLikeEmail(input) || !Regex.IsMatch(input,
-                @"@|\b(?:account\w*|profiel|profile|e-?mail\w*|adres|address|identiteit|identity|verbonden|connected|aangemeld|afgemeld|inloggen|ingelogd|uitloggen|uitgelogd|aanmelden|afmelden|log\w*|sign\w*|meld\w*|switch user)\b",
+                @"@|\b(?:account\w*|gebruikers?|users?|profiel|profile|e-?mail\w*|adres|address|identiteit|identity|verbonden|connected|aangemeld|afgemeld|inloggen|ingelogd|uitloggen|uitgelogd|aanmelden|afmelden|log\w*|sign\w*|meld\w*)\b",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
             return null;
 

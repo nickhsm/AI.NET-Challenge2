@@ -155,6 +155,22 @@ public class ChatCardContractTests
     }
 
     [Theory]
+    [InlineData("Ik wil van gebruiker wisselen.")]
+    [InlineData("I want to switch to another user.")]
+    public async Task DemoAccount_NaturalUserSwitchPromptsForEmail(string request)
+    {
+        var accounts = new DemoAccountFixture();
+        using var model = new ScriptedModel();
+        await using var app = await StartAsync(model, Journeys, [], accounts: accounts);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, "$login user@example.com");
+
+        Assert.Equal(AgentChatService.LoginPrompt, await PostAsync(client, request));
+        Assert.Equal(["user@example.com"], accounts.Requests);
+    }
+
+    [Theory]
     [InlineData(HttpStatusCode.Unauthorized, "account-required")]
     [InlineData(HttpStatusCode.Unauthorized, "unknown-account")]
     [InlineData(HttpStatusCode.ServiceUnavailable, "unavailable")]
@@ -2538,7 +2554,8 @@ public class ChatCardContractTests
                 return Respond(new TextContent(last.Text switch
                 {
                     "Ik wil graag inloggen." or "Ik wil inloggen met User@example.com." or
-                        "Ik wil van account wisselen." => "sign_in",
+                        "Ik wil van account wisselen." or "Ik wil van gebruiker wisselen." or
+                        "I want to switch to another user." => "sign_in",
                     var text when text.StartsWith("Wissel naar account ", StringComparison.Ordinal) => "sign_in",
                     "Mijn e-mailadres is other@example.com." => "provide_email",
                     "Wie is er ingelogd?" or "Met welk adres ben ik hier verbonden?" => "status",
