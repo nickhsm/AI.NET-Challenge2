@@ -98,7 +98,8 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
             async Task<string> RunAgentAsync()
             {
-                using var _ = guard.UseSession(session);
+                // Make this session available to tools and restore the previous one when the agent run exits.
+                using var sessionScope = guard.UseSession(session);
                 return (await agent.RunAsync(input, session.AgentSession)).Text;
             }
 
