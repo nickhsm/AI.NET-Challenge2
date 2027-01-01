@@ -11,7 +11,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
 {
     private const int MaxJourneyLimit = 500; // Matches TimetableController.MaxLimit.
     private const string SelectionUnverified =
-        "The selected journey could not be verified. Tell the traveller and suggest trying again.";
+        "De gekozen reis kon niet worden geverifieerd. Meld dit aan de reiziger en stel voor om het opnieuw te proberen.";
     private static readonly CultureInfo Dutch = CultureInfo.GetCultureInfo("nl-BE");
     private static readonly TimeZoneInfo Belgium = TimeZoneInfo.FindSystemTimeZoneById("Europe/Brussels");
 
@@ -144,7 +144,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     public async Task<string> ShowStation(string query, CancellationToken cancellationToken = default)
     {
         if (_turn.Value is not { } turn)
-            return "Station details can only be shown during a chat turn.";
+            return "Stationsgegevens kunnen alleen tijdens een chatbeurt worden getoond.";
 
         var results = await SearchStations(query, cancellationToken);
         turn.Station = ReadStationNames(results) switch
@@ -154,7 +154,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             [] => new(Message: "Ik vond geen station met die naam."),
             _ => new(Message: StationUnavailable)
         };
-        return "The application displays the station details or choices. Do not repeat them or call showJourney.";
+        return "De toepassing toont de stationsgegevens of de keuzes. Herhaal ze niet en roep showJourney niet aan.";
     }
 
     private const string StationUnavailable = "Ik kan de stationsgegevens momenteel niet ophalen. Probeer het later opnieuw.";
@@ -318,7 +318,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         }
         catch (JsonException)
         {
-            return "The timetable returned invalid journey data.";
+            return "De dienstregeling gaf ongeldige reisgegevens terug.";
         }
 
         return body;
@@ -373,11 +373,11 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         string? departuresCardReference = null, CancellationToken cancellationToken = default)
     {
         if (_turn.Value is not { } turn)
-            return "A journey can only be shown during a chat turn.";
+            return "Een reis kan alleen tijdens een chatbeurt worden getoond.";
 
         turn.SelectionAttempted = true;
         if (string.IsNullOrEmpty(searchId) || !turn.Searches.TryGetValue(searchId, out var search) || number < 1)
-            return "Choose a valid journey number from a findJourneys result in this turn.";
+            return "Kies een geldig reisnummer uit een resultaat van findJourneys in deze beurt.";
 
         JourneyDetails? selected;
         if (fromEarlierCard || departuresCardReference is not null)
@@ -387,15 +387,15 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 ? cards.FirstOrDefault(candidate => candidate.Reference == reference)
                 : cards.Count == 1 ? cards[0] : null;
             if (departuresCardReference is not null && card is null)
-                return "The earlier departures card has expired. Ask the traveller to rerun the search.";
+                return "De eerdere vertrekkaart is verlopen. Vraag de reiziger om opnieuw te zoeken.";
 
             if (card is null)
-                return "The earlier departures card could not be identified for this search; ask for clarification.";
+                return "De eerdere vertrekkaart kon niet aan deze zoekopdracht worden gekoppeld. Vraag welke kaart de reiziger bedoelt.";
 
             if (card.Search.Key != search.Key)
             {
                 if (card.Search.InputKey != search.InputKey)
-                    return "The earlier departures card could not be identified for this search; ask for clarification.";
+                    return "De eerdere vertrekkaart kon niet aan deze zoekopdracht worden gekoppeld. Vraag welke kaart de reiziger bedoelt.";
 
                 if (await RefreshSearchAsync(card.Search, search.Limit, cancellationToken) is not { } refreshed)
                     return Unverified();
@@ -403,7 +403,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             }
 
             if (number > card.JourneyIdentities.Length)
-                return "Ask the traveller to choose a valid journey number from the earlier departures card.";
+                return "Vraag de reiziger om een geldig reisnummer van de eerdere vertrekkaart te kiezen.";
 
             var original = card.JourneyIdentities[number - 1];
             var journeys = search.Journeys;
@@ -439,32 +439,32 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
                 {
                     turn.State.DisplayedTicket = null;
                     turn.SelectionNotice = "Ik kon de gekozen reis niet bevestigen omdat de bijgewerkte zoekopdracht geen passende vertrektijden opleverde.";
-                    return "No departures match this refreshed search. Tell the traveller that the selected journey could not be confirmed.";
+                    return "Geen vertrektijden passen bij de bijgewerkte zoekopdracht. Meld dat de gekozen reis niet kon worden bevestigd.";
                 }
                 if (ReadJourneys(journeys) is not { } updated)
-                    return "This journey has no valid station details. Explain that the route cannot be displayed.";
+                    return "Deze reis heeft geen geldige stationsgegevens. Leg uit dat het traject niet kan worden getoond.";
                 if (original.Any(leg => !leg.HasIdentity) ||
                     updated.Any(MissingIdentity))
                     return Unverified();
                 turn.UpdatedDepartures = updated;
                 turn.UpdatedSearch = search with { Total = total };
-                return "The selected journey could not be confirmed from the refreshed results. The bot will show the updated departures; ask the traveller to choose again without claiming that the journey no longer runs.";
+                return "De gekozen reis kon niet worden bevestigd op basis van de bijgewerkte resultaten. De bot toont de bijgewerkte vertrektijden. Vraag de reiziger om opnieuw te kiezen zonder te beweren dat de reis niet meer rijdt.";
             }
         }
         else
         {
             if (number > search.Journeys.Count)
-                return "Choose a valid journey number from a findJourneys result in this turn.";
+                return "Kies een geldig reisnummer uit een resultaat van findJourneys in deze beurt.";
             selected = ReadJourney(search.Journeys[number - 1]);
         }
 
         if (selected is null || MissingIdentity(selected))
-            return "This journey has no valid station details. Explain that the route cannot be displayed.";
+            return "Deze reis heeft geen geldige stationsgegevens. Leg uit dat het traject niet kan worden getoond.";
 
         turn.Selected = selected;
         return turn.TextOnly
-            ? "The bot will show the selected journey as plain text."
-            : "The bot will show the selected journey as a card.";
+            ? "De bot toont de gekozen reis als gewone tekst."
+            : "De bot toont de gekozen reis op een kaart.";
 
         string Unverified()
         {
@@ -548,7 +548,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
     public string RequestTicketPurchase(string searchId, bool proposeIfNeeded = false)
     {
         if (_turn.Value is not { } turn)
-            return "No matching journey search in this turn. No ticket was bought.";
+            return "Geen passende reiszoekopdracht in deze beurt. Er is geen ticket gekocht.";
         if (!turn.PurchaseAllowed && !proposeIfNeeded)
         {
             turn.PurchaseDenied = true;
@@ -558,7 +558,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             search.Purchase is not { } purchase)
         {
             turn.InvalidPurchase = true;
-            return "No matching journey search in this turn. No ticket was bought.";
+            return "Geen passende reiszoekopdracht in deze beurt. Er is geen ticket gekocht.";
         }
         var rejected = turn.TimePrompt;
         if (rejected is null && turn.Request is { } input && !purchase.MatchesRequest(input))
@@ -576,7 +576,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         }
 
         turn.Purchases.TryAdd(purchase, 0);
-        return "Purchase requested, not yet executed. Do not say that the ticket was bought.";
+        return "De aankoop is aangevraagd maar nog niet uitgevoerd. Zeg niet dat het ticket gekocht is.";
     }
 
     private static JourneyDetails[]? ReadJourneys(JsonArray journeys)
@@ -694,7 +694,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
-            return "The timetable service is unreachable. Tell the user to try again later.";
+            return "De dienstregeling is niet bereikbaar. Vraag de reiziger om het later opnieuw te proberen.";
         }
     }
 }

@@ -4,8 +4,8 @@ namespace TicketServiceBot.API.Models;
 
 public class ChatRequestDto
 {
-    [Required(ErrorMessage="SessionId is required")]
+    [Required(ErrorMessage = "Een sessie-ID is verplicht.")]
     public string SessionId { get; set; }
-    [Required(ErrorMessage="Message is required")]
+    [Required(ErrorMessage = "Een bericht is verplicht.")]
     public string Message { get; set; }
 }

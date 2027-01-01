@@ -6,6 +6,9 @@ Agents always write in English, including everything that lands on GitHub: issue
 
 Dutch text stays untouched. The maintainers write Dutch and it is theirs; never translate, rewrite or "fix" it, and do not switch to Dutch because the surrounding issue or PR happens to be Dutch.
 
+Write prompts sent to the TicketService bot model, tool descriptions, and instructions in tool results in Dutch. Keep tool names, parameter names, and machine-readable values as defined.
+Write all traveller-facing replies in Dutch, regardless of the traveller's input language. This includes text and Adaptive Cards rendered directly by application code.
+
 ## Model disclaimer (mandatory)
 
 Every agent-generated piece of text that lands on GitHub must end with a blank line and exactly one model line. That includes PR descriptions, issue/PR comments, PR review bodies, review replies, and commit messages only if a human asks for it:

@@ -244,7 +244,7 @@ public class TimetableToolboxTests
 
         var body = await Toolbox(handler).FindJourneys("Lommel", "Antwerpen", "2026-12-21");
 
-        Assert.Contains("unreachable", body);
+        Assert.Contains("niet bereikbaar", body);
     }
 
     [Theory]
