@@ -15,10 +15,25 @@ internal sealed class ChatSession(AgentSession agentSession)
     public TicketChangeState? TicketChange { get; set; }
     public string? TicketChangeReply { get; set; }
     public bool TicketListRequested { get; set; }
+    public int TicketListOffset { get; set; }
+    public int? TicketListNextOffset { get; set; }
+    public string? TicketListSnapshot { get; set; }
+    public Guid? TicketListAccount { get; set; }
+    public Dictionary<int, ChangeTicket> TicketReferences { get; } = [];
+    public bool TicketListTextOnly { get; set; }
+    public bool PurchaseTextOnly { get; set; }
     // Keep the original operation ID available for $retry after a chat reset.
     // shortcut: unresolved purchases live in the chat session, move to durable storage if retries must survive a restart.
     public Dictionary<Guid, PendingAction> UnresolvedPurchases { get; } = [];
     public TimetableSessionState Timetable { get; private set; } = new();
+
+    public void InvalidateTicketList()
+    {
+        TicketListSnapshot = null;
+        TicketListAccount = null;
+        TicketReferences.Clear();
+        TicketListNextOffset = null;
+    }
 
     public void Reset(AgentSession newAgentSession)
     {
@@ -29,9 +44,13 @@ internal sealed class ChatSession(AgentSession agentSession)
         PendingAction = null;
         PurchaseProposal = null;
         TicketListRequested = false;
+        TicketListOffset = 0;
+        InvalidateTicketList();
+        TicketListTextOnly = false;
+        PurchaseTextOnly = false;
         TicketChange = null;
         TicketChangeReply = null;
     }
 }
 
-internal sealed record PendingAction(string ToolName, JsonElement Arguments, bool OutcomeUnknown = false);
+internal sealed record PendingAction(string ToolName, JsonElement Arguments, bool OutcomeUnknown = false, bool TextOnly = false);
