@@ -48,6 +48,17 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             {
                 if (session.PendingAction is { ToolName: TicketPurchase.ToolName, OutcomeUnknown: false })
                     session.PendingAction = null;
+
+                if (session.PurchaseProposal is { } pendingOffer &&
+                    await ClassifyPurchaseReplyAsync(pendingOffer, input) == PurchaseReply.Decline)
+                {
+                    session.AwaitingEmail = false;
+                    session.PurchaseProposal = null;
+                    session.PurchaseApprovalAccount = null;
+                    session.Timetable.DisplayedTicket = null;
+                    return Cancelled;
+                }
+
                 return LoginPrompt;
             }
 

@@ -589,6 +589,23 @@ public class ChatCardContractTests
     }
 
     [Fact]
+    public async Task Purchase_CanBeCancelledInOrdinaryLanguageWhileAwaitingEmail()
+    {
+        using var model = new ScriptedModel();
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        Assert.Contains("Wil je dit dagticket kopen?",
+            await PostAsync(client, "Koop een dagticket van Lommel naar Oostende op 21 december 2026."));
+        Assert.Equal(AgentChatService.LoginPrompt, await PostAsync(client, "Bevestig aankoop"));
+
+        Assert.Equal("De actie is geannuleerd.", await PostAsync(client, "Cancel the purchase. Do not buy the ticket."));
+        Assert.Equal("Hallo!", await PostAsync(client, "Hallo"));
+        Assert.Equal("Je bent ingelogd.", await PostAsync(client, "$login user@example.com"));
+        Assert.Empty(purchases);
+    }
+
+    [Fact]
     public async Task Purchase_AccountRejectionRequiresFreshApprovalInsteadOfReplayingOnLogin()
     {
         using var model = new ScriptedModel();
