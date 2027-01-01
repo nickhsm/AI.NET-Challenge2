@@ -1836,6 +1836,29 @@ public class ChatCardContractTests
             Assert.Equal(lower, purchase.RootElement.GetProperty("arriveAfter").GetString());
     }
 
+    [Fact]
+    public async Task IndirectPurchase_ReplacesPendingOfferWithTheNewTimeWindow()
+    {
+        using var model = new ScriptedModel(proposeIfNeeded: true);
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        var firstOffer = await PostAsync(client, "Koop een dagticket van Lommel naar Oostende op 21 december 2026.");
+        Assert.Contains("Wil je dit dagticket kopen?", firstOffer);
+        Assert.DoesNotContain("08:00", firstOffer);
+
+        var replacement = await PostAsync(client, IndirectPurchase);
+        Assert.Contains("08:00", replacement);
+        Assert.Contains("Wil je dit dagticket kopen?", replacement);
+        Assert.Empty(purchases);
+
+        Assert.StartsWith("Dagticket ticket-1 gekocht:", await PostAsync(client, "Bevestig aankoop"));
+        using var purchase = JsonDocument.Parse(Assert.Single(purchases));
+        Assert.Equal("08:00", purchase.RootElement.GetProperty("departAfter").GetString());
+    }
+
     [Theory]
     [InlineData(true, ConditionalPurchase, false)]
     [InlineData(false, ConditionalPurchase, false)]

@@ -182,7 +182,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             }
 
             if (reply.Purchase is { } purchase)
-                return OfferPurchase(session, session.PurchaseProposal ?? purchase);
+                return OfferPurchase(session, purchase);
 
             var reference = reply.Departures is null ? "" : Guid.NewGuid().ToString("N");
             string? ticketReply = null;
