@@ -99,13 +99,15 @@ internal static class JourneyCardBuilder
     private static string RenderPlainTextDepartures(JourneyDetails[] journeys, int shown, int omitted,
         bool selectionUnconfirmed, string companionText, string reference)
     {
-        var lines = new List<string> { "Vertrektijden", $"Kaart {reference}" };
+        var lines = new List<string> { "Vertrektijden" };
+        if (shown > 0)
+            lines.Add($"Kaart {reference}");
         if (selectionUnconfirmed)
             lines.Add(SelectionUnconfirmed);
         for (var index = 0; index < shown; index++)
             lines.Add(DepartureLine(journeys[index], index + 1));
         if (omitted > 0)
-            lines.Add($"Niet getoond: {omitted}. Verfijn je zoekopdracht om andere vertrektijden te zien.");
+            lines.Add(OmittedDepartures(omitted));
         if (shown > 0)
             lines.Add("Kies een reisnummer om het traject te zien.");
         if (!string.IsNullOrWhiteSpace(companionText))
@@ -214,11 +216,14 @@ internal static class JourneyCardBuilder
         for (var index = 0; index < shown; index++)
             body.Add(new { type = "TextBlock", text = DepartureLine(journeys[index], index + 1), wrap = true });
         if (omitted > 0)
-            body.Add(new { type = "TextBlock", text = $"Niet getoond: {omitted}. Verfijn je zoekopdracht om andere vertrektijden te zien.", wrap = true });
+            body.Add(new { type = "TextBlock", text = OmittedDepartures(omitted), wrap = true });
         if (shown > 0)
             body.Add(new { type = "TextBlock", text = "Kies een reisnummer om het traject te zien.", wrap = true });
         return body;
     }
+
+    private static string OmittedDepartures(int count) =>
+        $"Niet getoond: {count}. Verfijn je zoekopdracht om andere vertrektijden te zien.";
 
     private static string DepartureLine(JourneyDetails journey, int number)
     {

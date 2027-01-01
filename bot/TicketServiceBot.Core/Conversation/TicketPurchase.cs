@@ -46,7 +46,9 @@ internal sealed record TicketPurchase(
     }
 
     private string TravelDateWithAvailability() =>
-        Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) + string.Concat(
+        Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) + ProposalTimes();
+
+    private string ProposalTimes() => string.Concat(
             Window.IsExactDeparture ? $"; vertrek om {DepartAfter}" : string.Concat(
                 DepartAfter is null ? "" : $"; vertrek vanaf {DepartAfter}",
                 DepartBefore is null ? "" : $"; vertrek voor {DepartBefore}"),
@@ -55,6 +57,14 @@ internal sealed record TicketPurchase(
 
     public string ProposalPrompt() =>
         $"Er is geen ticket gekocht. Dagticket: {From} → {To} op {TravelDateWithAvailability()}. Wil je dit dagticket kopen?";
+
+    public string ProposalCard(string? status) => TicketToolbox.ProposalCard(From, To, Date, ProposalTimes(), status);
+
+    public static string ReceiptCard(string payload)
+    {
+        var receipt = JsonSerializer.Deserialize<Receipt>(payload, JsonSerializerOptions.Web)!;
+        return TicketToolbox.ReceiptCard(receipt.Id!, receipt.From!, receipt.To!, receipt.Date!.Value);
+    }
 
     public string DayTicketExplanation() =>
         $"Ja. Het voorgestelde ticket voor {From} → {To} op {TravelDateWithAvailability()} " +
