@@ -62,11 +62,13 @@ internal sealed record TicketPurchase(
         "Wil je dit dagticket kopen?";
 
     // shortcut: binds explicit Dutch/English route and date wording; unparsed phrasings fall back to the model's search.
-    public bool MatchesRequest(string input, DateOnly? resolvedDate = null, PurchaseReply? revisionKind = null)
+    public bool MatchesRequest(string input, DateOnly? resolvedDate = null, PurchaseReply? revisionKind = null,
+        StationSelection[]? selections = null)
     {
         var routeText = TimeWindow.WithoutExpressions(input);
         var stations = StatedStations(routeText, revisionKind).ToArray();
-        if (stations.Any(station => !StationMatches(station.Stated, station.Selected)))
+        if (stations.Any(station => !StationMatches(station.Stated, station.Selected, selections)) ||
+            selections is not null && selections.Any(selection => !SameStation(selection.Name, From) && !SameStation(selection.Name, To)))
             return false;
         if (stations.Length == 0 && revisionKind is null && RouteWords.IsMatch(routeText))
             return false;
@@ -84,7 +86,8 @@ internal sealed record TicketPurchase(
     {
         var route = MatchRoute(TimeWindow.WithoutExpressions(input));
         if (route.Success &&
-            (!StationMatches(route.Groups["from"].Value, From) || !StationMatches(route.Groups["to"].Value, To)))
+            (!StationMatches(route.Groups["from"].Value, From) ||
+             !StationMatches(route.Groups["to"].Value, To)))
             return false;
         if (DatePattern.IsMatch(input))
             return ReadExplicitDate(input) == Date;
@@ -126,9 +129,11 @@ internal sealed record TicketPurchase(
             ? null : date;
     }
 
-    public IEnumerable<(string Stated, string Selected)> StationAliases(string input, PurchaseReply? revisionKind) =>
+    public IEnumerable<(string Stated, string Selected)> StationAliases(string input, PurchaseReply? revisionKind,
+        StationSelection[]? selections) =>
         StatedStations(TimeWindow.WithoutExpressions(input), revisionKind)
-            .Where(station => !SameStation(NormalizeStation(station.Stated), NormalizeStation(station.Selected)));
+            .Where(station => !SameStation(NormalizeStation(station.Stated), NormalizeStation(station.Selected)) &&
+                FindStationSelection(NormalizeStation(station.Stated), selections) is null);
 
     private IEnumerable<(string Stated, string Selected)> StatedStations(string routeText, PurchaseReply? revisionKind)
     {
@@ -277,6 +282,12 @@ internal sealed record TicketPurchase(
     private static readonly Regex WeekdayModifier = new(
         @"\b(?:volgende|komende|aanstaande|vorige|deze|next|this|last|coming)\s+$", IntentOptions);
 
+    private static readonly Regex WeekdayOffset = new(
+        $@"\b(?:{Weekdays})\s+(?:over|in)\s+(?:\d|(?:\p{{L}}+\s+)+(?:dag(?:en)?|week|weken|maand(?:en)?|jaar|jaren|days?|weeks?|months?|years?)\b)",
+        IntentOptions);
+
+    public static bool HasWeekdayOffset(string input) => WeekdayOffset.IsMatch(input);
+
     public static DateOnly? ResolvePlainWeekday(string input, DateOnly today)
     {
         var dates = UnresolvedDatePattern.Matches(input);
@@ -284,8 +295,7 @@ internal sealed record TicketPurchase(
             return null;
 
         var match = dates[0];
-        if (WeekdayModifier.IsMatch(input[..match.Index]) ||
-            Regex.IsMatch(input[(match.Index + match.Length)..], @"^\s+(?:over|in)\s+\d", IntentOptions))
+        if (WeekdayModifier.IsMatch(input[..match.Index]) || HasWeekdayOffset(input))
             return null;
 
         return ReadWeekday(match.Value) is { } weekday
@@ -324,13 +334,20 @@ internal sealed record TicketPurchase(
         ["december"] = 12
     };
 
-    public static bool StationMatches(string stated, string actual)
+    public static bool StationMatches(string stated, string actual, StationSelection[]? selections = null)
     {
         var expected = NormalizeStation(stated);
+        var selected = FindStationSelection(expected, selections);
+        if (selected is not null)
+            return StringComparer.OrdinalIgnoreCase.Equals(selected.Name, actual);
+
         var actualName = NormalizeStation(actual);
         return string.Equals(actualName, expected, StringComparison.OrdinalIgnoreCase) ||
                actualName.StartsWith(expected + " ", StringComparison.OrdinalIgnoreCase);
     }
+
+    private static StationSelection? FindStationSelection(string normalizedQuery, StationSelection[]? selections) =>
+        selections?.LastOrDefault(selection => SameStation(NormalizeStation(selection.Query), normalizedQuery));
 
     private static string NormalizeStation(string value) =>
         Regex.Replace(value.Replace('-', ' '), @"\s+", " ").Trim();
