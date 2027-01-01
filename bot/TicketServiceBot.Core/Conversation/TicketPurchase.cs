@@ -106,11 +106,24 @@ internal sealed record TicketPurchase(
     public static DateOnly? ReadExplicitDate(string input)
     {
         var matches = DatePattern.Matches(input);
-        if (matches.Count != 1 || UnresolvedDatePattern.IsMatch(WithoutDates(input)) ||
-            Regex.IsMatch(input[..matches[0].Index], @"\b\d{1,2}\s+(?:of|or|en|and|tot|to)\s+$", IntentOptions))
+        if (matches.Count != 1 || ParseDates(input) is not [var date])
             return null;
 
-        return ParseDates(input) is [var date] ? date : null;
+        var match = matches[0];
+        var prefix = input[..match.Index];
+        var weekday = Regex.Match(prefix, $@"\b(?<day>{Weekdays}),?\s+$", IntentOptions);
+        if (weekday.Success)
+        {
+            prefix = prefix[..weekday.Index];
+            if (ReadWeekday(weekday.Groups["day"].Value) != date.DayOfWeek ||
+                WeekdayModifier.IsMatch(prefix))
+                return null;
+        }
+
+        return UnresolvedDatePattern.IsMatch(prefix) ||
+            UnresolvedDatePattern.IsMatch(input[(match.Index + match.Length)..]) ||
+            Regex.IsMatch(prefix, @"\b\d{1,2}\s+(?:of|or|en|and|tot|to)\s+$", IntentOptions)
+            ? null : date;
     }
 
     public IEnumerable<(string Stated, string Selected)> StationAliases(string input, PurchaseReply? revisionKind) =>
@@ -261,6 +274,9 @@ internal sealed record TicketPurchase(
     private static readonly string[] DutchWeekdays =
         ["zondag", "maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag"];
 
+    private static readonly Regex WeekdayModifier = new(
+        @"\b(?:volgende|komende|aanstaande|vorige|deze|next|this|last|coming)\s+$", IntentOptions);
+
     public static DateOnly? ResolvePlainWeekday(string input, DateOnly today)
     {
         var dates = UnresolvedDatePattern.Matches(input);
@@ -268,20 +284,20 @@ internal sealed record TicketPurchase(
             return null;
 
         var match = dates[0];
-        if (Regex.IsMatch(input[..match.Index],
-                @"\b(?:volgende|komende|aanstaande|vorige|deze|next|this|last|coming)\s+$", IntentOptions) ||
+        if (WeekdayModifier.IsMatch(input[..match.Index]) ||
             Regex.IsMatch(input[(match.Index + match.Length)..], @"^\s+(?:over|in)\s+\d", IntentOptions))
             return null;
 
-        var weekday = Array.IndexOf(DutchWeekdays, match.Value.ToLowerInvariant());
-        if (weekday < 0)
-        {
-            if (!Enum.TryParse<DayOfWeek>(match.Value, ignoreCase: true, out var englishDay))
-                return null;
-            weekday = (int)englishDay;
-        }
+        return ReadWeekday(match.Value) is { } weekday
+            ? today.AddDays(((int)weekday - (int)today.DayOfWeek + 7) % 7)
+            : null;
+    }
 
-        return today.AddDays((weekday - (int)today.DayOfWeek + 7) % 7);
+    private static DayOfWeek? ReadWeekday(string value)
+    {
+        var weekday = Array.IndexOf(DutchWeekdays, value.ToLowerInvariant());
+        return weekday >= 0 ? (DayOfWeek)weekday :
+            Enum.TryParse<DayOfWeek>(value, ignoreCase: true, out var englishDay) ? englishDay : null;
     }
 
     private static readonly Dictionary<string, int> Months = new(StringComparer.OrdinalIgnoreCase)

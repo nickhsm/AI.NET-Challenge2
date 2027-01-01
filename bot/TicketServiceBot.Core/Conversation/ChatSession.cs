@@ -13,7 +13,7 @@ internal sealed class ChatSession(AgentSession agentSession)
     public PendingAction? PendingAction { get; set; }
     public TicketPurchase? PurchaseProposal { get; set; }
     public Guid? PurchaseApprovalAccount { get; set; }
-    public DateOnly? UnofferedPurchaseDate { get; set; }
+    public PurchaseDraft? UnofferedPurchase { get; set; }
     public TicketChangeState? TicketChange { get; set; }
     public string? TicketChangeReply { get; set; }
     public bool TicketListRequested { get; set; }
@@ -31,11 +31,14 @@ internal sealed class ChatSession(AgentSession agentSession)
         PendingAction = null;
         PurchaseProposal = null;
         PurchaseApprovalAccount = null;
-        UnofferedPurchaseDate = null;
+        UnofferedPurchase = null;
         TicketListRequested = false;
         TicketChange = null;
         TicketChangeReply = null;
     }
 }
+
+internal sealed record PurchaseDraft(string Request, DateOnly? Date, TimeWindow? Window,
+    bool NeedsDateClarification, string? TimePrompt);
 
 internal sealed record PendingAction(string ToolName, JsonElement Arguments, bool OutcomeUnknown = false);

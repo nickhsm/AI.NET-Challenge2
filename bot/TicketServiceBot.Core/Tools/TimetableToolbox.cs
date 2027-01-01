@@ -35,7 +35,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         string? timePrompt = null,
         (TicketPurchase Ticket, PurchaseReply Kind)? revision = null,
         DateOnly? resolvedDate = null,
-        DateOnly? rememberedDate = null)
+        bool clarifyingPurchase = false)
     {
         var previous = _turn.Value;
         var turn = new JourneyTurn(
@@ -47,7 +47,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             Request = request,
             TimePrompt = timePrompt,
             Revision = revision,
-            RememberedDate = rememberedDate,
+            ClarifyingPurchase = clarifyingPurchase,
             ResolvedDate = resolvedDate
         };
         _turn.Value = turn;
@@ -201,7 +201,13 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             if (asCard == false)
                 turn.TextOnly = true;
             if (turn.AgreedWindow is { } window && turn.TimePrompt is null)
-                arriveBefore = window.ConstrainArrivalBefore(arriveAfter, arriveBefore);
+            {
+                if (turn.ClarifyingPurchase)
+                    (departAfter, departBefore, arriveAfter, arriveBefore) =
+                        (window.DepartAfter, window.DepartBefore, window.ArriveAfter, window.ArriveBefore);
+                else
+                    arriveBefore = window.ConstrainArrivalBefore(arriveAfter, arriveBefore);
+            }
         }
 
         var now = BelgianNow();
@@ -574,7 +580,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         }
         var rejected = turn.TimePrompt;
         if (rejected is null && turn.Request is { } input &&
-            (!purchase.MatchesRequest(input, turn.ResolvedDate ?? turn.RememberedDate, turn.Revision?.Kind) ||
+            (!purchase.MatchesRequest(input, turn.ResolvedDate, turn.Revision?.Kind) ||
              (turn.Revision is { } change && !purchase.MatchesRevision(change.Ticket, change.Kind))))
             rejected = purchase.ConfirmationPrompt;
         if (rejected is not null)
@@ -673,7 +679,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         public string? TimePrompt { get; init; }
         public (TicketPurchase Ticket, PurchaseReply Kind)? Revision { get; init; }
         public DateOnly? ResolvedDate { get; init; }
-        public DateOnly? RememberedDate { get; init; }
+        public bool ClarifyingPurchase { get; init; }
         public ConcurrentDictionary<string, JourneySearch> Searches { get; } = new();
         public required TimetableSessionState State { get; init; }
         public ConcurrentDictionary<TicketPurchase, byte> Purchases { get; } = new();
