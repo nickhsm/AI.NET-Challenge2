@@ -42,12 +42,12 @@ public sealed class TicketChangeToolbox
             if (session.AwaitingEmail)
                 return AgentChatService.LoginPrompt;
             session.TicketChangeReply = Begin(session, result, from, to, date);
-            return "The application displays the ticket change options separately.";
+            return "De toepassing toont de opties voor de ticketwijziging afzonderlijk.";
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
         {
             session.TicketChangeReply = "De ticketdienst is momenteel niet bereikbaar. Probeer het later opnieuw.";
-            return "The application displays the ticket change result separately.";
+            return "De toepassing toont het resultaat van de ticketwijziging afzonderlijk.";
         }
     }
 
