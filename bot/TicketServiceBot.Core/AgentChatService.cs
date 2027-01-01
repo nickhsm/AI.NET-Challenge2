@@ -163,8 +163,11 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 session.TicketListOffset = 0;
                 session.TicketListNextOffset = null;
                 session.TicketListTextOnly = textOnly;
+                var hasJourneyText = reply.JourneyAttempted && !IsAdaptiveCard(reply.Text) &&
+                    !string.IsNullOrWhiteSpace(reply.Text);
                 ticketReply = await RunAccountActionAsync(session,
-                    new PendingAction(TicketToolbox.ToolName, JsonSerializer.SerializeToElement(new { })));
+                    new PendingAction(TicketToolbox.ToolName, JsonSerializer.SerializeToElement(new { })),
+                    renderTicketCard: reply.CardJourneys is null && !hasJourneyText);
             }
 
             if (reply.CardJourneys is not { } journeys)
@@ -175,7 +178,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 if (ticketReply.Length == 0)
                     return PlainText($"{text}\n{DeferredTickets()}");
                 if (string.IsNullOrWhiteSpace(text))
-                    return textOnly ? ticketReply : TicketToolbox.AsCard(ticketReply);
+                    return ticketReply;
                 var combined = PlainText($"{text}\n{ticketReply}");
                 return combined.Length <= JourneyCardBuilder.MaxResponseLength
                     ? combined : PlainText($"{text}\n{DeferredTickets()}");
@@ -423,9 +426,9 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
 
         if (action.ToolName == TicketToolbox.ToolName)
         {
-            var (text, next) = TicketToolbox.Page(result, session.TicketListOffset, session.TicketListTextOnly);
+            var (text, card, next) = TicketToolbox.Page(result, session.TicketListOffset, session.TicketListTextOnly);
             session.TicketListNextOffset = next;
-            return renderTicketCard && !session.TicketListTextOnly ? TicketToolbox.AsCard(text) : text;
+            return renderTicketCard && !session.TicketListTextOnly && card is not null ? card : text;
         }
 
         if (action.ToolName == TicketChangeToolbox.ListTool)

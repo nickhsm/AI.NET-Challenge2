@@ -27,7 +27,27 @@ public class ChatCardContractTests
         var lines = ReadCardLines(await PostAsync(client, "Mijn tickets"));
 
         Assert.Contains(lines, line => line.Contains("019b3f2a-1111-7000-8000-000000000099"));
-        Assert.Contains(lines, line => line.Contains("Lommel") && line.Contains("Mol") && line.Contains("21/12/2026"));
+        Assert.Contains("1. Lommel → Mol", lines);
+        Assert.Contains("Reisdatum: 21/12/2026", lines);
+    }
+
+    [Fact]
+    public async Task TicketList_CardUsesPreviewLayout()
+    {
+        using var model = new ScriptedModel(listTickets: true);
+        await using var app = await StartAsync(model, Journeys, new List<string>());
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        await PostAsync(client, "$login user@example.com");
+
+        using var card = JsonDocument.Parse(await PostAsync(client, "Mijn tickets"));
+        var body = card.RootElement.GetProperty("body").EnumerateArray().ToArray();
+        Assert.Equal(new[] { "Je tickets", "1. Lommel → Mol", "Reisdatum: 21/12/2026",
+            "Ticket-ID: 019b3f2a-1111-7000-8000-000000000099" },
+            body.Select(item => item.GetProperty("text").GetString()));
+        Assert.Equal("Large", body[0].GetProperty("size").GetString());
+        Assert.Equal("Bolder", body[1].GetProperty("weight").GetString());
+        Assert.True(body[1].GetProperty("separator").GetBoolean());
+        Assert.True(body[3].GetProperty("isSubtle").GetBoolean());
     }
 
     [Fact]
@@ -525,9 +545,14 @@ public class ChatCardContractTests
             reply = await PostAsync(client, "user@example.com");
         var lines = ReadCardLines(reply);
         var rows = lines.Skip(1).SkipLast(1).ToArray();
-        Assert.NotEmpty(rows);
-        Assert.All(rows, row => Assert.Matches(@"^- [0-9a-f-]{36}: Lommel → Mol op 21/12/2026$", row));
-        Assert.Contains($"{1800 - rows.Length} tickets over", lines[^1]);
+        Assert.Equal(30, rows.Length);
+        for (var index = 0; index < rows.Length; index += 3)
+        {
+            Assert.Equal($"{index / 3 + 1}. Lommel → Mol", rows[index]);
+            Assert.Equal("Reisdatum: 21/12/2026", rows[index + 1]);
+            Assert.Matches(@"^Ticket-ID: [0-9a-f-]{36}$", rows[index + 2]);
+        }
+        Assert.Contains($"{1800 - rows.Length / 3} tickets over", lines[^1]);
         Assert.Contains("volgende tickets", lines[^1]);
         Assert.InRange(Encoding.Unicode.GetByteCount(reply), 1, 80 * 1024);
     }
