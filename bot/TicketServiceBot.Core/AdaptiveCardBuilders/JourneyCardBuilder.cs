@@ -15,11 +15,14 @@ internal static class JourneyCardBuilder
         Serialize(Route(journey), companionText);
 
     public static (string Card, int Shown, bool CompanionIncluded) BuildDepartures(
-        JourneyDetails[] journeys, int total, bool selectionUnconfirmed, string companionText, string reference)
-    {
-        total = Math.Max(total, journeys.Length);
-        string Page(int shown) => Serialize(Departures(journeys, shown, total - shown, selectionUnconfirmed, reference), companionText);
+        JourneyDetails[] journeys, int total, bool selectionUnconfirmed, string companionText, string reference) =>
+        FitDepartures(journeys.Length, companionText, (shown, companion) =>
+            Serialize(Departures(journeys, shown, Math.Max(total, journeys.Length) - shown, selectionUnconfirmed, reference), companion));
 
+    private static (string Response, int Shown, bool CompanionIncluded) FitDepartures(
+        int count, string companionText, Func<int, string, string> render)
+    {
+        string Page(int shown) => render(shown, companionText);
         var companionIncluded = true;
         if (Page(1).Length > MaxResponseLength)
         {
@@ -27,13 +30,13 @@ internal static class JourneyCardBuilder
             companionIncluded = false;
         }
 
-        var full = Page(journeys.Length);
+        var full = Page(count);
         if (full.Length <= MaxResponseLength)
-            return (full, journeys.Length, companionIncluded);
+            return (full, count, companionIncluded);
 
         var best = Page(0);
         var low = 1;
-        var high = journeys.Length - 1;
+        var high = count - 1;
         while (low <= high)
         {
             var shown = low + (high - low) / 2;
@@ -88,45 +91,28 @@ internal static class JourneyCardBuilder
         return string.Join("\n", lines);
     }
 
-    public static (string Text, int Shown, bool CompanionIncluded) PlainTextDepartures(
-        JourneyDetails[] journeys, int total, bool selectionUnconfirmed, string companionText, string reference)
-    {
-        total = Math.Max(total, journeys.Length);
-        string Page(int shown)
-        {
-            var lines = new List<string> { "Vertrektijden" };
-            if (shown > 0)
-                lines.Add($"Kaart {reference}");
-            if (selectionUnconfirmed)
-                lines.Add(SelectionUnconfirmed);
-            for (var index = 0; index < shown; index++)
-                lines.Add(DepartureLine(journeys[index], index + 1));
-            if (total > shown)
-                lines.Add(OmittedDepartures(total - shown));
-            if (shown > 0)
-                lines.Add("Kies een reisnummer om het traject te zien.");
-            if (!string.IsNullOrWhiteSpace(companionText))
-                lines.Add(companionText);
-            return string.Join("\n", lines);
-        }
+    public static (string Response, int Shown, bool CompanionIncluded) PlainTextDepartures(
+        JourneyDetails[] journeys, int total, bool selectionUnconfirmed, string companionText, string reference) =>
+        FitDepartures(journeys.Length, companionText, (shown, companion) =>
+            RenderPlainTextDepartures(journeys, shown, Math.Max(total, journeys.Length) - shown, selectionUnconfirmed, companion, reference));
 
-        var companionIncluded = true;
-        if (Page(0).Length > MaxResponseLength)
-        {
-            companionText = "";
-            companionIncluded = false;
-        }
-        var low = 0;
-        var high = journeys.Length;
-        while (low < high)
-        {
-            var shown = low + (high - low + 1) / 2;
-            if (Page(shown).Length <= MaxResponseLength)
-                low = shown;
-            else
-                high = shown - 1;
-        }
-        return (Page(low), low, companionIncluded);
+    private static string RenderPlainTextDepartures(JourneyDetails[] journeys, int shown, int omitted,
+        bool selectionUnconfirmed, string companionText, string reference)
+    {
+        var lines = new List<string> { "Vertrektijden" };
+        if (shown > 0)
+            lines.Add($"Kaart {reference}");
+        if (selectionUnconfirmed)
+            lines.Add(SelectionUnconfirmed);
+        for (var index = 0; index < shown; index++)
+            lines.Add(DepartureLine(journeys[index], index + 1));
+        if (omitted > 0)
+            lines.Add(OmittedDepartures(omitted));
+        if (shown > 0)
+            lines.Add("Kies een reisnummer om het traject te zien.");
+        if (!string.IsNullOrWhiteSpace(companionText))
+            lines.Add(companionText);
+        return string.Join("\n", lines);
     }
 
     private static List<object> Route(JourneyDetails journey)

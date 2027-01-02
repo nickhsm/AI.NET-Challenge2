@@ -12,6 +12,8 @@ internal sealed class ChatSession(AgentSession agentSession)
     public bool AwaitingEmail { get; set; }
     public PendingAction? PendingAction { get; set; }
     public TicketPurchase? PurchaseProposal { get; set; }
+    public Guid? PurchaseApprovalAccount { get; set; }
+    public PurchaseDraft? UnofferedPurchase { get; set; }
     public TicketChangeState? TicketChange { get; set; }
     public string? TicketChangeReply { get; set; }
     public bool TicketListRequested { get; set; }
@@ -43,6 +45,8 @@ internal sealed class ChatSession(AgentSession agentSession)
         AwaitingEmail = false;
         PendingAction = null;
         PurchaseProposal = null;
+        PurchaseApprovalAccount = null;
+        UnofferedPurchase = null;
         TicketListRequested = false;
         TicketListOffset = 0;
         InvalidateTicketList();
@@ -52,5 +56,9 @@ internal sealed class ChatSession(AgentSession agentSession)
         TicketChangeReply = null;
     }
 }
+
+internal sealed record PurchaseDraft(string Request, DateOnly? Date, TimeWindow? Window,
+    bool NeedsDateClarification, string? TimePrompt, bool RequestSkipped,
+    (TicketPurchase Ticket, PurchaseReply Kind)? Revision = null);
 
 internal sealed record PendingAction(string ToolName, JsonElement Arguments, bool OutcomeUnknown = false, bool TextOnly = false);

@@ -100,7 +100,7 @@ public sealed class TicketToolbox
         return SerializeCard(body);
     }
 
-    internal static string ProposalCard(string from, string to, DateOnly date, string times)
+    internal static string ProposalCard(string from, string to, DateOnly date, string times, string? status)
     {
         var body = new List<object>
         {
@@ -109,6 +109,8 @@ public sealed class TicketToolbox
             new { type = "TextBlock", text = $"{from} → {to}", spacing = "small", wrap = true },
             new { type = "TextBlock", text = $"Reisdatum: {date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}", spacing = "small", wrap = true }
         };
+        if (status is not null)
+            body.Insert(0, new { type = "TextBlock", text = status, wrap = true });
         if (times.Length > 0)
             body.Add(new { type = "TextBlock", text = times[2..], spacing = "small", wrap = true });
         body.Add(new { type = "TextBlock", text = "Wil je dit dagticket kopen?", separator = true, wrap = true });
