@@ -322,7 +322,8 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 revision,
                 resolvedDate,
                 clarifyingPurchase,
-                stationSelections);
+                stationSelections,
+                clarifyingPurchase && revision is null ? session.UnofferedPurchase?.Request : null);
             if (session.AwaitingEmail)
                 return LoginPrompt;
 

@@ -35,7 +35,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         (TicketPurchase Ticket, PurchaseReply Kind)? revision = null,
         DateOnly? resolvedDate = null,
         bool clarifyingPurchase = false,
-        StationSelection[]? stationSelections = null)
+        StationSelection[]? stationSelections = null,
+        string? draftRequest = null)
     {
         var previous = _turn.Value;
         var turn = new JourneyTurn(
@@ -49,7 +50,8 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
             Revision = revision,
             ClarifyingPurchase = clarifyingPurchase,
             ResolvedDate = resolvedDate,
-            StationSelections = stationSelections
+            StationSelections = stationSelections,
+            DraftRequest = draftRequest
         };
         _turn.Value = turn;
         try
@@ -650,6 +652,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         var rejected = turn.TimePrompt;
         if (rejected is null && turn.Request is { } input &&
             (!purchase.MatchesRequest(input, turn.ResolvedDate, turn.Revision?.Kind, turn.StationSelections) ||
+             (turn.DraftRequest is { } draft && !purchase.MatchesDraftRoute(draft, input)) ||
              (turn.Revision is { } change && !purchase.MatchesRevision(change.Ticket, change.Kind))))
             rejected = purchase.ConfirmationPrompt;
         if (rejected is not null)
@@ -745,6 +748,7 @@ public class TimetableToolbox(HttpClient http, TimeProvider time)
         public string? RejectedPurchasePrompt { get; set; }
         public TimeWindow? AgreedWindow { get; } = agreedWindow;
         public string? Request { get; init; }
+        public string? DraftRequest { get; init; }
         public StationSelection[]? StationSelections { get; init; }
         public string? TimePrompt { get; init; }
         public (TicketPurchase Ticket, PurchaseReply Kind)? Revision { get; init; }

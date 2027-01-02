@@ -110,6 +110,19 @@ internal sealed record TicketPurchase(
         return !UnresolvedDatePattern.IsMatch(input) || ResolvePlainWeekday(input, Date) == Date;
     }
 
+    public bool MatchesDraftRoute(string draft, string clarification)
+    {
+        var route = MatchRoute(TimeWindow.WithoutExpressions(draft));
+        if (!route.Success)
+            return true;
+
+        return (MentionsStation(clarification, From) || StationMatches(route.Groups["from"].Value, From)) &&
+            (MentionsStation(clarification, To) || StationMatches(route.Groups["to"].Value, To));
+    }
+
+    private static bool MentionsStation(string input, string station) =>
+        Regex.IsMatch(input, $@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(station)}(?![\p{{L}}\p{{N}}])", IntentOptions);
+
     public bool MatchesRevision(TicketPurchase previous, PurchaseReply kind) => kind switch
     {
         PurchaseReply.ChangeDate => Date != previous.Date && SameStation(From, previous.From) && SameStation(To, previous.To),
@@ -328,7 +341,7 @@ internal sealed record TicketPurchase(
         IntentOptions);
 
     private static readonly Regex WeekdaySuffix = new(
-        $@"^\s*,?\s*(?:(?:of|or|later|erna|daarna|volgende|next)\b|(?:in|over)\s+(?:[\p{{L}}\d]+\s+)*(?:{DateUnits})\b|van\s+(?:deze|volgende|komende|aanstaande|vorige)\s+(?:{DateUnits})\b|(?:[\p{{L}}\d]+\s+){{0,3}}(?:{DateUnits})\s+(?:later|erna|daarna|geleden|after|ago|from now)\b)",
+        $@"^\s*,?\s*(?:(?:of|or|later|erna|daarna|volgende|next)\b|(?:in|over)\s+(?:[\p{{L}}\d]+\s+)*(?:{DateUnits})\b|van\s+(?:de\s+)?(?:deze|volgende|komende|aanstaande|vorige)\s+(?:{DateUnits})\b|(?:[\p{{L}}\d]+\s+){{0,3}}(?:{DateUnits})\s+(?:later|erna|daarna|geleden|after|ago|from now)\b)",
         IntentOptions);
 
     public static bool HasModifiedWeekday(string input) =>

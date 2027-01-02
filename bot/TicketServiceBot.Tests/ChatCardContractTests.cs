@@ -943,6 +943,7 @@ public class ChatCardContractTests
     [InlineData("maandag of de week erna")]
     [InlineData("maandag of dinsdag")]
     [InlineData("maandag van volgende week")]
+    [InlineData("maandag van de volgende week")]
     [InlineData("volgende maandag")]
     [InlineData("Monday in 2 weeks")]
     public async Task Purchase_ModifiedMondayRequiresAFullDateInsteadOfOfferingThisMonday(string date)
@@ -981,6 +982,26 @@ public class ChatCardContractTests
         Assert.Contains("Lommel → Brussel-Noord", offer);
         Assert.Contains("Reisdatum: 21/12/2026", offer);
         Assert.Equal("2026-12-21", QueryHelpers.ParseQuery(Assert.Single(searches))["date"].ToString());
+        Assert.Empty(purchases);
+    }
+
+    [Theory]
+    [InlineData("Lommel", true)]
+    [InlineData("Mol", false)]
+    public async Task Purchase_StationClarificationPreservesOriginalOrigin(string origin, bool offerExpected)
+    {
+        using var model = new ScriptedModel(purchaseStationClarification: true, amendedOrigin: origin);
+        var purchases = new List<string>();
+        await using var app = await StartAsync(model, Journeys, purchases);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        Assert.Equal(StationClarification, await PostAsync(client, IndirectAmbiguousPurchase));
+        var reply = await PostAsync(client, ChosenStation);
+
+        if (offerExpected)
+            Assert.Contains("Lommel → Brussel-Noord", ReadCardLines(reply));
+        else
+            Assert.DoesNotContain("Wil je dit dagticket kopen?", reply);
         Assert.Empty(purchases);
     }
 
@@ -3762,7 +3783,7 @@ public class ChatCardContractTests
                         Assert.Contains(messages, message => message.Role == ChatRole.User && message.Text == AmbiguousTimePurchase);
                         return Search("clarified", filtered: true);
                     }
-                    return Search("clarified", to: ChosenStation, date: "2026-12-28");
+                    return Search("clarified", to: ChosenStation, date: "2026-12-28", from: amendedOrigin);
                 }
                 if (last.Contents.OfType<FunctionResultContent>().FirstOrDefault() is { CallId: "clarified" } clarified)
                 {
