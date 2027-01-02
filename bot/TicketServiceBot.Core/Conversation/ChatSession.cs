@@ -8,10 +8,13 @@ internal sealed class ChatSession(AgentSession agentSession)
 {
     public AgentSession AgentSession { get; private set; } = agentSession;
     public SemaphoreSlim Gate { get; } = new(1, 1);
-    public Guid? AccountId { get; set; }
+    public DemoAccount? Account { get; private set; }
+    public Guid? AccountId => Account?.Id;
     public bool AwaitingEmail { get; set; }
+    public bool SignInRequired => AwaitingEmail && Account is null;
     public PendingAction? PendingAction { get; set; }
     public TicketPurchase? PurchaseProposal { get; set; }
+    public TicketPurchase? PurchaseAwaitingSignIn { get; set; }
     public TicketChangeState? TicketChange { get; set; }
     public string? TicketChangeReply { get; set; }
     public bool TicketListRequested { get; set; }
@@ -27,6 +30,27 @@ internal sealed class ChatSession(AgentSession agentSession)
     public Dictionary<Guid, PendingAction> UnresolvedPurchases { get; } = [];
     public TimetableSessionState Timetable { get; private set; } = new();
 
+    public void SelectAccount(DemoAccount? account)
+    {
+        if (AccountId != account?.Id)
+        {
+            TicketChange = null;
+            TicketChangeReply = null;
+            InvalidateTicketList();
+        }
+        Account = account;
+    }
+
+    public void ClearPendingInteraction()
+    {
+        AwaitingEmail = false;
+        PendingAction = null;
+        PurchaseProposal = null;
+        PurchaseAwaitingSignIn = null;
+        TicketChange = null;
+        Timetable.DisplayedTicket = null;
+    }
+
     public void InvalidateTicketList()
     {
         TicketListSnapshot = null;
@@ -39,18 +63,16 @@ internal sealed class ChatSession(AgentSession agentSession)
     {
         AgentSession = newAgentSession;
         Timetable = new TimetableSessionState();
-        AccountId = null;
-        AwaitingEmail = false;
-        PendingAction = null;
-        PurchaseProposal = null;
+        SelectAccount(null);
+        ClearPendingInteraction();
         TicketListRequested = false;
         TicketListOffset = 0;
         InvalidateTicketList();
         TicketListTextOnly = false;
         PurchaseTextOnly = false;
-        TicketChange = null;
         TicketChangeReply = null;
     }
 }
 
+internal sealed record DemoAccount(Guid Id, string Email);
 internal sealed record PendingAction(string ToolName, JsonElement Arguments, bool OutcomeUnknown = false, bool TextOnly = false);

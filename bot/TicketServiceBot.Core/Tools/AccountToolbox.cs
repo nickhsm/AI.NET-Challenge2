@@ -13,7 +13,7 @@ public class AccountToolbox(HttpClient http)
         Failed
     }
 
-    public sealed record LoginResult(LoginStatus Status, Guid? AccountId = null);
+    public sealed record LoginResult(LoginStatus Status, Guid? AccountId = null, string? Email = null);
 
     public async Task<LoginResult> LoginAsync(string email, CancellationToken cancellationToken = default)
     {
@@ -33,8 +33,8 @@ public class AccountToolbox(HttpClient http)
                 return new LoginResult(LoginStatus.Failed);
 
             var body = await response.Content.ReadFromJsonAsync<LoginResponse>(cancellationToken);
-            return body?.AccountId is Guid accountId
-                ? new LoginResult(LoginStatus.Success, accountId)
+            return body is { AccountId: { } accountId, Email: { Length: > 0 } } && accountId != Guid.Empty
+                ? new LoginResult(LoginStatus.Success, accountId, body.Email)
                 : new LoginResult(LoginStatus.Failed);
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or JsonException)
@@ -43,7 +43,7 @@ public class AccountToolbox(HttpClient http)
         }
     }
 
-    private sealed record LoginResponse(Guid? AccountId);
+    private sealed record LoginResponse(Guid? AccountId, string? Email);
 
     private sealed record ProblemResponse(string? Title);
 }

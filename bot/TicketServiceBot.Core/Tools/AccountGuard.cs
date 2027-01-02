@@ -48,8 +48,7 @@ public sealed class AccountGuard(HttpClient http)
 
         if (response.StatusCode == HttpStatusCode.Unauthorized && IsRejectedAccount(body))
         {
-            session.AccountId = null;
-            session.InvalidateTicketList();
+            session.SelectAccount(null);
             SavePending(session, toolName, arguments);
             return new ToolResult(false, AgentChatService.LoginPrompt);
         }

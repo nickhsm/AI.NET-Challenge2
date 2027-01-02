@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -103,7 +104,7 @@ public sealed class TicketChangeToolbox
         try
         {
             var result = await _guard.CallAsync(ListTool, arguments);
-            if (session.AwaitingEmail)
+            if (session.SignInRequired)
                 return AgentChatService.LoginPrompt;
             session.TicketChangeReply = Begin(session, result, from, to, date);
             return "De toepassing toont de opties voor de ticketwijziging afzonderlijk.";
@@ -118,6 +119,10 @@ public sealed class TicketChangeToolbox
     internal static string Begin(ChatSession session, AccountGuard.ToolResult result, string from, string to,
         DateOnly date)
     {
+        if ((int?)result.StatusCode is >= 500 ||
+            result.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests)
+            return TicketToolbox.Failed;
+
         try
         {
             var tickets = result.IsSuccess
@@ -269,14 +274,14 @@ public sealed class TicketChangeToolbox
             using var _ = guard.UseSession(session);
             var result = await guard.CallAsync(SaveTool, args);
             // A rejected Account must never cause this confirmed change to resume after login.
-            if (session.AwaitingEmail)
+            if (session.SignInRequired)
             {
                 session.PendingAction = null;
                 return AgentChatService.LoginPrompt;
             }
 
             if (result.StatusCode is null || (int)result.StatusCode >= 500 ||
-                result.StatusCode == System.Net.HttpStatusCode.RequestTimeout)
+                result.StatusCode == HttpStatusCode.RequestTimeout)
                 return "De uitkomst is onbekend. Vraag je tickets op om de huidige datum te controleren voordat je het opnieuw probeert.";
             if (!result.IsSuccess)
                 return "Het ticket of de dienstregeling is mogelijk gewijzigd. Er is geen wijziging bevestigd; begin opnieuw.";

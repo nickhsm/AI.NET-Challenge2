@@ -22,24 +22,27 @@ public sealed class TicketToolbox
     }
 
     internal const string Unavailable = "De ticketdienst is momenteel niet bereikbaar. Probeer het later opnieuw.";
-    private const string Failed = "Je tickets konden niet worden opgehaald. Probeer het later opnieuw.";
+    internal const string Failed = "Je tickets konden niet worden opgehaald. Probeer het later opnieuw.";
 
-    internal static (string Text, string? Card, int? NextOffset, ChangeTicket[] Displayed) Page(AccountGuard.ToolResult result, int offset, bool textOnly)
+    internal static (string Text, string? Card, int? NextOffset, ChangeTicket[] Displayed) Page(
+        AccountGuard.ToolResult result, int offset, bool textOnly, string? intro = null)
     {
+        string WithIntro(string text) => intro is null ? text : $"{intro}\n{text}";
+
         if (!result.IsSuccess)
-            return (Failed, null, null, []);
+            return (WithIntro(Failed), null, null, []);
         try
         {
             var tickets = JsonSerializer.Deserialize<Ticket[]>(result.Payload, JsonSerializerOptions.Web);
             if (tickets is null || tickets.Any(ticket => ticket is null || ticket.Id == Guid.Empty ||
                     string.IsNullOrWhiteSpace(ticket.From) || string.IsNullOrWhiteSpace(ticket.To) || ticket.Date is null))
-                return (Failed, null, null, []);
+                return (WithIntro(Failed), null, null, []);
             if (tickets.Length == 0)
-                return ("Je hebt geen tickets.", null, null, []);
+                return (WithIntro("Je hebt geen tickets."), null, null, []);
             var ordered = tickets.OrderBy(ticket => ticket.Date).ThenBy(ticket => ticket.Id).ToArray();
             if (offset >= ordered.Length)
                 return ("Er zijn geen volgende tickets.", null, null, []);
-            var lines = new List<string> { "Je tickets:" };
+            var lines = new List<string> { WithIntro("Je tickets:") };
             var index = offset;
             while (index < ordered.Length && index < offset + 10)
             {
@@ -48,7 +51,7 @@ public sealed class TicketToolbox
                 var remaining = ordered.Length - index - 1;
                 var suffix = remaining > 0 ? "\n" + RemainingTickets(remaining) : "";
                 var candidate = string.Join("\n", lines.Append(row)) + suffix;
-                var card = ListCard(ordered.AsSpan(offset, index - offset + 1), remaining, offset);
+                var card = ListCard(ordered.AsSpan(offset, index - offset + 1), remaining, offset, intro);
                 if (index == offset && !textOnly && candidate.Length <= JourneyCardBuilder.MaxResponseLength &&
                     card.Length > JourneyCardBuilder.MaxResponseLength)
                     return (candidate, null, remaining > 0 ? index + 1 : null,
@@ -63,30 +66,32 @@ public sealed class TicketToolbox
             {
                 const string tooLarge = "Dit ticket is te groot om te tonen. Neem contact op met de ticketdienst.";
                 return index + 1 < ordered.Length
-                    ? ($"{tooLarge} Ticket-ID: {ordered[index].Id}. {RemainingTickets(ordered.Length - index - 1)}", null, index + 1, [])
-                    : (tooLarge, null, null, []);
+                    ? (WithIntro($"{tooLarge} Ticket-ID: {ordered[index].Id}. {RemainingTickets(ordered.Length - index - 1)}"), null, index + 1, [])
+                    : (WithIntro(tooLarge), null, null, []);
             }
             if (index < ordered.Length)
                 lines.Add(RemainingTickets(ordered.Length - index));
-            return (string.Join("\n", lines), ListCard(ordered.AsSpan(offset, index - offset), ordered.Length - index, offset),
+            return (string.Join("\n", lines), ListCard(ordered.AsSpan(offset, index - offset), ordered.Length - index, offset, intro),
                 index < ordered.Length ? index : null,
                 ordered.Skip(offset).Take(index - offset).Select(t => new ChangeTicket(t.Id, t.From!, t.To!, t.Date!.Value, t.Revision)).ToArray());
         }
         catch (JsonException)
         {
-            return (Failed, null, null, []);
+            return (WithIntro(Failed), null, null, []);
         }
     }
 
     private static string RemainingTickets(int count) =>
         $"{count} tickets over. Typ 'volgende tickets' voor de volgende pagina.";
 
-    private static string ListCard(ReadOnlySpan<Ticket> tickets, int remaining, int offset)
+    private static string ListCard(ReadOnlySpan<Ticket> tickets, int remaining, int offset, string? intro)
     {
         var body = new List<object>
         {
             new { type = "TextBlock", text = "Je tickets", size = "Large", weight = "Bolder", wrap = true }
         };
+        if (intro is not null)
+            body.Insert(0, new { type = "TextBlock", text = intro, wrap = true });
         for (var index = 0; index < tickets.Length; index++)
         {
             var ticket = tickets[index];

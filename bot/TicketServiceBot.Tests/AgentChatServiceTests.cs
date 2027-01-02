@@ -226,7 +226,8 @@ public class AgentChatServiceTests
         var service = Service(agent, backend, guard);
 
         Assert.Contains("e-mailadres", await service.GetChatResponseAsync("session-1", "show tickets"));
-        Assert.Equal(expected, await service.GetChatResponseAsync("session-1", "user@example.com"));
+        Assert.Equal($"Je bent ingelogd als user@example.com.\n{expected}",
+            await service.GetChatResponseAsync("session-1", "user@example.com"));
     }
 
     [Fact]
@@ -244,7 +245,7 @@ public class AgentChatServiceTests
         var service = Service(agent, backend, guard);
 
         await service.GetChatResponseAsync("session-1", "show tickets");
-        Assert.Equal("De ticketdienst is momenteel niet bereikbaar. Probeer het later opnieuw.",
+        Assert.Equal("Je bent ingelogd als user@example.com.\nDe ticketdienst is momenteel niet bereikbaar. Probeer het later opnieuw.",
             await service.GetChatResponseAsync("session-1", "user@example.com"));
     }
 

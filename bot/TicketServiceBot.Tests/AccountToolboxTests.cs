@@ -16,6 +16,7 @@ public class AccountToolboxTests
 
         Assert.Equal(AccountToolbox.LoginStatus.Success, result.Status);
         Assert.Equal(AccountId, result.AccountId);
+        Assert.Equal("user@example.com", result.Email);
         Assert.Equal(HttpMethod.Post, handler.LastRequest!.Method);
         Assert.Equal("/api/accounts/login", handler.LastRequest.RequestUri!.AbsolutePath);
         Assert.Equal("""{"email":"User@example.com"}""", handler.LastBody);
