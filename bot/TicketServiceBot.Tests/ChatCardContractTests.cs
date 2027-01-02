@@ -510,6 +510,45 @@ public class ChatCardContractTests
     }
 
     [Theory]
+    [InlineData("User@example.com")]
+    [InlineData("<User@example.com>")]
+    public async Task DemoAccount_PromptedEmailExcludesAngleBrackets(string email)
+    {
+        var accounts = new DemoAccountFixture();
+        using var model = new ScriptedModel();
+        await using var app = await StartAsync(model, Journeys, [], accounts: accounts);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, "$login");
+        await PostAsync(client, email);
+
+        Assert.Equal(["User@example.com"], accounts.Requests);
+    }
+
+    [Fact]
+    public async Task SignIn_ShowsRequestedTicketsBeforeResumingPurchase()
+    {
+        var accounts = new DemoAccountFixture();
+        var purchases = new List<string>();
+        using var model = new ScriptedModel(listTickets: true);
+        await using var app = await StartAsync(model, Journeys, purchases, accounts: accounts);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+
+        await PostAsync(client, "Koop een dagticket van Lommel naar Oostende op 21 december 2026 na 08:00.");
+        Assert.Equal(AgentChatService.LoginPrompt, await PostAsync(client, "Mijn tickets"));
+        var reply = await PostAsync(client, "user@example.com");
+
+        Assert.Contains($"Bearer {DemoAccountId}", accounts.Requests);
+        Assert.Contains("019b3f2a-1111-7000-8000-000000000099", reply);
+        Assert.Contains("Lommel → Oostende", reply);
+        Assert.Contains("08:00", reply);
+        Assert.Contains("Wil je dit dagticket kopen?", reply);
+        Assert.Empty(purchases);
+        await PostAsync(client, "Ik bevestig");
+        Assert.Single(purchases);
+    }
+
+    [Theory]
     [InlineData(true, false)]
     [InlineData(false, false)]
     [InlineData(true, true)]

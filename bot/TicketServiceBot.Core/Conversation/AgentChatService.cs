@@ -45,7 +45,7 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                 session.Timetable.ClearSelection();
 
             if (session.AwaitingEmail && LooksLikeEmail(input))
-                return await LoginAsync(session, input.TrimEnd('.', '!', '?').Trim('"', '“', '”'));
+                return await LoginAsync(session, input.TrimEnd('.', '!', '?').Trim('"', '“', '”', '<', '>'));
 
             if (TryParseCommand(input, out var command, out var argument))
                 return await HandleCommandAsync(session, command, argument);
@@ -79,6 +79,15 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
                     TicketPurchase.StartsPurchaseRequest(originalRequest));
             if (session.SignInRequired && !validatingPurchaseDuringSignIn)
             {
+                if (session.PurchaseAwaitingSignIn is not null && session.PendingAction is null &&
+                    await IsTicketListRequestAsync(input))
+                {
+                    session.PendingAction = new PendingAction(TicketToolbox.ToolName, JsonSerializer.SerializeToElement(new { }));
+                    session.TicketListOffset = 0;
+                    session.TicketListNextOffset = null;
+                    session.TicketListTextOnly = RequestsTimetableCard(input).TextOnly;
+                    return LoginPrompt;
+                }
                 var pendingPurchase = session.PurchaseAwaitingSignIn ?? session.PurchaseProposal;
                 if (pendingPurchase is not null && await ClassifyPurchaseReplyAsync(pendingPurchase, input) == "decline")
                 {
@@ -559,8 +568,26 @@ public class AgentChatService(AIAgent agent, AccountToolbox accounts, AccountGua
             }
 
             if (session.PendingAction is { } pending)
+            {
+                if (pending.ToolName == TicketToolbox.ToolName && session.PurchaseAwaitingSignIn is { } paused)
+                {
+                    session.TicketListTextOnly = true;
+                    var tickets = await RunAccountActionAsync(session, pending, ticketListIntro: DescribeAccount(session));
+                    if (session.SignInRequired)
+                        return tickets;
+                    session.PurchaseAwaitingSignIn = null;
+                    session.PurchaseProposal = paused;
+                    var offer = paused.ProposalPrompt();
+                    var combined = $"{tickets}\n{offer}";
+                    if (combined.Length <= JourneyCardBuilder.MaxResponseLength)
+                        return combined;
+                    session.TicketReferences.Clear();
+                    session.TicketListNextOffset = 0;
+                    return $"{DescribeAccount(session)}\n{TicketListTooLarge} Typ 'volgende tickets' om de lijst te zien.\n{offer}";
+                }
                 return await RunAccountActionAsync(session, pending, renderTicketCard: true,
                     ticketListIntro: DescribeAccount(session));
+            }
 
             if ((session.PurchaseAwaitingSignIn ?? session.PurchaseProposal) is { } purchase)
             {
